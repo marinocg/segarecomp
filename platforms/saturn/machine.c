@@ -1953,7 +1953,9 @@ static sh2_stop stretch(sat_machine *m) {
     if (!m->dma.armed && (m->dma.remaining || m->dma.finishing) && m->dma.due < beat)
       beat = m->dma.due, mover = NULL;
     if (sound && (!m->audio.stopped || sound_level)) {
-      const uint64_t reached = now < when ? now : when;
+      // One that runs is due at its own time, however far ahead an SH-2 got. One that was stopped
+      // wakes at the moment reached.
+      const uint64_t reached = !m->audio.stopped ? base : now < when ? now : when;
       uint64_t edge = m->audio.ready > reached ? m->audio.ready : reached;
       if (edge < limit && edge <= when && edge <= beat) {
         int raised = m->sound_pending;

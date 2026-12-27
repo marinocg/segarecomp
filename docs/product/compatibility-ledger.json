@@ -813,6 +813,37 @@
         "other BIOS versions and regions",
         "comparison with hardware"
       ]
+    },
+    {
+      "id": "saturn-sonic-3d-blast",
+      "platform": "saturn",
+      "title": "Sonic 3D Blast",
+      "edition": "USA",
+      "execution_level": "gameplay",
+      "evidence": [
+        {
+          "category": "automated_gameplay_route",
+          "scope": "deterministic scripted routes from the CHD with BIOS 1.01a (USA) and its map, judged by inspected frames: logos, movie, title, menu, attract demos, island map and Act 1 with player input. All 22 acts, the special stage, the ending with its credits, and a game over were started by a private change of memory and ran with random input and no stop",
+          "refs": [
+            "platforms/saturn/README.md",
+            "ADR 0412"
+          ]
+        }
+      ],
+      "build_mode": "unknown",
+      "input": "original",
+      "unknown_conditions": [
+        "Saturn builds have one mode, which this field cannot name"
+      ],
+      "blockers": [],
+      "untested": [
+        "finishing the game by playing",
+        "a complete human playthrough",
+        "comparison with an emulator reference",
+        "loading and saving",
+        "other BIOS versions and regions",
+        "comparison with hardware"
+      ]
     }
   ],
   "patch_packages": [

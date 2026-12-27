@@ -23,12 +23,14 @@ struct DynamicImage {
   std::vector<std::pair<uint32_t, uint16_t>> variants;
   // Admitted uses of the edge of the screen (ADR 0401), in comparisons and multiplications: the
   // register reads, for this one instruction, as its value plus `scale` times the host's
-  // `sh2_side`, which is 0 but for a wider picture. Sorted by offset. Never an instruction that
-  // writes a general register.
+  // `sh2_side`, which is 0 but for a wider picture. Sorted by offset. Additions, masks and
+  // extensions (ADR 0404) are the only ones that write a general register, and the result moves
+  // with what they read. With `per`, the host's side counts in started steps of so many dots.
   struct Wide {
     uint32_t offset;
     uint8_t reg;
     int32_t scale;
+    uint32_t per = 1;
   };
   std::vector<Wide> wide;
 };

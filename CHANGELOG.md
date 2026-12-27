@@ -39,6 +39,10 @@ Releases are published on the [Releases](../../releases) page. This file records
 * **A second Saturn game (experimental): NiGHTS into Dreams... (USA, Brazil)**, from your own disc (CHD or CUE/BIN) and BIOS 1.01a, with a recompilation map from
   segarecomp-patches. The first dream plays from the title screen; the other dreams, the bosses and the ending were only tested by starting them directly. It is not
   claimed playable to completion (ADR 0395).
+* **A fourth Saturn game (experimental): Sonic 3D Blast (USA)**, from your own disc and BIOS 1.01a (USA), with scenery and objects drawn by the game itself up to 18:9
+  (ADR 0412). In widescreen, enemies at the sides wake a little earlier than in 4:3.
+* **Saturn sound keeps its speed** while the main processors are busy, and pads are found by games that check for the first packet of pad data (ADR 0412).
+  Installed Saturn games need **Update** once to get this.
 * **A third Saturn game (experimental): Panzer Dragoon (Japan)**, from your own disc (CHD or CUE/BIN) and BIOS 1.00 (Japan). All seven episodes, their bosses, the options and
   the ending ran with automatic input. It is not claimed playable to completion (ADR 0402).
 * **Saturn fixes that came with it:** sprites that went missing in busy scenes of NiGHTS are drawn now, with either renderer; the second processor no longer misses work the first hands it, which could

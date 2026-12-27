@@ -317,7 +317,8 @@ void sat_smpc_complete(sat_machine *m) {
       memcpy(out + 12, m->smpc.settings, 4);
     } else {
       unsigned size = (unsigned)m->smpc.length - m->smpc.position;
-      m->smpc.status = size > 32 ? 0xa0 : 0x80;
+      // Bit 6 marks the first peripheral data of a command. Some titles drop a packet without it.
+      m->smpc.status = (uint8_t)(0x80 | (m->smpc.position ? 0 : 0x40) | (size > 32 ? 0x20 : 0));
       if (size > 32)
         size = 32;
       memcpy(out, m->smpc.packet + m->smpc.position, size);

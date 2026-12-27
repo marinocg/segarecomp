@@ -256,7 +256,8 @@ int main(int argc, char **argv) {
       code.bytes.push_back(static_cast<uint8_t>(w));
       code.offsets.push_back(2 * k);
     }
-    // Every other comparison reads its register further out (ADR 0401).
+    // Every other comparison reads its register further out (ADR 0401), and so do additions
+    // (ADR 0404), some of them in whole steps.
     for (uint32_t at = 0; at < code.bytes.size(); at += 4) {
       using segarecomp::sh2::Effect;
       const auto i =
@@ -264,10 +265,13 @@ int main(int argc, char **argv) {
       const bool two = i.effect == Effect::cmp_hs || i.effect == Effect::cmp_hi ||
                        i.effect == Effect::cmp_ge || i.effect == Effect::cmp_gt ||
                        i.effect == Effect::mul_l || i.effect == Effect::muls_w ||
-                       i.effect == Effect::dmulu_l;
-      if (two || i.effect == Effect::cmp_pl || i.effect == Effect::cmp_pz)
+                       i.effect == Effect::dmulu_l ||
+                       ((i.effect == Effect::add || i.effect == Effect::bit_and) && i.n != i.m);
+      if (two || i.effect == Effect::cmp_pl || i.effect == Effect::cmp_pz ||
+          i.effect == Effect::add_constant || i.effect == Effect::extu_w)
         code.wide.push_back(
-            {at, static_cast<uint8_t>(two && at % 8 ? i.m : i.n), at % 16 ? 1 : -65536});
+            {at, static_cast<uint8_t>((two && at % 8) || i.effect == Effect::extu_w ? i.m : i.n),
+             at % 16 ? 1 : -65536, at % 24 ? 1u : 32u});
     }
     auto result = segarecomp::sh2::emit(std::cout, none, std::span(&code, 1));
     require(result.error.empty() && result.blocks > 100);

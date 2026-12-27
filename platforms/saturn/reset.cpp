@@ -26,7 +26,7 @@ extern const unsigned sat_dynamic_count;
 extern const uint32_t sat_dynamic_ids[], sat_dynamic_sizes[], sat_dynamic_track[];
 extern const uint8_t *const sat_dynamic_data[];
 extern const unsigned
-    sat_profile[4]; // the map's region, va2_low_mirror, defer_slot_irq, analog_pad
+    sat_profile[5]; // the map's region, va2_low_mirror, defer_slot_irq, analog_pad, side
 extern const unsigned sat_wide_edges; // comparisons that `sh2_side` moves
 extern const unsigned sat_derivation_count;
 extern const uint32_t sat_derivation_words[];
@@ -396,7 +396,7 @@ int main(int argc, char **argv) {
   }
   display.allow_analog(sat_profile[3] != 0);
   display.recorder.attach(video);
-  display.allow_wide(sat_wide_edges != 0);
+  display.allow_wide(sat_wide_edges != 0, static_cast<int>(sat_profile[4]));
 #ifdef SATURN_MOD
   display.use(mods.own());
 #endif
