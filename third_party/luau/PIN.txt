@@ -29,6 +29,10 @@ Local patches (all in LOCAL_PATCHES.diff):
      hostile constants in the compile step. No change for valid scripts.
      upstream sha256: c199a8282e43c6b87c5eba3c4c7fbea6fc6e1439f56f38ac564f600e792603d0
      patched  sha256: 123db62cb8367e2a7e17b4dd738153e706792a1248ec70dd96e13f9eb981a1a5
+  4. Ast/src/Parser.cpp (found by the luau-source fuzz target): a hex or binary literal that rounds to 2^64 as a double was converted back to unsigned long long, which is undefined.
+     It is now reported as imprecise without converting. No change to compiled output.
+     upstream sha256: 344ef269eb6eebc4201ebd7750b549aefadd583f5e45b488d1ecd9601431f697
+     patched  sha256: 17f40fd6f6f245b9e65313841d353697f92fa9f693f26112cee180640a7fd406
 The compiler pin is unchanged (same release). Compiled output differs from upstream's only for sources that used a disabled builtin or an invalid constant extract. The runtime sources ship with the product and every generated program compiles the patched file.
 Network: none at configure or build time; the sources are in the repository.
 To update: replace the retained directories from the new archive, regenerate SHA256SUMS, re-apply LOCAL_PATCHES.diff (or drop a patch upstream made unnecessary), update the digests here and in
