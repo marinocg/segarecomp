@@ -257,6 +257,9 @@ std::vector<Bytes> seeds_project(const std::filesystem::path &root) {
     out.push_back(std::move(text));
   }
   for (const char *platform : {"genesis", "master-system", "sega-cd"}) out.push_back(bytes_of(mod::init_project_text(platform, "fuzz-seed")));
+  std::string cartridge = mod::init_project_text("genesis", "fuzz-seed");   // a field of the other source kind: refused, never dropped
+  cartridge.insert(cartridge.find("platform = \"genesis\"\n") + 21, "disc_identity = \"ec3e0826\"\n");
+  out.push_back(bytes_of(cartridge));
   return out;
 }
 
