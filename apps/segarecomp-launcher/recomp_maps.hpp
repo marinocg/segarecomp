@@ -5,7 +5,8 @@
 // A map says where a game's code starts (offsets and digests, no game bytes), so Prepare compiles that code instead of everything that could be code. It belongs to the
 // game's exact image, not to any mod: the launcher finds, keeps and switches maps separately from patches, and either works without the other.
 //
-// Kept under <library>/maps/<platform>/: `index.json` (what is installed, where it came from, whether the player uses it) and `<map sha256>.json`.
+// Kept under <library>/maps/<platform>/: `index.json` (what is installed, where it came from, whether the player uses it), `<map sha256>.json`, and `official.json`
+// (the official list as last read, which says whether a game has a newer map).
 // Looked for, in order: installed; a `*.map.json` beside the game file; the official catalog.
 //
 // One row per platform in recomp_maps.cpp is all a console needs here: Genesis (optional, for Optimized), Saturn (every build needs one) and Sega CD (optional, for File-first).
@@ -18,6 +19,11 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
+
+namespace launcher {
+struct LibraryEntry;
+}
 
 namespace launcher::maps {
 
@@ -64,6 +70,20 @@ struct Lookup {
 // `transport` empty: no network. `again`: look past the installed map for another one (an explicit request of the player); the installed one stays when nothing newer is found.
 [[nodiscard]] Lookup ensure(const std::filesystem::path &library, const std::string &platform_id, const std::string &identity, const std::filesystem::path &game_file,
                             const remote::Transport &transport, remote::Progress &progress, bool again = false);
+
+// Whether a build looks past the installed map for a newer official one: always, except for a map the player supplied as a file.
+[[nodiscard]] bool replaceable(const Installed &installed);
+
+// ---- newer official maps: looked for with the official mod list (app_news.cpp, app_catalog.cpp). Reading the list installs nothing; the next build of the game does. ----
+struct Watched {                       // an installed game that would use a map
+  std::string platform_id, game;       // game: the library's own identity of it (LibraryEntry::sha256)
+  std::filesystem::path cue;           // Sega CD: its maps name the data track, which is measured once and remembered
+};
+[[nodiscard]] std::optional<Watched> watch(const LibraryEntry &entry);   // nullopt: not installed, or its selected version uses no map
+// The digest of an official map for this game that is neither installed nor refused before; "" = none known. No network.
+[[nodiscard]] std::string official_update(const std::filesystem::path &library, const Watched &game);
+// Reads the official list of every console in `games` (one request each). Returns the games (Watched::game) that have a newer map since the last list; the list that was there stays when one cannot be read.
+[[nodiscard]] std::vector<std::string> refresh_official(const std::filesystem::path &library, const std::vector<Watched> &games, const remote::Transport &transport, remote::Progress &progress);
 
 // The map of the Sega CD disc behind `cue`, looked up as `ensure` does, when the player has not switched it off; "" = none (also when the disc cannot be read).
 [[nodiscard]] std::string disc_identity(const std::filesystem::path &cue);   // the data-track digest a Sega CD map names; "" when the disc cannot be read

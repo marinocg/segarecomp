@@ -89,6 +89,7 @@ struct StatusInfo {
   CartridgeCheck cartridge;
   unsigned cartridge_generation = 0;   // of the snapshot the examination read
   bool hardware_changed = false;
+  bool map_update = false;             // ADR 0413: ready, and the official catalog has a newer recompilation map; Update uses it
   [[nodiscard]] bool runnable() const { return status == GameStatus::ready || older.playable; }
 };
 
@@ -524,18 +525,22 @@ private:
   remote::Progress mod_pictures_progress_;
   std::future<int> mod_pictures_job_;
   std::future<RomView> mod_check_job_;
-  // ---- recompilation maps (recomp_maps.hpp, ADR 0383): the map of a game is looked for once per session when it is prepared, and again when the player asks ----
+  // ---- recompilation maps (recomp_maps.hpp, ADR 0383, 0413): the newest map of a game is looked for when it is built and when the player asks; the official list is read with the mod list ----
   bool start_map_lookup(const std::string &id, bool then_build, bool restart_after);   // false: nothing to look for (the caller goes on at once)
   void poll_map_lookup();
   bool cancel_map_lookup(const std::string &id);
   void set_map_enabled(LibraryEntry &entry, bool enabled);
+  void start_map_list();                                // after the mod list: is there a newer map for an installed game? Installs nothing.
+  void poll_map_list();
+  remote::Progress map_list_progress_;                  // declared before the job, as below
+  std::future<std::vector<std::string>> map_list_job_;  // the games with a newer map since the last list
   [[nodiscard]] std::string map_state(const LibraryEntry &entry) const;   // off | none | file | catalog | not_applicable
   float draw_map_choice(LibraryEntry &entry, bool side_label, float label_x, float x, float y, float width, bool busy);   // returns the next y
   remote::Progress map_progress_;                       // declared before the job: its destructor joins a worker that uses it
   std::future<maps::Lookup> map_job_;
   std::string map_job_id_;
   bool map_job_build_ = false, map_job_restart_ = false;
-  std::set<std::string> map_looked_;                    // games looked up this session
+  std::set<std::string> map_looked_;                    // games whose build's own lookup has just ended
   std::map<std::string, std::string> map_notes_;        // game id -> how its last lookup ended, when worth saying
   // ---- window ----
   SDL_Window *window_ = nullptr;

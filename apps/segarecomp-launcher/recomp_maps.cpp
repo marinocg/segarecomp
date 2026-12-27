@@ -1,6 +1,7 @@
 #include "recomp_maps.hpp"
 
 #include "json_lite.hpp"
+#include "library_catalog.hpp"
 #include "segarecomp/cartridge_map.hpp"
 #include "segarecomp/disc.hpp"
 #include "segarecomp/disc_map.hpp"
@@ -12,6 +13,7 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <set>
 #include <vector>
 
 namespace launcher::maps {
@@ -47,6 +49,8 @@ Checked check_scd_disc(std::string_view text) {   // ADR 0407: a Sega CD disc, b
 }
 
 constexpr std::array<Platform, 3> kPlatforms{{{"genesis", "cartridge_sha256", check_cartridge, false}, {"saturn", "disc_sha256", check_disc, true}, {"sega-cd", "disc_sha256", check_scd_disc, false}}};
+
+fs::path from_u8(const std::string &text) { return fs::path(std::u8string(reinterpret_cast<const char8_t *>(text.c_str()))); }
 
 bool hex64(const std::string &s) { return s.size() == 64 && s.find_first_not_of("0123456789abcdef") == std::string::npos; }
 
@@ -154,33 +158,104 @@ bool save(const fs::path &dir, const Records &records) {
   return ok;
 }
 
-Lookup from_catalog(const Platform &p, const fs::path &library, const std::string &identity, const std::string &installed, const remote::Transport &transport, remote::Progress &progress) {
-  const fs::path dir = folder(library, p.id), partial = dir / "download.partial";
+// The official list of one console, as last read.
+struct Official {
+  std::map<std::string, std::string> maps;    // game image -> digest of its map
+  std::set<std::string> refused;              // digests this release could not use: not offered again
+  std::map<std::string, std::string> discs;   // Sega CD: library identity -> data-track digest
+};
+
+Official load_official(const fs::path &dir) {
+  Official out;
+  std::string text;
+  if (!read(dir / "official.json", kMaxIndexBytes, text)) return out;
+  const auto doc = json::parse(text, nullptr, json::Duplicates::reject, kMaxIndexBytes);
+  if (!doc || !doc->is_object() || doc->num("schema") != 1) return out;
+  const auto pairs = [&](const char *name, const char *key, const char *value, std::map<std::string, std::string> &into) {
+    const json::Value *rows = doc->get(name);
+    if (rows == nullptr || !rows->is_array()) return;
+    for (const json::Value &row : rows->items)
+      if (row.is_object() && hex64(row.str(key)) && hex64(row.str(value))) into[row.str(key)] = row.str(value);
+  };
+  pairs("maps", "identity", "map_sha256", out.maps);
+  pairs("discs", "game", "identity", out.discs);
+  if (const json::Value *rows = doc->get("refused"); rows != nullptr && rows->is_array())
+    for (const json::Value &row : rows->items)
+      if (row.kind == json::Value::Kind::string && hex64(row.string)) out.refused.insert(row.string);
+  return out;
+}
+
+bool save_official(const fs::path &dir, const Official &official) {
+  json::Value doc = json::Value::make_object(), refused = json::Value::make_array();
+  doc.set("schema", json::Value::make_int(1));
+  const auto pairs = [&](const char *name, const char *key, const char *value, const std::map<std::string, std::string> &from) {
+    json::Value rows = json::Value::make_array();
+    for (const auto &[k, v] : from) {
+      json::Value row = json::Value::make_object();
+      row.set(key, json::Value::make_string(k));
+      row.set(value, json::Value::make_string(v));
+      rows.push(std::move(row));
+    }
+    doc.set(name, std::move(rows));
+  };
+  pairs("maps", "identity", "map_sha256", official.maps);
+  pairs("discs", "game", "identity", official.discs);
+  for (const std::string &sha : official.refused) refused.push(json::Value::make_string(sha));
+  doc.set("refused", std::move(refused));
+  return write(dir / "official.json", json::dump(doc));
+}
+
+template <typename Change> void change_official(const fs::path &dir, Change change) {
+  const std::lock_guard<std::mutex> lock(store_mutex());
+  Official official = load_official(dir);
+  change(official);
+  (void)save_official(dir, official);
+}
+
+bool fetch(const std::string &url, const fs::path &partial, std::uint64_t max, const remote::Transport &transport, remote::Progress &progress, std::string &text) {
+  const bool ok = transport(url, partial, max, progress) == remote::Fetch::ok && read(partial, max, text);
+  std::error_code ignored;
+  fs::remove(partial, ignored);
+  return ok;
+}
+
+// Reads the official list and keeps it. `partial` belongs to the caller: a build and the daily look may run at the same time.
+Lookup read_list(const Platform &p, const fs::path &dir, const fs::path &partial, const remote::Transport &transport, remote::Progress &progress, std::map<std::string, std::string> &maps) {
   std::error_code ec;
   fs::create_directories(dir, ec);
   std::string text;
-  const auto fetch = [&](const std::string &url, std::uint64_t max) {
-    const bool ok = transport(url, partial, max, progress) == remote::Fetch::ok && read(partial, max, text);
-    std::error_code ignored;
-    fs::remove(partial, ignored);
-    return ok;
-  };
-  if (!fetch(catalog_url(p) + "index.json", kMaxIndexBytes)) return {Found::offline, "The list of official maps could not be downloaded."};
+  if (!fetch(catalog_url(p) + "index.json", partial, kMaxIndexBytes, transport, progress, text)) return {Found::offline, "The list of official maps could not be downloaded."};
   const auto doc = json::parse(text, nullptr, json::Duplicates::reject, kMaxIndexBytes);
   const json::Value *rows = doc && doc->is_object() && doc->num("format") == 1 && doc->str("platform") == p.id ? doc->get("maps") : nullptr;
   if (rows == nullptr || !rows->is_array()) return {Found::refused, "The list of official maps is not valid."};
-  std::string sha;
   for (const json::Value &row : rows->items)
-    if (row.is_object() && row.str(p.identity_field) == identity) sha = row.str("map_sha256");
-  if (sha.empty()) return {Found::none, {}};
+    if (row.is_object() && hex64(row.str(p.identity_field))) maps[row.str(p.identity_field)] = row.str("map_sha256");
+  change_official(dir, [&](Official &official) {
+    official.maps.clear();
+    for (const auto &[identity, sha] : maps)
+      if (hex64(sha)) official.maps[identity] = sha;
+  });
+  return {};
+}
+
+Lookup from_catalog(const Platform &p, const fs::path &library, const std::string &identity, const std::string &installed, const remote::Transport &transport, remote::Progress &progress) {
+  const fs::path dir = folder(library, p.id), partial = dir / "download.partial";
+  std::map<std::string, std::string> maps;
+  if (Lookup problem = read_list(p, dir, partial, transport, progress, maps); !problem.note.empty()) return problem;
+  const auto row = maps.find(identity);
+  if (row == maps.end() || row->second.empty()) return {Found::none, {}};
+  const std::string sha = row->second;
   if (!hex64(sha)) return {Found::refused, "The list of official maps is not valid."};
   if (sha == installed) return {Found::installed, {}};
-  if (!fetch(catalog_url(p) + sha + ".json", kMaxMapBytes)) return {Found::offline, "The map of this game could not be downloaded."};
+  std::string text;
+  if (!fetch(catalog_url(p) + sha + ".json", partial, kMaxMapBytes, transport, progress, text)) return {Found::offline, "The map of this game could not be downloaded."};
   if (sha_of(text) != sha) return {Found::refused, "The downloaded map does not match the official SHA-256; it was discarded."};
   const fs::path file = dir / (sha + ".download");
   if (!write(file, text)) return {Found::refused, "The map could not be stored."};
   const std::string problem = install(library, p.id, identity, file, "catalog");
+  std::error_code ec;
   fs::remove(file, ec);
+  if (!problem.empty()) change_official(dir, [&](Official &official) { official.refused.insert(sha); });
   return problem.empty() ? Lookup{Found::catalog, {}} : Lookup{Found::refused, problem};
 }
 
@@ -295,6 +370,64 @@ Lookup ensure(const fs::path &library, const std::string &platform_id, const std
   return online;
 }
 
+bool replaceable(const Installed &installed) { return installed.path.empty() || installed.origin != "file"; }
+
+std::optional<Watched> watch(const LibraryEntry &entry) {
+  if (platform(entry.platform_id) == nullptr || entry.archived) return std::nullopt;
+  if (entry.platform_id == "sega-cd") {
+    const bool installed = !entry.sega_cd.program.sha256.empty() || std::any_of(entry.patches.begin(), entry.patches.end(), [](const InstalledPatch &p) { return !p.sega_cd.program.sha256.empty(); });
+    if (!installed || std::string_view(scd::selected_build_mode(entry.sega_cd)) == "compatibility") return std::nullopt;
+    return Watched{entry.platform_id, entry.sha256, from_u8(entry.sega_cd.cue_path)};
+  }
+  const RomView view = view_from_entry(entry);
+  if (entry.builds.empty() || !applicable(view) || (!platform(entry.platform_id)->required && !view.optimized())) return std::nullopt;
+  return Watched{entry.platform_id, entry.sha256, {}};
+}
+
+std::string official_update(const fs::path &library, const Watched &game) {
+  Official official;
+  {
+    const std::lock_guard<std::mutex> lock(store_mutex());
+    official = load_official(folder(library, game.platform_id));
+  }
+  std::string identity = game.game;
+  if (game.platform_id == "sega-cd") {
+    const auto disc = official.discs.find(game.game);
+    if (disc == official.discs.end()) return {};
+    identity = disc->second;
+  }
+  const auto row = official.maps.find(identity);
+  if (row == official.maps.end() || official.refused.count(row->second) != 0) return {};
+  const Installed now = find(library, game.platform_id, identity);
+  return now.enabled && replaceable(now) && now.map_sha256 != row->second ? row->second : std::string();
+}
+
+std::vector<std::string> refresh_official(const fs::path &library, const std::vector<Watched> &games, const remote::Transport &transport, remote::Progress &progress) {
+  std::vector<std::string> fresh;
+  for (const Platform &p : kPlatforms) {
+    std::map<std::string, std::string> before, maps;   // before: game -> the update already known
+    for (const Watched &game : games)
+      if (game.platform_id == p.id) before[game.game] = official_update(library, game);
+    if (before.empty() || progress.cancel.load()) continue;
+    const fs::path dir = folder(library, p.id);
+    if (!read_list(p, dir, dir / "list.partial", transport, progress, maps).note.empty()) continue;
+    for (const Watched &game : games) {
+      if (game.platform_id != p.id || progress.cancel.load()) continue;
+      if (!game.cue.empty()) {
+        bool known = false;
+        {
+          const std::lock_guard<std::mutex> lock(store_mutex());
+          known = load_official(dir).discs.count(game.game) != 0;
+        }
+        if (!known)
+          if (const std::string disc = disc_identity(game.cue); !disc.empty()) change_official(dir, [&](Official &official) { official.discs[game.game] = disc; });
+      }
+      if (const std::string now = official_update(library, game); !now.empty() && now != before[game.game]) fresh.push_back(game.game);
+    }
+  }
+  return fresh;
+}
+
 std::string disc_identity(const fs::path &cue) {
   const segarecomp::DiscLoadResult loaded = segarecomp::load_cue_disc(cue);
   return loaded.disc ? segarecomp::disc_map::data_track_digest(*loaded.disc) : std::string();
@@ -304,7 +437,7 @@ fs::path for_disc(const fs::path &library, const fs::path &cue, const remote::Tr
   const std::string identity = disc_identity(cue);
   if (identity.empty()) return {};
   remote::Progress progress;
-  (void)ensure(library, "sega-cd", identity, cue, transport, progress);
+  (void)ensure(library, "sega-cd", identity, cue, transport, progress, replaceable(find(library, "sega-cd", identity)));
   const Installed r = find(library, "sega-cd", identity);
   return r.enabled ? r.path : fs::path();
 }

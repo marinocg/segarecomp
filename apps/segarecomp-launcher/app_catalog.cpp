@@ -348,6 +348,7 @@ void App::poll_catalog() {
       online_ = std::move(result);
       online_loaded_ = true;
       if (online_.catalog.ok && online_.error.empty()) catalog_news(before);
+      if (online_.error.empty()) start_map_list();
       mod_pictures_asked_ = false;   // a new list may name new pictures
       if (page_ == Page::catalog && before.empty()) choose_mods_tab();
       trace(!online_.error.empty() ? std::string("catalog=refresh_failed") : std::string("catalog=refreshed"));
@@ -449,8 +450,8 @@ bool App::start_map_lookup(const std::string &id, bool then_build, bool restart_
   if (!maps::applicable(view)) return false;
   const maps::Installed now = maps::find(library_dir_, view.platform_id, view.sha256);
   const bool required = maps::platform(view.platform_id)->required;
-  if (then_build && required && map_looked_.erase(id) != 0) return false;   // this build's own lookup has just ended
-  if (then_build && !required && (!view.optimized() || !now.enabled || !now.path.empty() || map_looked_.count(id) != 0)) return false;
+  if (then_build && map_looked_.erase(id) != 0) return false;   // this build's own lookup has just ended
+  if (then_build && !required && (!view.optimized() || !now.enabled || !maps::replaceable(now))) return false;
   // The official catalog is asked only when the online catalog is on; scripts and automated runs never reach a real network.
   remote::Transport transport;
   if (catalog_enabled() && (SDL_getenv("SEGARECOMP_CATALOG_FIXTURE") != nullptr || (script_.empty() && !autoplay_ && shot_path_.empty()))) transport = catalog_transport();
@@ -459,8 +460,8 @@ bool App::start_map_lookup(const std::string &id, bool then_build, bool restart_
   map_job_build_ = then_build;
   map_job_restart_ = restart_after;
   map_notes_.erase(id);
-  map_job_ = std::async(std::launch::async, [library = library_dir_, platform = view.platform_id, identity = view.sha256, file = usable_rom_path(*entry), transport, again = !then_build || required, progress = &map_progress_] {
-    return maps::ensure(library, platform, identity, file, transport, *progress, again);
+  map_job_ = std::async(std::launch::async, [library = library_dir_, platform = view.platform_id, identity = view.sha256, file = usable_rom_path(*entry), transport, progress = &map_progress_] {
+    return maps::ensure(library, platform, identity, file, transport, *progress, true);
   });
   trace("map=lookup");
   return true;
@@ -480,7 +481,7 @@ void App::poll_map_lookup() {
   trace(std::string("map=") + (cancelled ? "cancelled" : maps::found_code(lookup.found)));
   map_job_id_.clear();
   if (cancelled) { restart_pending_ = false; toast("Install cancelled."); return; }
-  map_looked_.insert(id);
+  if (map_job_build_) map_looked_.insert(id);
   if (!lookup.note.empty()) map_notes_[id] = lookup.note;
   if (lookup.found == maps::Found::refused) toast(lookup.note, true);
   if (const LibraryEntry *entry = catalog_.find_id(id); map_job_build_ && entry != nullptr && maps::platform(entry->platform_id)->required &&
@@ -497,6 +498,33 @@ void App::poll_map_lookup() {
   else if (lookup.found == maps::Found::installed) toast("The installed map is the current one.");
   else if (lookup.found == maps::Found::none) map_notes_[id] = "No map was found for this game.";
   request_status_refresh();
+}
+
+void App::start_map_list() {
+  if (map_list_job_.valid() || !catalog_enabled() || data_move_running() || restart_needed_for_move()) return;
+  std::vector<maps::Watched> games;
+  for (const auto &entry : catalog_.entries())
+    if (auto game = maps::watch(entry)) games.push_back(std::move(*game));
+  if (games.empty()) return;   // no installed game uses a map: no request
+  map_list_progress_.cancel.store(false);
+  map_list_job_ = std::async(std::launch::async, [library = library_dir_, games = std::move(games), transport = catalog_transport(), progress = &map_list_progress_] {
+    return maps::refresh_official(library, games, transport, *progress);
+  });
+  trace("maps=list");
+}
+
+void App::poll_map_list() {
+  if (!map_list_job_.valid()) return;
+  if (!catalog_enabled() || data_move_running() || restart_needed_for_move()) map_list_progress_.cancel.store(true);
+  if (map_list_job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+  const std::vector<std::string> fresh = map_list_job_.get();
+  request_status_refresh();   // the games that have one say so
+  if (fresh.empty() || map_list_progress_.cancel.load()) return;
+  trace("news=maps " + std::to_string(fresh.size()));
+  const auto &entries = catalog_.entries();
+  const auto game = std::find_if(entries.begin(), entries.end(), [&](const LibraryEntry &e) { return e.sha256 == fresh.front(); });
+  if (fresh.size() == 1 && game != entries.end()) toast("New recompilation map for " + game->title() + ". Update the game to use it.");
+  else toast("New recompilation maps for " + std::to_string(fresh.size()) + " of your games. Update them to use the maps.");
 }
 
 void App::set_map_enabled(LibraryEntry &entry, bool enabled) {
@@ -528,6 +556,7 @@ float App::draw_map_choice(LibraryEntry &entry, bool side_label, float label_x, 
   else if (state == "none") text = "A map lists where this game's code starts, so Optimized compiles only that. None is installed: Install looks beside the game file and in the official catalog.";
   else text = std::string(state == "catalog" ? "Installed from the official catalog" : "Installed from a file beside the game") + " (" + std::to_string(r.roots) + " code starts, " + r.evidence + "). " +
               (entry.aot_policy == "optimized" ? "Optimized compiles only the code it leads to, with or without a mod." : "Used when Optimized is selected; Compatibility compiles everything.");
+  if (status_of(entry.id()).map_update && !looking) text += " A newer official map is available: Update the game to use it.";
   if (const auto note = map_notes_.find(entry.id()); note != map_notes_.end() && !looking) text += " " + note->second;
   ImGui::SetCursorScreenPos(ImVec2(x, y));
   y += paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::dim, width, text) + ctx_.u(4.0F);

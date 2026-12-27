@@ -3,6 +3,7 @@
 
   beside     Prepare finds `*.map.json` beside the game and builds with it; switching the map off or on needs a new preparation, and the previous program stays playable until then
   catalog    without one, the official list is asked once per session (SEGARECOMP_CATALOG_FIXTURE replaces the transport) and the checked map is installed and used
+  newer      a newer official map: Refresh (and the daily look) says so and installs nothing, Update uses it, and any build of a game takes the newest map; a player's own file is left alone
   offline    an unreachable list, or the online catalog switched off (not one request), builds without a map
   stop       a program that reaches code its build left out asks first: without the map, then Compatibility, resuming the kept moment; report only when nothing is broader
 
@@ -61,6 +62,55 @@ def main():
         base = "https://marinocg.github.io/segarecomp-patches/maps/genesis/"
         r.expect(p.requests() == [base + "index.json", base + sha(text) + ".json", base + "index.json"], f"catalog: requests {p.requests()!r}")
         r.expect("--recompilation-map" in p.args()[0], "catalog: the build uses the map")
+
+        # A newer official map (ADR 0413). `serve` publishes one; the mod list is empty here.
+        p = profile("newer", 17)
+        def serve(p, text):
+            (p.server / "index.json").write_text(json.dumps({"format": 1, "platform": "genesis", "maps": [{"game": "g", "title": "G", "cartridge_sha256": sha(p.source), "map_sha256": sha(text), "size": len(text), "path": "g/g.map.json"}]}))
+            (p.server / (sha(text) + ".json")).write_bytes(text)
+            return sha(text) + ".json"
+        (p.server / "index-4.json").write_text(json.dumps({"catalog_format": 4, "packages": []}))
+        REFRESH = ["catalog_refresh", "catalog_wait", "frames 20"]
+        one, two, three = (document(p.source, ("0x200", root)) for root in ("0x300", "0x400", "0x500"))
+        old = serve(p, one)
+        script = OPEN + ["mode optimized", "frames 6"] + REFRESH + PREPARE + REFRESH + expect(map="catalog", status="Ready", map_update=0) + ["quit"]
+        r.check("newer: first", script, p.run(script))
+        r.expect(p.requests() == [base + "index.json", base + old, base + "index.json"], f"newer: only an installed game is worth a request: {p.requests()!r}")
+        new, before = serve(p, two), len(p.requests())
+        script = OPEN + REFRESH + expect(map_update=1, status="Ready", can_play=1) + REFRESH + ["quit"]
+        trace = p.run(script)
+        r.check("newer: told", script, trace)
+        r.expect(trace.count("news=maps 1") == 1 and p.requests()[before:] == [base + "index.json"] * 2 and len(p.args()) == 1, f"newer: told once, nothing installed: {trace!r} {p.requests()[before:]!r}")
+        before = len(p.requests())
+        script = OPEN + expect(map_update=1) + PREPARE + expect(map_update=0, status="Ready", map="catalog") + ["quit"]
+        r.check("newer: update", script, p.run(script))
+        r.expect(p.requests()[before:] == [base + "index.json", base + new] and new in p.args()[-1], f"newer: Update builds with it: {p.requests()[before:]!r} {p.args()!r}")
+        new = serve(p, three)   # nobody has looked since: the build finds it by itself
+        script = OPEN + PREPARE + expect(status="Ready") + PREPARE + expect(status="Ready") + ["quit"]
+        r.check("newer: any build", script, p.run(script))
+        r.expect(all(new in a for a in p.args()[-2:]), f"newer: a build takes the newest map: {p.args()!r}")
+        (p.server / "index.json").unlink()
+        script = OPEN + PREPARE + expect(status="Ready", map="catalog") + ["quit"]
+        r.check("newer: no list", script, p.run(script))
+        r.expect(new in p.args()[-1], "newer: without the list the installed map is used")
+        # the daily look asks too, by itself
+        serve(p, one)
+        news = p.lib / "news.json"
+        state = json.loads(news.read_text())
+        state["version_checked"] = state["mods_checked"] = 0
+        news.write_text(json.dumps(state))
+        script = OPEN + ["frames 20", "catalog_wait", "frames 20"] + expect(map_update=1) + ["quit"]
+        trace = p.run(script, {"SEGARECOMP_NEWS_CHECK": "1"})
+        r.check("newer: daily", script, trace)
+        r.expect("catalog=daily_refresh" in trace and "news=maps 1" in trace, f"newer: the daily look: {trace!r}")
+
+        p = profile("own-file", 18)
+        (p.server / "index-4.json").write_text(json.dumps({"catalog_format": 4, "packages": []}))
+        serve(p, document(p.source, ("0x200", "0x300")))
+        (p.dir / "game.map.json").write_bytes(document(p.source))
+        script = OPEN + ["mode optimized", "frames 6"] + PREPARE + REFRESH + expect(map="file", map_update=0) + PREPARE + expect(map="file", status="Ready") + ["quit"]
+        r.check("own file", script, p.run(script))
+        r.expect(p.requests() == [base + "index.json"], f"own file: only the list is read: {p.requests()!r}")
 
         p = profile("offline", 13)
         script = OPEN + ["mode optimized", "frames 6"] + PREPARE + expect(map="none", status="Ready")

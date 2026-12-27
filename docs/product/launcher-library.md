@@ -102,15 +102,17 @@ still read: they show what they recorded and nothing more (an older native recor
 A [recompilation map](cartridge-recompilation-map.md) lists where the code of one exact cartridge starts. With one, *Optimized* compiles that code and nothing else; without one it works as before. Maps are separate from mods: a game can
 use a map, a mod, both or neither, and one map serves the original game and every mod of it, also one that changes the cartridge data (what it changes is compiled besides). Only a schema 2 patch, which replaces the whole image, builds without the map.
 
-* **Finding it.** *Install* in Optimized uses the installed map; when there is none it looks for a `*.map.json` beside the game file and then in the official catalog
-  (`https://marinocg.github.io/segarecomp-patches/maps/genesis/`, only while the online catalog is on). It looks once per session and game; no map, no network and a refused file all lead to an ordinary Optimized build. The map must name the exact
+* **Finding it.** *Install* and *Update* in Optimized look for a `*.map.json` beside the game file and then for the newest map in the official catalog
+  (`https://marinocg.github.io/segarecomp-patches/maps/genesis/`, only while the online catalog is on). Without a network the installed map is used; no map and a refused file lead to an ordinary Optimized build. A map you supplied as a file is not replaced. The map must name the exact
   SHA-256 of the game and match the digest the catalog states. *Cancel* stops the search too.
+* **Newer maps** (ADR 0413). The official map lists are read with the mod list, once a day and with **Refresh**, for consoles with an installed game that uses a map. A game with a newer map says *Update available* and stays
+  playable as it is; **Update** builds it with the new map. Nothing is replaced or built by the look itself.
 * **Choosing.** *Game settings > Preparation > Recompilation map* has the switch (on by default, kept per game, also when no map is installed yet), says where the map came from, and offers *Look for a map* or *Check for another map*.
 * **What is on disk.** The map's digest is part of the build identity. After switching the map the earlier build shows *Older version* and stays playable until the game is updated. The state line names a map build
   *Optimized build (recompilation map)*.
 * **When code is missing.** A map can leave out code that a game reaches later. The program then stops with a typed reason, never misbehaves, and the launcher starts the game once more in Compatibility (this holds for every Optimized Genesis build: until now only Master System had it).
 * **Headless.** `--recompilation-map <off|local|online>` with `--build`; the default `local` uses an installed map or one beside the game file and never the network.
-* **Storage.** `<library>/maps/<platform>/index.json` and `<map sha256>.json`: small, never cleaned, and moved with the data location.
+* **Storage.** `<library>/maps/<platform>/index.json`, `official.json` (the official list as last read) and `<map sha256>.json`: small, never cleaned, and moved with the data location.
 
 ## Cartridge hardware (Genesis)
 
@@ -131,7 +133,7 @@ Lock-on pass-through automatically, saves that with the library entry, and Game 
 | A Sega CD mod's build, and its own save data, states and recordings | `<library>/sega-cd/<id16>/variants/<first 32 hex of the package identity>/`, the same names as above | builds yes, player data **never** |
 | Shared Zig compiler cache and the Sega CD object cache | `<cache>/zig-cache/`, `<cache>/sega-cd-objects/` | yes (Clear shared compiler cache) |
 | Library, covers, ROMs unpacked from zips, launcher + viewer settings, screenshots dir default | `<cache>/library/` (`library.json`, `covers/`, `roms/`, `launcher-settings.json`, `viewer-settings.cfg`) | never |
-| Recompilation maps and the choice per game | `<library>/maps/<platform>/` (`index.json`, `<map sha256>.json`) | never |
+| Recompilation maps and the choice per game | `<library>/maps/<platform>/` (`index.json`, `official.json`, `<map sha256>.json`) | never |
 | Your ROMs | where they are | never |
 
 `<cache>` is `SEGARECOMP_CACHE_DIR`, `%LOCALAPPDATA%\Segarecomp`, or the SDL preference path (`~/Library/Application Support/Segarecomp`, `~/.local/share/Segarecomp`).

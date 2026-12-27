@@ -32,6 +32,13 @@ std::string u8s(const fs::path &path) {
 fs::path from_u8(const std::string &text) { return fs::path(std::u8string(reinterpret_cast<const char8_t *>(text.c_str()))); }
 
 
+// ADR 0413: a game that is ready while the official catalog has a newer map for it.
+bool map_update(const LibraryEntry &entry, const StatusInfo &info) {
+  if (info.status != GameStatus::ready) return false;
+  const auto game = maps::watch(entry);
+  return game && !maps::official_update(library_root(), *game).empty();
+}
+
 std::map<std::string, StatusInfo> compute_statuses(std::vector<LibraryEntry> entries, Layout layout, bool sms_optimized) {
   std::map<std::string, StatusInfo> out;
   for (auto &e : entries) {
@@ -58,6 +65,7 @@ std::map<std::string, StatusInfo> compute_statuses(std::vector<LibraryEntry> ent
       if (!info.variant.empty() && info.has_failed_dir && (info.scd.state == scd::State::no_program || info.scd.state == scd::State::stale) && info.status != GameStatus::metadata_only) info.status = GameStatus::failed;
       info.vanilla_ready = info.variant.empty() ? info.scd.state == scd::State::ready : scd::quick_status(e.sega_cd).state == scd::State::ready;
       for (const auto &p : e.patches) info.patches.push_back({p.identity, (p.identity == info.variant ? info.scd : scd_variant_status(e, p.identity, library_root())).state == scd::State::ready});
+      info.map_update = map_update(e, info);
       out[e.id()] = info;
       continue;
     }
@@ -123,6 +131,7 @@ std::map<std::string, StatusInfo> compute_statuses(std::vector<LibraryEntry> ent
       info.other_mode_supported = true;
       info.other_mode_ready = entry_ready_for(entry_dir(other, layout), other, layout);
     }
+    info.map_update = map_update(e, info);
     out[e.id()] = info;
   }
   return out;
@@ -406,6 +415,7 @@ void App::shutdown() {
   mod_pictures_progress_.cancel.store(true);
   version_progress_.cancel.store(true);
   map_progress_.cancel.store(true);
+  map_list_progress_.cancel.store(true);
   if (catalog_job_.valid()) catalog_job_.wait();
   if (download_job_.valid()) download_job_.wait();
   if (!cache_dir_.empty()) remote::clear_quarantine(catalog_work_dir());
@@ -1191,6 +1201,7 @@ App::Badge App::badge_for(const LibraryEntry &entry, const StatusInfo &info) con
   std::string label = status_label(info);
   if (label == "Not built" || label == "Metadata only") label = "Not installed";
   else if (label == "Needs rebuild") label = "Needs update";
+  else if (label == "Ready" && info.map_update) return {"Update available", ui::col::warn, false};
   else if (label == "Build failed") label = "Failed";
   else if (label.rfind("Playable (older ", 0) == 0) label = "Older version";   // short on purpose: the compact library card must not cut the state
   return {label, status_color(info), false};
@@ -1480,6 +1491,7 @@ void App::update_jobs() {
     request_status_refresh();
   }
   poll_map_lookup();
+  poll_map_list();
   if (job_ && job_->finished()) finish_build();
   if (game_ && game_->poll()) finish_run();
   pump_cleanup();
@@ -1996,7 +2008,7 @@ void App::run_script() {
   } else if (cmd == "catalog_only") {        // the "Only mods for this game" switch
     catalog_only_game_ = arg == "1";
   } else if (cmd == "catalog_wait") {        // hold the script until no catalog transfer is running or waiting for its sheet
-    if (catalog_job_.valid() || download_job_.valid() || !download_handover_.empty()) { --script_at_; script_wait_ = 2; }
+    if (catalog_job_.valid() || map_list_job_.valid() || download_job_.valid() || !download_handover_.empty()) { --script_at_; script_wait_ = 2; }
   } else if (cmd == "map") {                 // ADR 0383: `map on|off` (the switch of the open game's options), `map check` (its button), `map wait`
     LibraryEntry *e = catalog_.find_id(detail_id_);
     if (arg == "wait") { if (map_job_.valid()) { --script_at_; script_wait_ = 2; } }
@@ -2054,6 +2066,7 @@ void App::run_script() {
     else if (key == "version_notice") actual = !settings_.update_check_disabled && news::version_notice(news_, remote::running_product_version()) ? news_.latest : "-";
     else if (key == "mod_news") actual = std::to_string((mod_news_at_ = 0, mod_news_count()));
     else if (key == "status") actual = !detail_id_.empty() ? status_label(status_of(detail_id_)) : "-";
+    else if (key == "map_update") actual = !detail_id_.empty() && status_of(detail_id_).map_update ? "1" : "0";
     else if (key == "can_play") actual = !detail_id_.empty() && can_play(status_of(detail_id_)) ? "1" : "0";
     else if (key == "playing") actual = game_ != nullptr ? "1" : "0";
     else if (key == "scd_state") actual = !detail_id_.empty() && status_of(detail_id_).sega_cd ? scd_label(status_of(detail_id_)) : "-";
