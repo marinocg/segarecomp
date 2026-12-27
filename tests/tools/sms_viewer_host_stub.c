@@ -52,5 +52,6 @@ const char *sms_sdl3_viewer_renderer_name(const SmsSdl3Viewer *viewer) { (void)v
 struct SvHost *sms_sdl3_viewer_sv_host(SmsSdl3Viewer *viewer) { (void)viewer; return NULL; }
 void sms_sdl3_viewer_audio_clear(SmsSdl3Viewer *viewer) { (void)viewer; }
 void sv_host_set_state_provider(struct SvHost *host, const struct SvStateProvider *provider) { (void)host; (void)provider; }
+int sv_host_keep_recovery_state(struct SvHost *host) { (void)host; return 0; }
 
 void sms_sdl3_viewer_close(SmsSdl3Viewer *viewer) { free(viewer); }
