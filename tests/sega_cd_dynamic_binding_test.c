@@ -173,6 +173,7 @@ int main(void) {
     if (i != 4U) fill(img[i], img_len[i], 100U + i);
   }
   memcpy(img[2], img[0], 1024U); /* image 3 shares its first 1024 bytes with image 1 */
+  img[1][0x400] = 0x4EU; img[1][0x401] = 0x75U; /* an RTS whose compiled body serves a written return */
   for (i = 0; i < 6U; ++i) memcpy(track + img_lba[i] * 2048U, img[i], img_len[i]);
   place_boot_pieces();
   f = fopen(name, "wb");
@@ -300,6 +301,30 @@ int main(void) {
   put(SCD_SUB, 0x0000U, img[0] + 2048U, 952U);
   check(dispatch(SCD_SUB, 0x40U) != 0 && machine->dyn.binds == 0U && machine->dyn.refused[SCD_DYN_REFUSE_NO_SOURCE] == 1U, "an image whose byte 0 would lie below address 0 is not bound (and nothing is written out of range)");
 
+  /* ---- a module that patched a few of its own bytes near its entry ---- */
+  reset_machine();
+  deliver_image(0);
+  put(SCD_SUB, 0x10000U, img[0], 3000U);
+  machine->prg_ram[0x10000U + 0x60U] ^= 0xFFU;
+  machine->prg_ram[0x10000U + 0x61U] ^= 0xFFU;
+  check(dispatch(SCD_SUB, 0x10040U) == 0 && binding_at(SCD_SUB, 0x10040U)->image == 0U && binding_at(SCD_SUB, 0x10040U)->run_hi == 0x10000U + 0x60U,
+        "a patched word 32 bytes past the entry: the bytes after the gap still name the image, and the exact run stays the contiguous one");
+  check(dispatch(SCD_SUB, 0x10060U) != 0 && machine->dyn.refused[SCD_DYN_REFUSE_INSTRUCTION_DIFFERS] == 1U, "the patched word itself is not served");
+  reset_machine();
+  deliver_image(0);
+  put(SCD_SUB, 0x10000U, img[0], 3000U);
+  { uint32_t at; for (at = 0U; at < 8U; ++at) { machine->prg_ram[0x10028U + at] ^= 0xFFU; machine->prg_ram[0x10060U + at] ^= 0xFFU; } }
+  check(dispatch(SCD_SUB, 0x10040U) != 0 && machine->dyn.binds == 0U, "a 48-byte run behind gaps longer than the bound is too short to identify the module");
+
+  /* ---- a return the program wrote itself ---- */
+  reset_machine();
+  fill(machine->prg_ram + 0x30000U, 256U, 4242U);
+  machine->prg_ram[0x30010U] = 0x4EU;
+  machine->prg_ram[0x30011U] = 0x75U;
+  check(dispatch(SCD_SUB, 0x30010U) == 0 && calls == 1U && last_pc == 0x30010U && machine->dyn.binds == 0U, "a written RTS runs the compiled RTS body; no file is bound");
+  machine->prg_ram[0x30011U] = 0x71U;
+  check(dispatch(SCD_SUB, 0x30010U) != 0 && stop_class() == SCD_STOP_ENTRY_NOT_COMPILED, "any other written word stays the typed stop");
+
   /* ---- evidence and typing of refusals ---- */
   reset_machine();
   put(SCD_SUB, 0x10000U, img[1], 2048U);
@@ -388,7 +413,7 @@ int main(void) {
   check(dispatch(SCD_SUB, 0x10040U) == 0 && binding_at(SCD_SUB, 0x10040U)->run_hi == 0x10000U + 1000U && binding_at(SCD_SUB, 0x10040U)->hi == 0x10000U + 3000U,
         "the identifying run is shorter than the image: the binding still serves the image's whole extent");
   check(dispatch(SCD_SUB, 0x10000U + 2000U) == 0 && machine->dyn.binds == 1U && machine->dyn.granule_upgrades >= 1U, "an instruction beyond the run is served once its granule is seen equal to the image");
-  check(dispatch(SCD_SUB, 0x10000U + 1000U) != 0 && machine->dyn.refused[SCD_DYN_REFUSE_NO_SOURCE] == 1U, "the changed byte itself is not served: no image explains an instruction that starts on it");
+  check(dispatch(SCD_SUB, 0x10000U + 1000U) != 0 && machine->dyn.refused[SCD_DYN_REFUSE_INSTRUCTION_DIFFERS] == 1U, "the changed byte itself is not served: the image around it is identified and the instruction on it is not the image's");
   /* a partial overwrite: first half image 1, second half image 2 */
   reset_machine();
   deliver_image(0);

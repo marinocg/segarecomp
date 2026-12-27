@@ -5,6 +5,8 @@ Releases are published on the [Releases](../../releases) page. This file records
 
 ## Unreleased
 
+* **More Sega CD games get further under the built-in firmware**: modules that patch themselves, the font generator, reads of write-only sound registers, and routines
+  with a built-in assertion are handled.
 * **Continue where you left off.** Leaving a game from the launcher now saves where you were; **Resume** (on the Library's *Continue playing* card, the game's page or its menu) goes
   back to it. All four consoles. Games installed by an earlier release need **Update** first, because this is part of the installed program. Plain **Play** still starts from power-on.
 * **F12 saves what you see**, widescreen and picture effects included, without the menu or notices. **Shift+F12** saves the console's own picture, as F12 did before.

@@ -252,8 +252,35 @@ static int scd_ga_main_access_inner(ScdMachine *m, uint32_t index, uint32_t widt
 
 /* ---- sub side ------------------------------------------------------------------------------------------------------------- */
 
-/* Offsets of devices the profile does not model: font $4C-$57. */
-static int scd_ga_sub_unmodelled(uint32_t offset) { return (offset >= 0x4CU && offset < 0x58U) || offset == 0x67U || offset >= 0x200U; }
+/* Offsets of devices the profile does not model. */
+static int scd_ga_sub_unmodelled(uint32_t offset) { return offset == 0x67U || offset >= 0x200U; }
+
+/* The font generator (GPGX scd_read_byte/scd_write_byte $4C-$57): $4D holds the colour of a 0 bit (low nibble) and of a 1 bit (high nibble), $4E the source word; the four read-only words
+ * at $50-$56 are its sixteen bits, bit 15 first, each as the chosen colour. */
+static uint8_t scd_font_byte(const ScdMachine *m, uint32_t offset) {
+  uint32_t pixel, out = 0U;
+  if (offset == 0x4DU) return m->ga.font_color;
+  if (offset == 0x4EU) return (uint8_t)(m->ga.font_bits >> 8);
+  if (offset == 0x4FU) return (uint8_t)m->ga.font_bits;
+  if (offset < 0x50U) return 0U;
+  for (pixel = (offset - 0x50U) * 2U; pixel < (offset - 0x50U) * 2U + 2U; ++pixel)
+    out = (out << 4) | ((m->ga.font_bits & (0x8000U >> pixel)) != 0U ? (uint32_t)m->ga.font_color >> 4 : (uint32_t)m->ga.font_color & 0x0FU);
+  return (uint8_t)out;
+}
+
+static void scd_font_access(ScdMachine *m, uint32_t offset, uint32_t width, int is_write, uint32_t *value) {
+  uint32_t i;
+  if (!is_write) {
+    *value = width == 2U ? (uint32_t)((scd_font_byte(m, offset) << 8) | scd_font_byte(m, offset + 1U)) : scd_font_byte(m, offset);
+    return;
+  }
+  for (i = 0U; i < width; ++i) {
+    const uint32_t at = offset + i, byte = (*value >> (8U * (width - 1U - i))) & 0xFFU;
+    if (at == 0x4DU) m->ga.font_color = (uint8_t)byte;
+    else if (at == 0x4EU) m->ga.font_bits = (uint16_t)((m->ga.font_bits & 0x00FFU) | (byte << 8));
+    else if (at == 0x4FU) m->ga.font_bits = (uint16_t)((m->ga.font_bits & 0xFF00U) | byte);
+  }
+}
 
 /* SEG-064-T004: the stopwatch ($FF800C, GPGX scd_read_word/scd_write_word case 0x0c; GPGX flags the width "(word access only ?)", so a
  * byte access is not modelled and stops typed). 12 bits, one count per 384 sub cycles (TIMERS_SCYCLES_RATIO) on a free-running grid;
@@ -338,6 +365,10 @@ int scd_cdc_sub_access(ScdMachine *m, uint32_t offset, uint32_t width, int is_wr
 static int scd_ga_sub_access_inner(ScdMachine *m, uint32_t offset, uint32_t width, int is_write, uint32_t *value, uint32_t pc) {
   int plain;
   if (scd_ga_sub_unmodelled(offset)) return scd_ga_unsupported(m, SCD_SUB, 0xFF8000U, offset, width, is_write, pc);
+  if (offset >= 0x4CU && offset < 0x58U) {
+    scd_font_access(m, offset, width, is_write, value);
+    return 0;
+  }
   if (offset == 0x0CU || offset == 0x0DU) return scd_stopwatch_access(m, offset, width, is_write, value, pc);
   if (offset >= 0x100U) { /* ADR 0368: the subcode buffer */
     scd_subcode_access(m, offset, width, is_write, value);
