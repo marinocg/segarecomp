@@ -1595,7 +1595,6 @@ typedef struct SvFrameAccount {
   unsigned offered, accepted, reasons;
   int picture, left, right;   /* the virtual-sprite regions credited */
 } SvFrameAccount;
-static void note_reason_transition(SvHost *h);
 static void account_frame(SvHost *h) {
   SvFrameAccount *a = h->account_next;
   if (a == NULL) return;
@@ -1607,7 +1606,6 @@ static void account_frame(SvHost *h) {
   }
   (void)sv_cov_frame_ex(&h->cov, a->req, h->cov_scene[0] != '\0' ? h->cov_scene : NULL, a->offered, a->accepted, a->reasons, a->ext->actor_reject);
   sv_cov_vsprite(&h->cov, a->ext, a->picture, a->left, a->right);
-  note_reason_transition(h);
 }
 
 /* ADR 0398 */
@@ -1888,7 +1886,7 @@ void sv_host_geometry_note(const SvHost *h, char *buf, size_t cap) {
   }
 }
 
-/* SEG-140-T005: a visible diagnostic when the reason a frame was not fully presented CHANGES (never per frame; returning to a valid state clears it) */
+/* SEG-140-T005: why the last frame was not fully presented, for the Video page and the coverage record. Never a notice over the game: these reasons come and go in normal play. */
 static const char *reason_text(unsigned reason) {
   switch (reason) {
     case SV_REJ_UNVERIFIED_STATE: return "current game state not verified, contribution not counted";
@@ -1899,18 +1897,6 @@ static const char *reason_text(unsigned reason) {
     case SV_REJ_VSPRITE_UNPRESENTED: return "virtual sprites not presented, not counted";
     case SV_REJ_INVALID_SURFACE: return "extension surface invalid, refused";
     default: return "";
-  }
-}
-static void note_reason_transition(SvHost *h) {
-  const unsigned now = h->cov.last_reason;
-  if (now == h->cov_reason_notified) return;
-  h->cov_reason_notified = (uint8_t)now;
-  /* the geometry reasons already have their own once-per-entry notices; "virtual sprites not presented" is a diagnostic only (coverage JSON, reason_frames, last_reason): it occurs in normal play and on mode
-   * changes, so it never raises a notice (cov_reason_notified is still updated above, so a later genuine reason is reported on its own transition) */
-  if (now != SV_REJ_NONE && now != SV_REJ_OVER_DECLARED && now != SV_REJ_VSPRITE_UNPRESENTED) {
-    char text[120];
-    snprintf(text, sizeof text, "Presentation: %s", reason_text(now));
-    push_toast(h, text, 4000u);
   }
 }
 
@@ -1962,9 +1948,8 @@ static int present_extended(SvHost *h, const uint8_t *rgb, int w, int hgt, int p
   }
   const int accepted = ext != NULL && geom_ok && (int)ext->mode <= (int)h->settings.video.widescreen && sv_extended_surface_check(ext, w, hgt, sequence, h->cfg.max_w > 0 ? h->cfg.max_w : 320) == SV_EXT_OK;
   if (ext != NULL && ext->status != SV_WS_UNAVAILABLE && !offered) {
-    /* SEG-140-T005: a surface for another frame is stale: it is never shown, never counted, and the reason is visible (no stale content may masquerade as current) */
+    /* SEG-140-T005: a surface for another frame is stale: it is never shown and never counted (no stale content may masquerade as current) */
     sv_cov_reject(&h->cov, SV_REJ_BIT(SV_REJ_UNVERIFIED_STATE));
-    note_reason_transition(h);
   }
   const uint8_t *pic = rgb;   /* the picture shown: the native one unless a credited virtual-sprite picture replaces it */
   /* SEG-148-T015 (ADR 0360): the frame without the game sprites this surface's HUD replaces. It is only a candidate: upload_picture shows it while the whole replacement is visible, else `rgb` */
@@ -2060,7 +2045,6 @@ static int present_extended(SvHost *h, const uint8_t *rgb, int w, int hgt, int p
         push_toast(h, text, 4000u);
       }
       h->cov_fallback = 1;
-      h->cov_reason_notified = SV_REJ_OVER_DECLARED;
       (void)sv_cov_frame_ex(&h->cov, req, h->cov_scene[0] != '\0' ? h->cov_scene : NULL, off, acc, why, account.ext->actor_reject);
       sv_cov_vsprite(&h->cov, account.ext, 0, 0, 0);
       return present_frame(h, rgb, w, hgt, pitch, NULL, NULL);

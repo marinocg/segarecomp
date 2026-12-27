@@ -270,7 +270,7 @@ int main(void) {
     f = make(1, 0, 3);
     CHECK(present(h, &f, ++base) == 0 && h->ovl_w == 0 && sv_host_extension_side(h) == 0, "a stale surface leaves no extension and no HUD");
     CHECK(strstr(json_of(h), "\"last_reason\":\"unverified_state\"") != NULL && jtop(json_of(h), "frames") == 1, "stale: reason recorded, no frame accounted");
-    CHECK(toast_has(h, "not verified"), "stale: a visible notice");
+    CHECK(!toast_has(h, "not verified") && !toast_has(h, "Presentation"), "stale: no notice over the game");
     /* over-declared: 32:9 against max 21:9, under Raw too; only the native picture, and no provider pixel survives */
     set(h, 32, 9, 2, SV_SIDE_RAW);
     f = make(3, 0, 0);
@@ -286,13 +286,13 @@ int main(void) {
     set(h, 16, 9, 2, SV_SIDE_RAW);
     f = make(1, 0, 0);
     CHECK(present(h, &f, ++base) == 0 && !sv_host_geometry_fallback(h) && h->ovl_w == 8 && sv_host_extension_side(h) == 39 && strstr(json_of(h), "\"last_reason\":\"none\"") != NULL, "a return to a valid state is presented again, reason cleared");
-    /* unsupported mode: produced above the requested level; the extension is refused, the reason visible once */
+    /* unsupported mode: produced above the requested level; the extension is refused, without a notice */
     set(h, 16, 9, 1, SV_SIDE_RAW);
     f = make(1, 0, 4);
     sv_host_toast(h, "");
-    CHECK(present(h, &f, ++base) == 0 && sv_host_extension_side(h) == 0 && strstr(json_of(h), "\"last_reason\":\"unsupported_mode\"") != NULL && toast_has(h, "not supported"), "a surface produced above the requested level is refused with a reason");
+    CHECK(present(h, &f, ++base) == 0 && sv_host_extension_side(h) == 0 && strstr(json_of(h), "\"last_reason\":\"unsupported_mode\"") != NULL && h->toast_count == 0, "a surface produced above the requested level is refused with a reason");
     sv_host_toast(h, "");
-    CHECK(present(h, &f, ++base) == 0 && h->toast_count == 0, "the notice is raised on the transition, not on every frame");
+    CHECK(present(h, &f, ++base) == 0 && h->toast_count == 0, "unsupported mode: no notice on the next frame either");
     /* Original asks for no extension: a surface produced above it (the normal HUD carrier) is never refused and raises no notice */
     set(h, 4, 3, 0, SV_SIDE_RAW);
     f = make(1, 0, 0);
