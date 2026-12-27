@@ -92,7 +92,7 @@ def sp(src="authored", layer=ABOVE, x=0, y=0, w=1, h=1, tile=1, pal=0, hflip=Fal
     return dict(src=src, layer=layer, x=x, y=y, w=w, h=h, tile=tile, pal=pal, hflip=hflip, vflip=vflip, clip=clip)
 
 
-TOAST = (200, 0, 320, 40)   # picture pixels where the host's once-per-change notice ("Presentation: ...") appears (x0, y0, x1, y1); the sprites of these tests are never placed there
+TOAST = (200, 0, 320, 40)   # picture pixels where the host's notices appear (x0, y0, x1, y1); the sprites of these tests are never placed there
 
 
 def outside_toast(x, y):
