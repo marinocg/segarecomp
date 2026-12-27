@@ -2,6 +2,8 @@
 
 #include "json_lite.hpp"
 #include "private_file.hpp"
+#include "process_tree.hpp"
+#include "process_tree.hpp"
 #include "segarecomp/luau_api.hpp"
 #include "segarecomp/mod.hpp"
 #include "segarecomp/patch.hpp"
@@ -678,7 +680,7 @@ Transport curl_transport(fs::path ca_file, int max_seconds) {
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_APP);
-    SDL_Process *process = SDL_CreateProcessWithProperties(props);
+    SDL_Process *process = launcher::start_process(props);
     SDL_DestroyProperties(props);
     Fetch result = Fetch::unavailable;
     if (process != nullptr) {

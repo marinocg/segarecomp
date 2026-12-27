@@ -83,7 +83,7 @@ void state_dot_text(Ctx &ctx, ImDrawList *dl, ImVec2 right_top, const std::strin
 std::string App::build_action_label(const StatusInfo &info) const {
   if (!info.variant.empty()) {   // SEG-122: the selected variant is a Patched one
     switch (info.status) {
-      case GameStatus::ready: return "Reinstall";   // short on purpose: the Play button already says Patched and the tooltip names the variant
+      case GameStatus::ready: return info.map_update ? "Update" : "Reinstall";   // short on purpose: the Play button already says Patched and the tooltip names the variant
       case GameStatus::failed: return "Try again";
       case GameStatus::stale:
       case GameStatus::playable_older: return "Update";
@@ -91,7 +91,7 @@ std::string App::build_action_label(const StatusInfo &info) const {
     }
   }
   switch (info.status) {
-    case GameStatus::ready: return "Reinstall";
+    case GameStatus::ready: return info.map_update ? "Update" : "Reinstall";
     case GameStatus::metadata_only: return "Install";
     case GameStatus::failed: return "Try again";
     case GameStatus::stale: return "Update";
@@ -125,7 +125,7 @@ void App::play(const std::string &id) {
 std::string App::prepare_label(const LibraryEntry &entry, const StatusInfo &info) const {
   if (!info.variant.empty()) {   // SEG-122: the selected variant is a Patched one
     switch (info.status) {
-      case GameStatus::ready: return "Reinstall";
+      case GameStatus::ready: return info.map_update ? "Update" : "Reinstall";
       case GameStatus::stale:
       case GameStatus::playable_older: return "Update";
       case GameStatus::failed: return "Retry";
@@ -133,7 +133,7 @@ std::string App::prepare_label(const LibraryEntry &entry, const StatusInfo &info
     }
   }
   switch (info.status) {
-    case GameStatus::ready: return "Reinstall";
+    case GameStatus::ready: return info.map_update ? "Update" : "Reinstall";
     case GameStatus::failed: return "Retry";
     case GameStatus::stale:
     case GameStatus::playable_older: return "Update";
@@ -314,6 +314,7 @@ void App::draw_details_identity(LibraryEntry &entry, const StatusInfo &info, flo
       else if (scd_launch_job_.valid() && scd_launch_id_ == entry.id()) { line = entry.sega_cd.native() ? "Checking the program and the disc files before launch..." : "Checking the BIOS, the program and the disc files before launch..."; color = col::warn; }
       else if (!info.scd.outdated_firmware.empty()) { line = "Playable, with an older Segarecomp firmware built in. Updating is recommended, not required."; color = col::warn; }
       else if (info.scd.state == scd::State::ready && entry.scd_record(entry.selected_variant).program_outcome == "executable_unresolved_frontier") { line = scd::outcome_sentence("executable_unresolved_frontier", entry.scd_record(entry.selected_variant).program_stop); color = col::warn; }
+      else if (info.scd.state == scd::State::ready && info.map_update) { line = "Ready to play. A newer recompilation map is available: Update to use it."; color = col::warn; }
       else if (info.scd.state == scd::State::ready) { line = "Ready to play. Sega CD support is experimental: a disc may not run correctly."; color = col::text2; }
       else { line = scd_hint(entry, info); color = col::warn; }
     }
@@ -326,6 +327,7 @@ void App::draw_details_identity(LibraryEntry &entry, const StatusInfo &info, flo
     else if (info.status == GameStatus::playable_older) { line = "Ready to play. An update is available for this game."; color = col::warn; }
     else if (info.older.playable) { line = "The last install did not finish. The earlier version still plays."; color = col::warn; }
     else if (info.rom_missing && !info.runnable()) { line = "The game file is not where it was."; color = col::warn; }
+    else if (info.status == GameStatus::ready && info.map_update) { line = "Ready to play. A newer recompilation map is available: Update to use it."; color = col::warn; }
     else if (info.status == GameStatus::ready) { line = "Ready to play. Last played " + fmt_relative(entry.last_played_at, std::time(nullptr)) + "."; color = col::text2; }
     else if (info.status == GameStatus::metadata_only) { line = "You removed the installed version. Install it again to play."; color = col::info; }
     else if (info.status == GameStatus::failed) { line = "Install failed. See what happened below, then Retry."; color = col::err; }
@@ -460,6 +462,7 @@ void App::draw_details_identity(LibraryEntry &entry, const StatusInfo &info, flo
       if (ImGui::IsItemHovered())
         tooltip(ctx_, queued ? "Take this game out of the queue."
                       : info.sega_cd && !can_build(entry, info) ? (entry.sega_cd.native() ? "Installing needs a free viewer and the disc in place." : "Installing needs a free viewer, the BIOS and the disc in place.")
+                      : info.map_update ? "Install the game again with its newer recompilation map."
                       : info.sega_cd ? (entry.sega_cd.native() ? "Takes several minutes the first time." : "Takes several minutes the first time.")
                       : !can_build(entry, info) ? "Wait for the running game or install to finish."
                       : !info.variant.empty() ? (info.status == GameStatus::ready ? "Install this mod's version again." : "Install the version with this mod. The original game is not touched.")

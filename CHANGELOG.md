@@ -5,6 +5,9 @@ Releases are published on the [Releases](../../releases) page. This file records
 
 ## Unreleased
 
+* **New recompilation maps reach games you already have** (ADR 0413). The launcher looks for newer official maps when it looks for new mods, once a day and with **Refresh**, and says *Update available*
+  on the game. Every install or update takes the newest one. A map you supplied as a file is left alone.
+* **macOS: an install no longer fails now and then with "Bad file descriptor".** The launcher tries the start again when one of its own files closed at that moment.
 * **A game that stops on missing code now asks what to do** instead of restarting by itself: retry Optimized without the recompilation map, retry in Compatibility, or report it on GitHub.
   The retry continues from a moment just before the stop, taken from the rewind history (Genesis, Master System, Sega CD). Games installed by an earlier release need **Update** first
   for the kept moment.

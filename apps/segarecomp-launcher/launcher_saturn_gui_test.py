@@ -193,7 +193,8 @@ def main():
             trace = q.run([f"import_files {q.dir / 'disc' / 'game.chd'}", "wait_import", "frames 6", "review_prepare", "frames 10", "map wait", "frames 6",
                            "expect modal_title=This game cannot be installed yet", f"expect modal_has={text}", "expect build_count=0", "quit"], {"SEGARECOMP_CATALOG_FIXTURE": str(served)})
             check(name, trace, 3)
-            expect(not q.builds() and not list((q.lib / "maps").rglob("*.json")), f"{name}: something was built or installed")
+            kept = [f.relative_to(q.lib / "maps").as_posix() for f in (q.lib / "maps").rglob("*.json")]   # the official list as last read (ADR 0413) is not a map
+            expect(not q.builds() and kept == ["saturn/official.json"], f"{name}: something was built or installed: {kept}")
 
         # Another console's or a damaged disc image is refused at the door.
         (p.dir / "plain.iso").write_bytes(bytes(4096))

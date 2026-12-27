@@ -11,6 +11,7 @@
 #include <iostream>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -105,6 +106,57 @@ int main() {
   server.files[base + "index.json"] = index(sha(first), other);
   server.files[base + sha(first) + ".json"] = first;
   expect(maps::ensure(library, "genesis", other, rom, server.transport(), progress).found == maps::Found::refused && maps::find(library, "genesis", other).path.empty(), "a map of another image is refused");
+
+  // newer official maps: the list is read, kept and compared; nothing is installed by it
+  {
+    const fs::path lib = dir / "watched";
+    const std::string third = map_for(game, R"("0x200","0x400")");
+    const maps::Watched mine{"genesis", game, {}}, stranger{"genesis", other, {}};
+    server.files.clear();
+    server.files[base + "index.json"] = index(sha(first), game);
+    server.files[base + sha(first) + ".json"] = first;
+    expect(maps::official_update(lib, mine).empty(), "no list yet: nothing known");
+    expect(maps::ensure(lib, "genesis", game, rom, server.transport(), progress).found == maps::Found::catalog && maps::official_update(lib, mine).empty(), "the installed map is the official one");
+    expect(maps::refresh_official(lib, {mine, stranger}, server.transport(), progress).empty(), "nothing new");
+    server.files[base + "index.json"] = index(sha(third), game);
+    server.files[base + sha(third) + ".json"] = third;
+    server.asked.clear();
+    expect(maps::refresh_official(lib, {mine, stranger}, server.transport(), progress) == std::vector<std::string>{game}, "a newer map is news for its game only");
+    expect(server.asked == std::vector<std::string>{base + "index.json"} && maps::find(lib, "genesis", game).map_sha256 == sha(first), "one request, and nothing is installed");
+    expect(maps::official_update(lib, mine) == sha(third) && maps::refresh_official(lib, {mine}, server.transport(), progress).empty(), "still offered, told once");
+    server.asked.clear();
+    expect(maps::refresh_official(lib, {}, server.transport(), progress).empty() && server.asked.empty(), "no installed game with a map: no request");
+    const auto kept = std::exchange(server.files, {});
+    expect(maps::refresh_official(lib, {mine}, server.transport(), progress).empty() && maps::official_update(lib, mine) == sha(third), "an unreachable list keeps the last one");
+    server.files = kept;
+    expect(maps::set_enabled(lib, "genesis", game, false) && maps::official_update(lib, mine).empty() && maps::set_enabled(lib, "genesis", game, true), "maps switched off for the game: no offer");
+    server.files[base + sha(third) + ".json"] = map_for(other);   // the list names a file this release cannot use
+    server.files[base + "index.json"] = index(sha(map_for(other)), game);
+    server.files[base + sha(map_for(other)) + ".json"] = map_for(other);
+    expect(maps::ensure(lib, "genesis", game, rom, server.transport(), progress, true).found == maps::Found::refused && maps::official_update(lib, mine).empty(), "a refused map is not offered again");
+    expect(maps::refresh_official(lib, {mine}, server.transport(), progress).empty() && maps::find(lib, "genesis", game).map_sha256 == sha(first), "nor after the next list; the installed one stays");
+    server.files = kept;
+    expect(maps::ensure(lib, "genesis", game, rom, server.transport(), progress, true).found == maps::Found::catalog && maps::official_update(lib, mine).empty(), "installed: no longer offered");
+    put(dir / "own.json", first);
+    expect(maps::install(lib, "genesis", game, dir / "own.json", "file").empty() && !maps::replaceable(maps::find(lib, "genesis", game)) && maps::official_update(lib, mine).empty(), "the player's own file is never replaced by itself");
+    put(lib / "maps" / "genesis" / "official.json", "{");
+    expect(maps::official_update(lib, mine).empty(), "a damaged list is no list");
+    // a Sega CD game is known by its disc's data track, measured once; a disc that cannot be read has no offer
+    const std::string scd_base = maps::catalog_url(*maps::platform("sega-cd"));
+    server.files[scd_base + "index.json"] = R"({"format":1,"platform":"sega-cd","maps":[{"disc_sha256":")" + other + R"(","map_sha256":")" + sha(first) + R"("}]})";
+    const maps::Watched disc{"sega-cd", game, dir / "missing.cue"};
+    expect(maps::refresh_official(lib, {disc}, server.transport(), progress).empty() && maps::official_update(lib, disc).empty(), "an unreadable disc");
+    put(lib / "maps" / "sega-cd" / "official.json", R"({"schema":1,"maps":[],"discs":[{"game":")" + game + R"(","identity":")" + other + R"("}],"refused":[]})");
+    expect(maps::refresh_official(lib, {disc}, server.transport(), progress) == std::vector<std::string>{game} && maps::official_update(lib, disc) == sha(first), "a disc measured before");
+    // which games are looked for
+    LibraryEntry e;
+    e.platform_id = "genesis"; e.sha256 = game; e.aot_policy = "optimized";
+    expect(!maps::watch(e), "a game that is not installed");
+    e.builds.emplace_back();
+    expect(maps::watch(e).has_value(), "an installed Optimized game");
+    e.aot_policy = "compatibility";
+    expect(!maps::watch(e), "Compatibility uses no map");
+  }
 
   // the view: attached for the original image, with the choice, with any mod, and never for a schema 2 patch, whose image the launcher makes itself
   LibraryEntry entry;
