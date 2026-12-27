@@ -214,10 +214,44 @@ jobs:
           python "$GITHUB_WORKSPACE/packaging/dependency_check.py" "$RUNNER_TEMP/extracted" "$RUNNER_TEMP/extracted/$launcher"
           python "$GITHUB_WORKSPACE/packaging/smoke_test.py" "$RUNNER_TEMP/extracted/$launcher"
 
+      - name: "AppImage (Linux): build it, run it, and smoke test what it holds"
+        if: runner.os == 'Linux'
+        run: |
+          image="$PWD/dist/segarecomp-${VERSION}-${{ matrix.name }}.AppImage"
+          packaging/linux/build-appimage.sh stage/Segarecomp "$image" "$WORK/appimage"
+          echo "INSTALLABLE=dist/$(basename "$image")" >> "$GITHUB_ENV"
+          rm -rf "$RUNNER_TEMP/appimage" && mkdir "$RUNNER_TEMP/appimage" && cd "$RUNNER_TEMP/appimage"
+          APPIMAGE_EXTRACT_AND_RUN=1 SDL_VIDEODRIVER=dummy "$image" --input-report   # starts through the AppImage's own runtime and AppRun
+          "$image" --appimage-extract > /dev/null
+          python "$GITHUB_WORKSPACE/packaging/smoke_test.py" "$PWD/squashfs-root/usr/lib/segarecomp/Segarecomp"
+          "$GITHUB_WORKSPACE/packaging/linux/appimage_relocation_test.sh" "$image" "$RUNNER_TEMP/appimage-moved"
+
+      - name: "Installer (Windows): build it, install silently, smoke test the installed copy, uninstall"
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE -ne 0) { exit 1 } }
+          $name = "segarecomp-$env:VERSION-${{ matrix.name }}-setup"
+          & $iscc "/DAppVersion=$env:VERSION" "/DPackageDir=$PWD\stage\Segarecomp" "/DOutputDir=$PWD\dist" "/DOutputName=$name" packaging\windows\segarecomp.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          "INSTALLABLE=dist/$name.exe" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          $dir = "$env:RUNNER_TEMP\installed"
+          $p = Start-Process "$PWD\dist\$name.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER',"/DIR=$dir" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Write-Error "install failed: $($p.ExitCode)"; exit 1 }
+          Push-Location $env:RUNNER_TEMP
+          python "$env:GITHUB_WORKSPACE\packaging\smoke_test.py" "$dir\Segarecomp.exe"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Pop-Location
+          $u = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($u.ExitCode -ne 0) { Write-Error "uninstall failed: $($u.ExitCode)"; exit 1 }
+
       - uses: actions/upload-artifact@v4
         with:
           name: segarecomp-${{ matrix.name }}
-          path: ${{ env.ARCHIVE }}
+          path: |
+            ${{ env.ARCHIVE }}
+            ${{ env.INSTALLABLE }}
           if-no-files-found: error
 
   publish:
@@ -241,5 +275,5 @@ jobs:
         run: |
           pre=""; case "$GITHUB_REF_NAME" in *-*) pre="--prerelease" ;; esac
           gh release create "$GITHUB_REF_NAME" $pre --repo "$GITHUB_REPOSITORY" --title "Segarecomp $GITHUB_REF_NAME" \
-            --notes "Experimental consumer build. Download the archive for your platform, extract it, open Segarecomp and drop in a ROM you legally own. No ROMs are included. See README.txt in the archive; verify downloads against SHA256SUMS.txt. The automatic 'Source code' archives are not consumer packages." \
+            --notes "Experimental consumer build. Windows: run the -setup.exe (or extract the .zip). Linux: make the .AppImage executable and open it (or extract the .tar.gz). macOS: extract the .zip. Then drop in a ROM you legally own. No ROMs are included. See README.txt in the archive; verify downloads against SHA256SUMS.txt. The Windows builds are not code-signed, so SmartScreen may ask before the first run. The automatic 'Source code' archives are not consumer packages." \
             dist/*

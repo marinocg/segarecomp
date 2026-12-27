@@ -206,6 +206,8 @@ inline constexpr int runtime_contract = 1;
 // The Master System baseline profile the launcher builds for (mirrors the machine library's one profile name).
 inline constexpr const char *sms_profile = "sms2_ntsc_export";
 [[nodiscard]] std::filesystem::path entry_dir(const RomView &rom, const Layout &layout);
+// The installation's part of that identity: its path, except inside an AppImage (APPIMAGE and APPDIR set), which is mounted somewhere new on every start.
+[[nodiscard]] std::string install_identity(const std::filesystem::path &root, const char *appimage, const char *appdir);
 [[nodiscard]] bool entry_ready(const std::filesystem::path &entry);
 [[nodiscard]] std::filesystem::path entry_executable(const std::filesystem::path &entry);
 // The machine-readable `aot_policy` member of a finished build's status.json (a thin read; no human text is parsed).
