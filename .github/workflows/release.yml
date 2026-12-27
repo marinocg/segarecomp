@@ -246,12 +246,19 @@ jobs:
           $u = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
           if ($u.ExitCode -ne 0) { Write-Error "uninstall failed: $($u.ExitCode)"; exit 1 }
 
-      - uses: actions/upload-artifact@v4
+      # One artifact per download: GitHub wraps each artifact in its own zip, so a shared one would bundle the portable archive with the installer.
+      - name: Upload the portable archive
+        uses: actions/upload-artifact@v4
         with:
-          name: segarecomp-${{ matrix.name }}
-          path: |
-            ${{ env.ARCHIVE }}
-            ${{ env.INSTALLABLE }}
+          name: segarecomp-${{ matrix.name }}-portable
+          path: ${{ env.ARCHIVE }}
+          if-no-files-found: error
+      - name: Upload the installer (Windows) or AppImage (Linux)
+        if: runner.os != 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: segarecomp-${{ matrix.name }}-${{ runner.os == 'Windows' && 'installer' || 'appimage' }}
+          path: ${{ env.INSTALLABLE }}
           if-no-files-found: error
 
   publish:

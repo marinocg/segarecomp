@@ -4,6 +4,8 @@ The release package is `cmake --install` of a Release build with `-DSEGARECOMP_B
 third-party inputs (`install.cmake`). `.github/workflows/release.yml` does exactly this per host (also on pull requests that touch packaging, without publishing; run it by hand with **Actions > release > Run workflow**), archives the result,
 **extracts the archive into a clean directory and runs `smoke_test.py` against it**, then publishes archives and
 `SHA256SUMS.txt` for a `v*` tag (a manual run is a dry run that only uploads artifacts).
+Each run uploads the portable archive and the installer/AppImage as separate artifacts (`segarecomp-<host>-portable`, `-installer`, `-appimage`);
+a release lists the same files individually.
 
 ## Pinned inputs
 
