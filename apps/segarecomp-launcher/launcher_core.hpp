@@ -313,6 +313,14 @@ struct RestartDecision { bool restart = false; RomView next; std::string notice;
 // code its map or model left out ends with the typed `unresolved_indirect_target` and restarts once, from reset, in Compatibility.
 [[nodiscard]] RestartDecision decide_after_stop(const RomView &rom, int exit_code, const std::filesystem::path &run_log, bool already_restarted);
 [[nodiscard]] std::string read_tail(const std::filesystem::path &path, std::size_t max_bytes);
+// The window's question after a play ended on code its build does not contain (the headless `--run` keeps decide_after_stop's own one restart).
+// `stop_class` is "" for any other ending. Genesis says it in its run log, Master System Optimized with its typed exit status.
+[[nodiscard]] std::string missing_code_stop(const RomView &rom, int exit_code, const std::filesystem::path &run_log);
+// Sega CD: the typed stop classes that mean code the build left out.
+[[nodiscard]] bool scd_missing_code_class(const std::string &stop_class);
+// The other builds worth trying: without the recompilation map while Optimized used one, and Compatibility while anything else was running.
+struct RetryOffer { bool without_map = false, compatibility = false; };
+[[nodiscard]] RetryOffer retry_offer(bool optimized, bool used_map);
 [[nodiscard]] std::string host_description();
 
 enum class StageState { pending, running, done };

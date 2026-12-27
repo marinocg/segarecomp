@@ -160,6 +160,19 @@ def main():
     check("AVAIL 0 Rewind is unavailable: one saved moment" in out and "does not fit" in out and hists(out)[0]["count"] == 0, "a snapshot larger than the budget disables rewind with an explicit reason and keeps no memory")
     check(full(out)[0] == straight, "and the game runs on, bit-identical to the unrewound run")
 
+    # ================= the moment kept when a game stops on missing code =================
+    s = prelude()
+    s.raw("newest 6")
+    run_steps(s, steps_for(5.2))
+    s.raw("fullhash")
+    s.raw("newest 6")
+    s.raw("load 6")
+    s.raw("fullhash")
+    out, _ = run(exe, s, big, state_dir=str(tmp / "moment"))
+    kept = full(out)
+    check("NEWEST 6 -1" in out and "NEWEST 6 0" in out and re.search(r"^LOAD 6 0 ", out, re.M) is not None and len(kept) == 2 and kept[0] != kept[1],
+          "with no history nothing is kept; later the newest remembered moment (not the live machine) is written and loads")
+
     # ================= cancel mutates nothing =================
     s = prelude()
     run_steps(s, steps_for(5.2))

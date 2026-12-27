@@ -5,6 +5,9 @@ Releases are published on the [Releases](../../releases) page. This file records
 
 ## Unreleased
 
+* **A game that stops on missing code now asks what to do** instead of restarting by itself: retry Optimized without the recompilation map, retry in Compatibility, or report it on GitHub.
+  The retry continues from a moment just before the stop, taken from the rewind history (Genesis, Master System, Sega CD). Games installed by an earlier release need **Update** first
+  for the kept moment.
 * **Dither Blending is sharper and leaves fewer dots** (ADR 0377): light beams and clouds are blended up to their slanted edges and over textured backgrounds, and what shows through them and through
   striped waterfalls is much less smeared.
 * **More Genesis games start, and line effects are drawn** (ADR 0411): games that copy a very short interrupt routine to work RAM no longer stop at their first frame, and games whose

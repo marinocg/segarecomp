@@ -347,6 +347,21 @@ static int p_load_slot(void *ctx, int slot, char *error, size_t cap) {
   return 0;
 }
 
+static int p_save_newest(void *ctx, int slot) {
+  SvStateService *s = (SvStateService *)ctx;
+  char name[SLOT_NAME_MAX];
+  const RewindEntry *e;
+  SvStoreStatus written;
+  if (!slot_valid(slot) || !states_ready(s, NULL, 0U) || s->history_count == 0U) return -1;
+  e = &s->history[s->history_count - 1U];
+  slot_file_name(slot, name, sizeof name);
+  written = sv_store_ensure_dir(s->state_dir);
+  if (written == SV_STORE_OK) written = sv_store_replace_file(s->state_dir, name, e->data, e->size, 0);
+  if (written != SV_STORE_OK) { log_event("save", slot, "failed", sv_store_status_text(written)); return -1; }
+  log_event("save", slot, "ok", name);
+  return 0;
+}
+
 /* ---------------------------------------------------------------------------------------------------------------------------------- */
 
 SvStateService *sv_state_service_create(const SvStateServiceConfig *config) {
@@ -385,6 +400,7 @@ void sv_state_service_provider(SvStateService *s, SvStateProvider *out) {
   out->rewind_opened = p_rewind_opened;
   out->rewind_cancelled = p_rewind_cancelled;
   out->history_note = p_history_note;
+  out->save_newest = p_save_newest;
 }
 
 void sv_state_service_stats(const SvStateService *s, SvStateServiceStats *out) {

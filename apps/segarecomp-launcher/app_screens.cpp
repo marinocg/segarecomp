@@ -1068,6 +1068,7 @@ void App::draw_modal(float w, float h) {
   ImDrawList *dl = ImGui::GetWindowDrawList();
   dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), col::scrim);
   if (modal_.kind == Modal::Kind::saturn_bios) { draw_saturn_bios_sheet(w, h); ImGui::End(); return; }
+  if (modal_.kind == Modal::Kind::recovery) { draw_recovery_sheet(w, h); return; }
   const float pw = std::min(w - ctx_.u(40.0F), ctx_.u(620.0F)), inner = pw - ctx_.u(48.0F), px = ctx_.u(12.5F);
   const bool is_plan = modal_.kind == Modal::Kind::plan;
   std::vector<std::pair<std::string, std::uintmax_t>> cats;

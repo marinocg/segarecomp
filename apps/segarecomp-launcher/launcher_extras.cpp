@@ -102,6 +102,20 @@ std::string game_report_url(const GameReport &r) {
   return url;
 }
 
+std::string bug_report_url(const GameReport &r, const std::string &problem) {
+  std::string url = "https://github.com/marinocg/segarecomp/issues/new?template=bug_report.yml";
+  const auto add = [&url](const char *field, const std::string &value, std::size_t most) {
+    if (!value.empty()) url += std::string("&") + field + "=" + percent(value, most);
+  };
+  add("title", "Game stopped on missing code: " + r.title, 120);
+  add("problem", problem, 600);
+  add("version", r.version, 40);
+  add("system", r.system, 40);
+  add("game", r.title + ", " + r.console + (r.region.empty() ? std::string() : ", " + r.region) + (r.identity.empty() ? std::string() : " (SHA-256 " + r.identity + ")"), 200);
+  add("mods", r.mode + (r.mods.empty() ? std::string() : ", " + r.mods), 160);
+  return url;
+}
+
 const std::vector<WorkingGames> &working_games() {
   static const std::vector<WorkingGames> list = {
       {"Genesis / Mega Drive", "Sonic the Hedgehog", "completed"},

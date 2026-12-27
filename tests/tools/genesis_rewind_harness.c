@@ -158,6 +158,8 @@ int main(int argc, char **argv) {
       char error[96] = "";
       const int rc = provider.save_slot(provider.ctx, (int)a, error, sizeof error);
       printf("SAVE %lu %d %s\n", a, rc, error);
+    } else if (strcmp(op, "newest") == 0) {   /* the moment kept when a game stops on missing code */
+      printf("NEWEST %lu %d\n", a, provider.save_newest(provider.ctx, (int)a));
     } else if (strcmp(op, "load") == 0) {
       char error[96] = "";
       const int rc = provider.load_slot(provider.ctx, (int)a, error, sizeof error);   /* (a separate statement: printf argument evaluation order is unspecified) */

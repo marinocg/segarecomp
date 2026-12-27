@@ -4,7 +4,7 @@
   beside     Prepare finds `*.map.json` beside the game and builds with it; switching the map off or on needs a new preparation, and the previous program stays playable until then
   catalog    without one, the official list is asked once per session (SEGARECOMP_CATALOG_FIXTURE replaces the transport) and the checked map is installed and used
   offline    an unreachable list, or the online catalog switched off (not one request), builds without a map
-  stop       an Optimized program that reaches code its map left out restarts once in Compatibility
+  stop       a program that reaches code its build left out asks first: without the map, then Compatibility, resuming the kept moment; report only when nothing is broader
 
 usage: launcher_maps_gui_test.py <Segarecomp> <fake_segarecomp> <fake_game>
 """
@@ -75,12 +75,32 @@ def main():
 
         p = profile("stop", 15)
         (p.dir / "game.map.json").write_bytes(document(p.source))
-        script = OPEN + ["mode optimized", "frames 6"] + PREPARE + expect(status="Ready") + ["play", "frames 30", "wait_idle", "frames 40"] + expect(mode="Compatibility", status="Ready")
+        # A stop on missing code asks; nothing restarts by itself. With a map: first without it, then only Compatibility is left, each resuming the kept moment.
+        WAIT = ["frames 30", "wait_idle", "frames 40"]
+        script = OPEN + ["mode optimized", "frames 6"] + PREPARE + expect(status="Ready") + ["play"] + WAIT + expect(modal="1", modal_title="The game stopped")
+        script += ["recover report", "frames 4"] + expect(modal="1")
+        script += ["recover without_map"] + WAIT + expect(modal="1", map="off")
+        script += ["recover without_map", "frames 4"] + expect(modal="1")   # no longer offered: nothing happens
+        script += ["recover compatibility"] + WAIT + expect(modal="0", mode="Compatibility", status="Ready")
         script += ["quit"]
-        trace = p.run(script, {"FAKE_GENESIS_STOP": "1"})
+        resumes = p.dir / "resume.log"
+        trace = p.run(script, {"FAKE_GENESIS_STOP": "1", "FAKE_KEEP_MOMENT": "1", "FAKE_GAME_RESUME_LOG": str(resumes)})
         r.check("stop", script, trace)
-        r.expect(sum(1 for l in trace if l.startswith("run=started")) == 2 and any(l.startswith("restart=compatibility") for l in trace), f"stop: {trace!r}")
-        r.expect(len(p.args()) == 2 and "--recompilation-map" not in p.args()[1], f"stop: {p.args()!r}")
+        offers = [l for l in trace if l.startswith("recovery=offered")]
+        r.expect(len(offers) == 2 and "without_map=1 compatibility=1 moment=1" in offers[0] and "without_map=0 compatibility=1 moment=1" in offers[1], f"stop: offers {offers!r}")
+        r.expect(any(l.startswith("report_url=") and "template=bug_report.yml" in l for l in trace), "stop: the report opens the bug form")
+        r.expect(sum(1 for l in trace if l.startswith("run=started")) == 3, f"stop: {trace!r}")
+        r.expect(resumes.read_text().split("\n")[:3] == ["optimized resume=-", "optimized resume=1", "compatibility resume=1"], f"stop: {resumes.read_text()!r}")
+        builds = p.args()
+        r.expect(len(builds) == 3 and "--recompilation-map" in builds[0] and not any("--recompilation-map" in a for a in builds[1:]), f"stop: {builds!r}")
+
+        # Compatibility has no broader build: only the report. Without a kept moment nothing claims one.
+        p = profile("stop-compat", 16)
+        script = OPEN + ["mode compatibility", "frames 6"] + PREPARE + ["play"] + WAIT + expect(modal="1") + ["recover compatibility", "frames 4"] + expect(modal="1") + ["recover close", "frames 4"] + expect(modal="0")
+        script += ["quit"]
+        trace = p.run(script, {"FAKE_GENESIS_STOP": "all"})
+        r.check("stop-compat", script, trace)
+        r.expect(any("without_map=0 compatibility=0 moment=0" in l for l in trace) and sum(1 for l in trace if l.startswith("run=started")) == 1, f"stop-compat: {trace!r}")
 
     if r.failures:
         print("\n".join(r.failures))

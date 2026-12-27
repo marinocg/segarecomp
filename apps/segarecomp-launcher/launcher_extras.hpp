@@ -22,6 +22,8 @@ struct GameReport {
 };
 // The GitHub form (.github/ISSUE_TEMPLATE/game_report.yml) with the facts filled in. Nothing is sent: the browser shows the form and the player submits it.
 [[nodiscard]] std::string game_report_url(const GameReport &report);
+// The bug form (.github/ISSUE_TEMPLATE/bug_report.yml) for a game that stopped, `problem` in its "What happened" box. Nothing is sent either.
+[[nodiscard]] std::string bug_report_url(const GameReport &report, const std::string &problem);
 
 // Games the project has run, from the table in README.md, as lines of text.
 struct WorkingGames { std::string console, games, how; };

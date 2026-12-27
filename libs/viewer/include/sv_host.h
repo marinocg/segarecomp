@@ -141,6 +141,9 @@ void sv_host_set_audio(SvHost *host, struct SDL_AudioStream *stream);
 /* Shows the final state of a stopped guest instead of a blank window and waits for a key/button/close. Returns immediately on a
  * headless video driver or when SEGARECOMP_VIEWER_NO_STOP_SCREEN is set. */
 void sv_host_stop_screen(SvHost *host, const char *title, const char *detail);
+/* Called when the guest stopped on code the build does not contain. In a launcher play session (SEGARECOMP_AUTO_SAVE=1) keeps the newest rewind moment as
+ * the automatic state, so another build of the game can resume from it. 1 when a state was written; 0 otherwise (no session, no history, no states). */
+int sv_host_keep_recovery_state(SvHost *host);
 /* SEG-131 (ADR 0278): registers the adapter's whole-machine save-state / rewind capabilities (copied; NULL unregisters). Without a provider the pause menu shows
  * accurate disabled Save State / Load State / Rewind rows. The provider is called only from sv_host_service (the adapter's snapshot barrier). */
 void sv_host_set_state_provider(SvHost *host, const SvStateProvider *provider);

@@ -4120,7 +4120,8 @@ static ConstantNumberParseResult parseInteger(double& result, const char* data, 
             return base == 2 ? ConstantNumberParseResult::BinOverflow : ConstantNumberParseResult::HexOverflow;
     }
 
-    if (value >= (1ull << 53) && static_cast<unsigned long long>(result) != value)
+    // SEGARECOMP local patch (third_party/luau/PIN.txt): a value near ULLONG_MAX rounds to 2^64 as a double, and converting that back is undefined. It is imprecise either way.
+    if (value >= (1ull << 53) && (result >= 18446744073709551616.0 || static_cast<unsigned long long>(result) != value))
         return ConstantNumberParseResult::Imprecise;
 
     return ConstantNumberParseResult::Ok;

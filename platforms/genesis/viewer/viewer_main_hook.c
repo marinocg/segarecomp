@@ -582,7 +582,12 @@ GenesisControlTransfer genesis_viewer_hook_run(GenesisRuntime *runtime, GenesisD
             (unsigned long long)g_presenter.refused, (unsigned long long)g_presenter.discarded, (unsigned long long)g_presenter.underruns);
   }
 #endif
-  if (r.outcome == GENESIS_VIEWER_GUEST_STOP || r.outcome == GENESIS_VIEWER_HOST_ERROR) {
+  /* A stop on code this build left out: keep a moment to resume from and leave the explanation to the launcher, which offers another build. */
+  const int missing_code = r.outcome == GENESIS_VIEWER_GUEST_STOP && r.transfer.kind == GENESIS_STOP &&
+                           (r.transfer.stop.stop_class == GENESIS_STOP_UNRESOLVED_INDIRECT_TARGET || r.transfer.stop.stop_class == GENESIS_STOP_KNOWN_BUT_UNEMITTED_TARGET ||
+                            r.transfer.stop.stop_class == GENESIS_STOP_DISCOVERY_PREFIX_BOUNDARY);
+  if (missing_code) (void)sv_host_keep_recovery_state(genesis_sdl3_viewer_sv_host(sdl));
+  if ((r.outcome == GENESIS_VIEWER_GUEST_STOP && !(missing_code && getenv("SEGARECOMP_AUTO_SAVE") != NULL)) || r.outcome == GENESIS_VIEWER_HOST_ERROR) {
     char detail[160];
     snprintf(detail, sizeof detail, "The generated program stopped with a typed guest stop (code %d) at 68000 PC %06X. Nothing was lost: the machine fails closed rather than guess.",
              (int)r.transfer.kind, (unsigned)runtime->pc);

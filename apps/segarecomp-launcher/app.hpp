@@ -148,7 +148,7 @@ struct ReviewItem {
 };
 
 struct Modal {
-  enum class Kind { none, message, plan, remove_entries, clear_library, restore_defaults, install_patch, remove_patch, import_saves, saturn_bios } kind = Kind::none;
+  enum class Kind { none, message, plan, remove_entries, clear_library, restore_defaults, install_patch, remove_patch, import_saves, saturn_bios, recovery } kind = Kind::none;
   std::string title;
   std::vector<std::string> lines;
   Plan plan;
@@ -163,6 +163,8 @@ struct Modal {
   std::string retry_id;           // message: the game a "Try again" button installs, "" = no such button
   bool then_build = false;        // saturn_bios: the game is installed as soon as its BIOS is accepted
   bool code_bearing = false;      // install_patch: the package carries executable source and the sheet is the user's approval of its exact identity
+  RetryOffer offer;               // recovery: the broader builds it offers (`target` is the stop class)
+  bool moment = false;            // recovery: a moment just before the stop was kept
 };
 
 class App;
@@ -320,6 +322,15 @@ private:
   [[nodiscard]] bool can_resume(const LibraryEntry &entry, const StatusInfo &info) const;
   void end_session(LibraryEntry &entry, const std::filesystem::path &run_log);   // play time and the resume marker, after a game has ended
   void report_game(const LibraryEntry &entry, const StatusInfo &info);
+  [[nodiscard]] GameReport report_facts(const LibraryEntry &entry) const;
+  void open_report(const std::string &url);
+  // ---- a play that ended on code its build does not contain (app_recovery.cpp) ----
+  [[nodiscard]] static std::string stop_moment_key(const LibraryEntry &entry);   // the resume marker of a moment any build of this version may continue
+  [[nodiscard]] bool scd_uses_map(const LibraryEntry &entry) const;
+  void offer_retry(const LibraryEntry &entry, const RetryOffer &offer, const std::string &stop_class, bool moment);
+  void retry_after_stop(const std::string &choice);   // without_map | compatibility | report | close
+  void draw_recovery_sheet(float w, float h);
+  std::string scd_retry_id_;       // the Sega CD game to start once its retry build is attached
   void show_working_games();
   void browse_folder();
   std::string resume_id_;          // the game the next launch resumes

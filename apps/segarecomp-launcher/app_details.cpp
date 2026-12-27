@@ -40,7 +40,7 @@ std::string scd_mode_name(const std::string &code) { return code == "file_first"
 const char *run_label(const std::string &run) {
   if (run == "clean") return "ended normally";
   if (run == "failed") return "stopped with an error";
-  if (run == "unadmitted_pc") return "stopped on omitted code (restarted in Compatibility)";
+  if (run == "unadmitted_pc") return "stopped on code its build left out";
   return "no result recorded";
 }
 

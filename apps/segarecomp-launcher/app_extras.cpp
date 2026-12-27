@@ -10,6 +10,7 @@ using uih::u8s;
 
 bool App::can_resume(const LibraryEntry &entry, const StatusInfo &info) const {
   if (entry.resume_key.empty() || game_ || !can_play(info)) return false;
+  if (entry.resume_key == stop_moment_key(entry)) return true;   // kept when the game stopped on missing code: any build of this version may continue it
   if (entry.platform_id == "sega-cd") return entry.resume_key == "scd-" + entry.sha256.substr(0, 16) + "/" + entry.selected_variant;
   return entry.resume_key == u8s(info.status == GameStatus::ready ? info.entry.filename() : info.older.dir.filename());
 }
@@ -31,7 +32,9 @@ void App::end_session(LibraryEntry &entry, const fs::path &run_log) {
   session_started_ = 0;
 }
 
-void App::report_game(const LibraryEntry &entry, const StatusInfo &info) {
+std::string App::stop_moment_key(const LibraryEntry &entry) { return "moment/" + entry.selected_variant; }
+
+GameReport App::report_facts(const LibraryEntry &entry) const {
   GameReport report;
   report.title = entry.title();
   report.console = entry.platform_id == "genesis" ? "Genesis / Mega Drive" : entry.platform_id == "master-system" ? "Master System" : entry.platform_id == "sega-cd" ? "Sega CD" : "Saturn";
@@ -41,8 +44,15 @@ void App::report_game(const LibraryEntry &entry, const StatusInfo &info) {
   report.system = std::string(SDL_GetPlatform());
   report.mode = selected_mode_label(entry);
   if (const InstalledPatch *mod = entry.selected_patch()) report.mods = mod->name + " " + mod->version;
+  return report;
+}
+
+void App::report_game(const LibraryEntry &entry, const StatusInfo &info) {
   (void)info;
-  const std::string url = game_report_url(report);
+  open_report(game_report_url(report_facts(entry)));
+}
+
+void App::open_report(const std::string &url) {
   trace("report=opened");
   if (!script_.empty()) { trace("report_url=" + url); return; }   // a scripted window never opens a browser
   if (!SDL_OpenURL(url.c_str())) { SDL_SetClipboardText(url.c_str()); toast("The browser could not be opened. The link is on your clipboard.", true); }

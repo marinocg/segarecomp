@@ -2487,6 +2487,10 @@ static void auto_resume(SvHost *h) {
   else snprintf(text, sizeof text, "Could not resume: %s", error[0] != '\0' ? error : "unknown error");
   sv_host_toast(h, text);
 }
+int sv_host_keep_recovery_state(SvHost *h) {
+  if (h == NULL || !wanted("SEGARECOMP_AUTO_SAVE") || !states_usable(h) || h->state.save_newest == NULL) return 0;
+  return h->state.save_newest(h->state.ctx, SV_STATE_AUTO_SLOT) == 0;
+}
 static void auto_save(SvHost *h) {
   char error[96] = "";
   if (h->auto_saved || !wanted("SEGARECOMP_AUTO_SAVE") || !states_usable(h) || h->state.save_slot == NULL) return;

@@ -66,6 +66,7 @@ struct Lookup {
                             const remote::Transport &transport, remote::Progress &progress, bool again = false);
 
 // The map of the Sega CD disc behind `cue`, looked up as `ensure` does, when the player has not switched it off; "" = none (also when the disc cannot be read).
+[[nodiscard]] std::string disc_identity(const std::filesystem::path &cue);   // the data-track digest a Sega CD map names; "" when the disc cannot be read
 [[nodiscard]] std::filesystem::path for_disc(const std::filesystem::path &library, const std::filesystem::path &cue, const remote::Transport &transport);
 
 // Whether a map can describe what this view builds: a console with maps, and the player's own cartridge, with or without

@@ -439,6 +439,7 @@ void run_luau_source(std::span<const std::uint8_t> data) {
 }
 std::vector<Bytes> seeds_luau_source(const std::filesystem::path &root) {
   std::vector<Bytes> out{bytes_of("local t = {}\nfor i = 1, 10 do t[i] = `v{i}` end\nfunction frame_begin() return t end\n")};
+  out.push_back(bytes_of("local a, b = 0xffffffffffffffff, 0b1111111111111111111111111111111111111111111111111111111111111111\n")); // rounds to 2^64 as a double
   for (const Sample &s : samples(root))
     for (const auto &[path, bytes] : s.files)
       if (path.size() > 5 && path.compare(path.size() - 5, 5, ".luau") == 0) out.push_back(bytes);

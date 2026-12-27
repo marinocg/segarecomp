@@ -341,6 +341,21 @@ static int p_save_slot(void *ctx, int slot, char *error, size_t cap) {
   return 0;
 }
 
+static int p_save_newest(void *ctx, int slot) {
+  GenesisViewerState *s = (GenesisViewerState *)ctx;
+  char name[SLOT_FILE_MAX];
+  const RewindEntry *e;
+  GenesisPersistStatus written;
+  if (!slot_valid(slot) || !states_ready(s, NULL, 0U) || s->history_count == 0U) return -1;
+  e = &s->history[s->history_count - 1U];
+  slot_file_name(slot, name, sizeof name);
+  written = genesis_persist_ensure_dir(s->state_dir);
+  if (written == GENESIS_PERSIST_OK) written = genesis_persist_replace_file(s->state_dir, name, e->snapshot.data, e->snapshot.size, 0);
+  if (written != GENESIS_PERSIST_OK) { log_event("save", slot, "failed", genesis_persist_status_text(written)); return -1; }
+  log_event("save", slot, "ok", name);
+  return 0;
+}
+
 static int p_load_slot(void *ctx, int slot, char *error, size_t cap) {
   GenesisViewerState *s = (GenesisViewerState *)ctx;
   char name[SLOT_FILE_MAX], why[96];
@@ -406,6 +421,7 @@ void genesis_viewer_state_provider(GenesisViewerState *state, SvStateProvider *o
   out->rewind_opened = p_rewind_opened;
   out->rewind_cancelled = p_rewind_cancelled;
   out->history_note = p_history_note;
+  out->save_newest = p_save_newest;
 }
 
 void genesis_viewer_state_stats(const GenesisViewerState *state, GenesisViewerStateStats *out) {
