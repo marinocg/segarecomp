@@ -6979,11 +6979,12 @@ std::string emit_m68k_general_startup_bridge_c_to(std::ostream &sink, const Fron
   }
   // ADR 0097 amendment: a work-RAM IRQ6 vector whose stub address carries a materialized, byte-guarded JMP thunk entry is an
   // ordinary compiled handler entry: the CPU-owned exception entry delivers the interrupt to the stub address and the stub
-  // instruction retires normally. Without such an entry the typed irq6_vector_in_work_ram stop remains.
+  // instruction retires normally. An entry of an immutable-copy alias image (ADR 0049, ADR 0411) is the same case. Without such
+  // an entry the typed irq6_vector_in_work_ram stop remains.
   bool irq6_vector_thunk_compiled = false;
   if (irq6_handler_hex.empty() && partial.accepted_prefix.irq6_vector_in_work_ram)
     for (const auto &aot_entry : partial.accepted_prefix.immutable_rom_aot_entries)
-      if ((aot_entry.materialized_ram_thunk || aot_entry.ram_jmp_live_operand) &&
+      if ((aot_entry.materialized_ram_thunk || aot_entry.ram_jmp_live_operand || aot_entry.execution_alias) &&
           aot_entry.decoded.provenance.source.address.value == partial.accepted_prefix.irq6_vector_ram_entry) {
         irq6_handler_hex = hex(partial.accepted_prefix.irq6_vector_ram_entry, 8);
         irq6_vector_thunk_compiled = true;
@@ -7011,6 +7012,16 @@ std::string emit_m68k_general_startup_bridge_c_to(std::ostream &sink, const Fron
         software_exception_handler_hex.emplace_back(software_vector, hex(handler.value, 8));
         break;
       }
+  // ADR 0411: an admitted H-interrupt handler whose block was not retained but whose body is compiled as an immutable-ROM entry is
+  // installed, by the rule that already holds for the IRQ6 autovector above. Without it every H-interrupt would be dropped.
+  if (const auto hint = partial.accepted_prefix.software_exception_handler_entries.find(28U);
+      hint != partial.accepted_prefix.software_exception_handler_entries.end() &&
+      std::none_of(software_exception_handler_hex.begin(), software_exception_handler_hex.end(),
+                   [](const auto &installed) { return installed.first == 28U; }))
+    if (const auto final_aot_entries = validated_immutable_rom_aot_entries(partial.accepted_prefix))
+      if (const auto found = final_aot_entries->find(hint->second.value);
+          found != final_aot_entries->end() && !found->second->execution_alias && !found->second->materialized_ram_thunk)
+        software_exception_handler_hex.emplace_back(28U, hex(hint->second.value, 8));
   // SEG-055: a work-RAM H-interrupt vector whose address carries a compiled byte-guarded entry (a materialized JMP thunk,
   // as for IRQ6 above, or a verbatim immutable-copy alias image) is an ordinary compiled handler entry; otherwise the
   // enabled H-interrupt stops fail-closed.

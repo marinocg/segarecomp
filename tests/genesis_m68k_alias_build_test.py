@@ -13,6 +13,10 @@ writes the PSG port once (the observable effect) and jumps back to a ROM spin lo
             no stop, virtual time advances). Two independent builds are byte-identical (generated M68K C) with equal aggregates.
   computed  the 68K computes every routine byte (EORI.L with a key): the work-RAM code is not a verbatim copy, the preparation
             terminates frontier_not_verbatim_copy with no alias and the program stays fail-closed at the RAM target.
+  vector    ADR 0411: the level-6 vector names work RAM, where the 68K copies a ten-byte interrupt stub (NOP, JSR abs.L, RTE). The
+            build proposes one ten-byte alias and every frame's interrupt runs the cartridge routine (one PSG write each).
+  hint      ADR 0411: the level-4 vector names a cartridge routine that pushes an address from work RAM and returns to it. Its
+            block is not retained; its body is compiled. The handler runs three times in every frame (one PSG write each).
 
 usage: genesis_m68k_alias_build_test.py <segarecomp> <cc> <cxx> <source-root>
 """
@@ -90,6 +94,67 @@ def program(computed):
     return bytes(rom)
 
 
+def interrupt_program(kind):
+    m = fx.M68k()
+    m.w(0x4EB9)
+    m.l(fx.PROGRAM_BASE + 8)  # JSR callee.L: one ordinary call, so that the program has a return continuation (RTS is emitted)
+    m.w(0x6002)  # BRA.S over the callee
+    m.w(0x4E75)  # callee: RTS
+    m.w(0x23FC)
+    main_fixup = len(m.words)
+    m.w(0, 0)
+    m.l(POINTER)  # MOVE.L #main,POINTER.L
+    m.w(0x2079)
+    m.l(POINTER)  # MOVEA.L POINTER.L,A0
+    m.w(0x4ED0)  # JMP (A0): as above, the program behind it is reached only as an immutable-ROM AOT identity
+    m.label("main")
+    m.w(0x46FC, 0x2700)  # MOVE #$2700,SR
+    m.move_w_imm(0x8174, 0xC00004)  # display, V-interrupt and mode 5
+    if kind == "vector":
+        m.w(0x41FA)
+        m.fixups.append((len(m.words), "stub:pcrel"))
+        m.w(0)  # LEA stub(PC),A0
+        m.w(0x43F9)
+        m.l(RAM_TARGET)  # LEA RAM_TARGET.L,A1
+        m.w(0x7004)  # MOVEQ #4,D0
+        m.label("copy")
+        m.w(0x32D8)  # MOVE.W (A0)+,(A1)+
+        m.w(0x51C8)
+        m.fixups.append((len(m.words), "copy:dbra"))
+        m.w(0)  # DBRA D0,copy
+    else:
+        m.w(0x23FC)
+        target_fixup = len(m.words)
+        m.w(0, 0)
+        m.l(POINTER)  # MOVE.L #line,POINTER.L
+        m.move_w_imm(0x8014, 0xC00004)  # H-interrupt enable
+        m.move_w_imm(0x8A40, 0xC00004)  # every 65 lines
+    m.w(0x46FC, 0x2300 if kind == "hint" else 0x2500)  # interrupts on
+    m.label("spin")
+    m.branch(0x60, "spin")
+    m.label("line")
+    m.move_b_imm(0x9F, 0xC00011)  # one PSG write
+    m.w(0x4E75 if kind == "vector" else 0x4E73)  # RTS / RTE
+    m.label("frame")
+    m.w(0x4E73)  # RTE
+    m.label("push")
+    m.w(0x2F39)
+    m.l(POINTER)  # MOVE.L POINTER.L,-(A7)
+    m.w(0x4E75)  # RTS: to the address the push took from work RAM
+    line = m.labels["line"].to_bytes(4, "big")
+    m.data("stub", bytes.fromhex("4E714EB9") + line + bytes.fromhex("4E73"))  # NOP ; JSR line.L ; RTE
+    code = bytearray(m.resolve())
+    code[2 * main_fixup:2 * main_fixup + 4] = m.labels["main"].to_bytes(4, "big")
+    if kind == "hint":
+        code[2 * target_fixup:2 * target_fixup + 4] = line
+    rom = bytearray(fx.build_rom(bytes(code)))
+    rom[0:4] = STACK.to_bytes(4, "big")
+    rom[0x78:0x7C] = (RAM_TARGET if kind == "vector" else m.labels["frame"]).to_bytes(4, "big")
+    if kind == "hint":
+        rom[0x70:0x74] = m.labels["push"].to_bytes(4, "big")
+    return bytes(rom)
+
+
 def build(rom_bytes, out, jobs=None):
     out.mkdir(parents=True, exist_ok=True)
     rom = out.parent / (out.name + ".md")
@@ -136,7 +201,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="segarecomp-m68k-alias-build-") as directory:
         tmp = pathlib.Path(directory)
         copy, computed = program(False), program(True)
-        jobs = {"copy": (copy, None), "copy_j1": (copy, 1), "computed": (computed, None)}
+        jobs = {"copy": (copy, None), "copy_j1": (copy, 1), "computed": (computed, None),
+                "vector": (interrupt_program("vector"), None), "hint": (interrupt_program("hint"), None)}
         with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
             futures = {name: pool.submit(build, rom, tmp / name, j) for name, (rom, j) in jobs.items()}
             results = {name: f.result() for name, f in futures.items()}
@@ -187,6 +253,24 @@ def main():
         check(summary.get("result_kind") == 1 and summary.get("stop_class") == 5 and summary.get("psg_writes") == 0 and
               '"stop_class":"known_but_unemitted_target"' in ran.stdout,
               "the program stays fail-closed at the RAM target (known_but_unemitted_target, the routine never runs)")
+
+        # ---- ADR 0411: a short interrupt stub copied to work RAM ----
+        done, status = results["vector"]
+        prep = status.get("m68k_alias_preparation", {})
+        check(done.returncode == 0 and prep == {"rounds": 1, "aliases": 1, "alias_bytes": 10, "termination": "route_advanced"},
+              "the copied ten-byte stub of the level-6 vector is one alias: %s" % prep)
+        ran, summary = run_program(executable(tmp / "vector"))
+        frames = summary.get("virtual_frames", 0)
+        check(summary.get("result_kind") == 3 and frames > 2 and frames - 1 <= summary.get("psg_writes", 0) <= frames,
+              "every frame's interrupt runs through the copied stub: %s" % {k: summary.get(k) for k in ("psg_writes", "virtual_frames", "result_kind")})
+
+        # ---- ADR 0411: a compiled level-4 handler is installed ----
+        done, status = results["hint"]
+        check(done.returncode == 0 and status.get("status") == "ok", "the H-interrupt ROM builds")
+        ran, summary = run_program(executable(tmp / "hint"))
+        frames = summary.get("virtual_frames", 0)
+        check(summary.get("result_kind") == 3 and frames > 2 and summary.get("psg_writes", 0) >= 3 * (frames - 1),
+              "the H-interrupt handler runs three times in every frame: %s" % {k: summary.get(k) for k in ("psg_writes", "virtual_frames", "result_kind")})
 
     print("genesis m68k alias build: %s" % ("FAILED (%d)" % len(failures) if failures else "ok"))
     return 1 if failures else 0
