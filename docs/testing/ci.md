@@ -40,3 +40,5 @@ The `full` tier compiles everything again (`CCACHE_RECACHE`), so a wrong cache e
 run leaves a fresh cache for the next day.
 
 **A run that is red without a failed test.** "The job was not acquired by Runner" means that GitHub had no machine for the job (almost always macOS): re-run the failed jobs.
+Every test job has a time limit well above its normal duration, so a machine that hangs ends the job instead of holding it for six hours. Ubuntu packages are installed
+with `.github/scripts/apt-install.sh`, which gives up on a stalled mirror and tries again.
