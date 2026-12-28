@@ -201,7 +201,9 @@ std::string read_entry(const json::Value &value, int format, const Policy &polic
   e.game = r.text("game");
   (void)r.text("game_path");
   e.release = r.text("release");
-  e.trust = r.one_of("trust", {"data-only", "trusted-native-source"});
+  // ADR 0415: a Luau package is listed from format 4 on, whose readers leave out an entry they cannot read instead of refusing the list.
+  if (format >= 4) e.trust = r.one_of("trust", {"data-only", "trusted-native-source", "trusted-luau-source"});
+  else e.trust = r.one_of("trust", {"data-only", "trusted-native-source"});
   e.executable_code = r.boolean("executable_code");
   e.package_sha256 = r.digest("package_sha256");
   e.package_size = static_cast<std::uint64_t>(r.integer("package_size", 1, 1LL << 40));
@@ -295,10 +297,13 @@ std::string read_entry(const json::Value &value, int format, const Policy &polic
   if (mod) {
     // ADR 0351: format 3 may also list a data-only schema 3 package: no executable code, no native ABI (absent or null, never fabricated), capabilities optional.
     const bool data_only = format >= 3 && e.trust == "data-only" && !e.executable_code && e.native_abi == 0U;
-    if (!data_only && (!native || !e.executable_code || e.native_abi != 2U || e.capabilities.empty()))
-      return format >= 3 ? "a schema 3 entry is either trusted native source with native ABI 2 and its capabilities, or data-only without executable code or a native ABI"
+    const bool luau = e.trust == "trusted-luau-source" && e.executable_code && e.native_abi == 0U;   // ADR 0415: scripts are code, and have no native ABI
+    if (!data_only && !luau && (!native || !e.executable_code || e.native_abi != 2U || e.capabilities.empty()))
+      return format >= 4 ? "a schema 3 entry is trusted native source with native ABI 2 and its capabilities, trusted Luau source without a native ABI, or data-only without executable code or a native ABI"
+             : format >= 3 ? "a schema 3 entry is either trusted native source with native ABI 2 and its capabilities, or data-only without executable code or a native ABI"
                          : "a schema 3 entry is trusted native source with native ABI 2 and its capabilities";
   } else {
+    if (e.trust == "trusted-luau-source") return "only a schema 3 entry can be trusted Luau source";
     if (native != (e.schema_version == 2) || native != e.executable_code) return "trust, schema_version and executable_code disagree";
     if (native != (e.native_abi != 0U)) return "native_abi disagrees with the trust class";
     if (native && e.license != "MIT" && e.license != "MPL-2.0") return "a native package needs an MIT or MPL-2.0 license";
@@ -395,9 +400,10 @@ std::string cross_check(const Entry &e, const std::vector<std::uint8_t> &bytes, 
     const segarecomp::mod::Manifest &m = p.manifest;
     if (p.identity != e.package_identity) return "the package identity differs from the catalog's";
     if (m.id != e.id || m.version != e.version || m.platform != e.platform) return "the package's id, version or platform differs from the catalog's";
-    // ADR 0351: the entry's trust class must be the package's: a native package is never accepted for a data-only entry, nor a data (or Luau) package for a native one.
+    // ADR 0351, 0415: the entry's trust class must be the package's, so what the player is told about its code before the download is what the package holds.
     const std::string trust = segarecomp::mod::trust_class(m);
     const bool agrees = e.trust == "data-only" ? (trust == "data" && !e.executable_code && e.native_abi == 0U)
+                        : e.trust == "trusted-luau-source" ? (trust == "luau" && e.executable_code && e.native_abi == 0U)
                                                : (e.trust == "trusted-native-source" && trust == "native" && m.abi_native == e.native_abi);
     if (!agrees) return "the package's trust class or native ABI differs from the catalog's";
     std::vector<std::string> targets, listed;
@@ -506,6 +512,7 @@ int compare_versions(const std::string &a, const std::string &b) {
 }
 
 LocalImage local_image(const LibraryEntry &entry) {
+  if (entry.platform_id == "saturn") return LocalImage{entry.platform_id, "disc-image-identity", entry.sha256, true};   // the digest of its data track; Install asks for the BIOS
   const bool disc = entry.platform_id == "sega-cd";
   return LocalImage{entry.platform_id, disc ? "disc-image-identity" : "cartridge-image-sha256", disc ? entry.sega_cd.disc_identity : entry.sha256, disc && !entry.sega_cd.bios_sha256.empty()};
 }
@@ -526,8 +533,8 @@ const char *match_code(Match match) {
 std::string unsupported_format_reason(const Entry &e) {
   if (e.package_size > segarecomp::patch::kMaxPackageBytes) return "the package is larger than this release accepts";
   if (e.schema_version == 3) {
-    const bool data_only = e.trust == "data-only" && !e.executable_code;   // ADR 0351: no native ABI requirement
-    if (data_only ? e.native_abi != 0U : e.native_abi != 2U) return "it needs native mod ABI " + std::to_string(e.native_abi) + ", which this release does not provide";
+    const bool no_abi = (e.trust == "data-only" && !e.executable_code) || e.trust == "trusted-luau-source";   // ADR 0351, 0415: no native ABI requirement
+    if (no_abi ? e.native_abi != 0U : e.native_abi != 2U) return "it needs native mod ABI " + std::to_string(e.native_abi) + ", which this release does not provide";
     for (const auto &c : e.capabilities)
       if (segarecomp::mod::find_capability(c) == nullptr) return "it declares a capability this release does not know (" + c + ")";
     return {};   // which known capabilities are REQUIRED only the package says: unconfirmed_capabilities, then the ordinary package validation
@@ -541,13 +548,13 @@ std::string unsupported_format_reason(const Entry &e) {
 
 std::vector<std::string> unconfirmed_capabilities(const Entry &e) {
   std::vector<std::string> out;
-  if (e.schema_version != 3 || (e.platform != "genesis" && e.platform != "sega-cd")) return out;
+  if (e.schema_version != 3 || (e.platform != "genesis" && e.platform != "sega-cd" && e.platform != "saturn")) return out;
   const segarecomp::mod::Adapter *adapter = segarecomp::mod::find_adapter(e.platform);
   const std::vector<std::string> served = e.platform == "sega-cd" ? segarecomp::luau::scd_native_scheduled_capabilities() : segarecomp::luau::native_scheduled_capabilities();
   for (const auto &c : e.capabilities) {
     const segarecomp::mod::CapabilityInfo *info = segarecomp::mod::find_capability(c);
     if (info == nullptr) continue;   // unsupported_format_reason
-    if (adapter == nullptr || segarecomp::mod::capability_support(*adapter, *info) == segarecomp::mod::Support::unsupported || !contains(served, c)) out.push_back(c);
+    if (adapter == nullptr || segarecomp::mod::capability_support(*adapter, *info) == segarecomp::mod::Support::unsupported || (e.platform != "saturn" && !contains(served, c))) out.push_back(c);
   }
   return out;
 }
@@ -580,7 +587,7 @@ Match match_entry(const Entry &e, const LocalImage &image, std::string_view runn
   if (!product_meets(e.minimum_product_version, running)) return Match::requires_update;
   if (!unsupported_format_reason(e).empty()) return Match::unsupported_format;
   if (e.identity_kind == "disc-image-identity" && !image.has_bios) return Match::bios_missing;
-  if (e.platform != "genesis" && e.platform != "sega-cd" && e.platform != "master-system") return Match::unsupported_platform;   // mods_unavailable_reason (SEG-147-T016: Master System schema 3 mods)
+  if (e.platform != "genesis" && e.platform != "sega-cd" && e.platform != "master-system" && e.platform != "saturn") return Match::unsupported_platform;   // every platform the launcher adds games of (Saturn: ADR 0403)
   return unconfirmed_capabilities(e).empty() ? Match::compatible : Match::unconfirmed;
 }
 
