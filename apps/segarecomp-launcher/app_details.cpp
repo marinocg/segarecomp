@@ -1012,7 +1012,7 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
         const remote::Entry &o = *row.offer;
         title = o.shown.title.empty() ? o.name + " " + o.version : o.shown.title + (o.shown.choice.empty() ? std::string() : " " + o.shown.choice);
         kind_line = o.shown.summary.empty() ? o.supported_scope : o.shown.summary;
-        technical += title + ": version " + o.version + ", " + (o.executable_code ? "native C source, runs with your account's permissions, not sandboxed" : "data only, no code") + ". " + o.supported_scope + "\n";
+        technical += title + ": version " + o.version + ", " + (o.executable_code ? std::string(o.trust == "trusted-luau-source" ? "Luau script" : "native C source") + ", runs with your account's permissions, not sandboxed" : "data only, no code") + ". " + o.supported_scope + "\n";
         const bool update = remote::catalog_state(o, entry) == remote::State::update_available;
         status_label = downloading ? "Downloading... " + std::to_string(download_size_ == 0 ? 0 : std::min<std::uint64_t>(100, catalog_progress_.received.load() * 100 / download_size_)) + "%"
                                    : (update ? "Update available" : "Works with your copy");

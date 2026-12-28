@@ -445,7 +445,7 @@ void App::draw_mod_page(const ModCard &shown, float w) {
   for (const auto &c : e.capabilities) names += (names.empty() ? "" : ", ") + c;
   learn_more(ctx_, "mod_technical", w,
              "Package: " + e.id + " " + e.version + ", " + size_text(e.package_size) + ", released in " + e.release + "\nSHA-256: " + e.package_sha256 + "\nIdentity: " + e.package_identity +
-                 "\nLicence: " + e.license + "\nCode: " + (e.executable_code ? "C source, native ABI " + std::to_string(e.native_abi) + ", runs with your account's permissions" : std::string("none")) +
+                 "\nLicence: " + e.license + "\nCode: " + (!e.executable_code ? std::string("none") : e.trust == "trusted-luau-source" ? std::string("Luau script, runs with your account's permissions") : "C source, native ABI " + std::to_string(e.native_abi) + ", runs with your account's permissions") +
                  (names.empty() ? "" : "\nUses: " + names) + "\nTested by the publisher: " + e.evidence_tier + "\nSource: " + e.source_repository + " at " + e.source_commit +
                  (e.minimum_product_version.empty() ? "" : "\nNeeds Segarecomp " + e.minimum_product_version + " or newer"),
              "Technical details");

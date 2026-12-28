@@ -64,7 +64,7 @@ struct Entry {
   int schema_version = 0;                // 1 | 2 | 3
   unsigned native_abi = 0;               // 0 = no native code
   std::vector<std::string> capabilities;
-  std::string trust;                     // data-only | trusted-native-source
+  std::string trust;                     // data-only | trusted-native-source | trusted-luau-source (format 4, ADR 0415)
   bool executable_code = false;
   std::string package_sha256, package_identity;
   std::uint64_t package_size = 0;
@@ -90,10 +90,10 @@ struct Catalog {
 
 // An image the user holds, by the identity of its declared kind. A game title is deliberately not part of it.
 struct LocalImage {
-  std::string platform;                  // genesis | master-system | game-gear | sega-cd
+  std::string platform;                  // genesis | master-system | game-gear | sega-cd | saturn
   std::string identity_kind;             // cartridge-image-sha256 | disc-image-identity
-  std::string digest;                    // 64 lowercase hex: the cartridge image SHA-256, or the disc identity (ADR 0287)
-  bool has_bios = false;                 // sega-cd: the game uses the user's BIOS; without one (the native firmware) no mod can be built, whatever the entry's bios_requirement
+  std::string digest;                    // 64 lowercase hex: the cartridge image SHA-256, or the disc identity (Sega CD: ADR 0287; Saturn: the digest of the data track)
+  bool has_bios = false;                 // sega-cd: the game uses the user's BIOS; without one (the native firmware) no mod can be built, whatever the entry's bios_requirement. saturn: always, because Install asks for it
 };
 [[nodiscard]] LocalImage local_image(const LibraryEntry &entry);   // Sega CD: the measured canonical disc identity (empty until it is measured: it then matches nothing, scd_identity_pending)
 
@@ -110,7 +110,7 @@ enum class Match {
 // "" unless the entry's format, ABI or a capability name definitely rules this build out (then the plain-language reason). For schema 3 a name the shared
 // capability catalogue does not know is definite: the package reader refuses it, required or optional.
 [[nodiscard]] std::string unsupported_format_reason(const Entry &entry);
-// Schema 3, Genesis and Sega CD: the listed capabilities the generated-native route does not serve (shared registry: native_scheduled_capabilities / scd_native_scheduled_capabilities and the adapter table). A schema 3
+// Schema 3, Genesis, Sega CD and Saturn: the listed capabilities the generated-native route does not serve (shared registry: native_scheduled_capabilities / scd_native_scheduled_capabilities and the adapter table; for Saturn the adapter table alone). A schema 3
 // catalog list may hold optional capabilities, which a package installs without, and omits no required one; it does not say which is which.
 [[nodiscard]] std::vector<std::string> unconfirmed_capabilities(const Entry &entry);
 // The version of this Segarecomp (SEGARECOMP_LAUNCHER_VERSION). A development build reports the CMake project version unless the release version is configured.

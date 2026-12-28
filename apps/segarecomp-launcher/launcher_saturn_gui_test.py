@@ -4,7 +4,7 @@
 One disc is one game whether it is added as ISO, CUE or CHD; its recompilation map is found without a question (beside the disc, then in the official
 catalog, whose documents are checked by digest); the BIOS image is asked for once and only the exact one is accepted; the build and the program receive
 exactly these files; a disc without a map says so and builds nothing. A mod (ADR 0403) is made for one disc and BIOS, is built and saved apart from the original,
-and goes without a trace.
+and goes without a trace. The official catalog offers one for that disc, on the Mods tab and the Mods page (ADR 0415).
 """
 
 import copy
@@ -77,6 +77,31 @@ def mods(p, disc, env, args_log, run_log, expect, check):
     expect(all(f.is_file() and f.read_bytes() == data for f, data in original), "a mod changed the original's program")
 
 
+def catalog(p, disc, env, package, check):
+    """The official catalog (format 4) lists a script made for this disc and one for another: only the first is offered, and Install brings it in."""
+    from launcher_catalog_gui_test import entry_for
+    server = p.dir / "server"
+    server.mkdir()
+
+    def listed(file, name):
+        e = entry_for(file, "Synthetic disc")
+        e.update({"name": name, "platform": "saturn", "source_identity_kind": "disc-image-identity", "bios_requirement": "required", "trust": "trusted-luau-source"})
+        del e["native_abi"]
+        return e
+    mine, other = listed(package, "Mine"), listed(p.dir / "other-disc.segapatch", "Other")
+    other["id"], other["images"] = "other-hud", [{"label": "Other", "sha256": "3" * 64}]
+    other["asset"] = {key: value.replace(mine["id"], other["id"]) for key, value in other["asset"].items()}
+    (server / "index-4.json").write_text(json.dumps({"catalog_format": 4, "packages": [mine, other]}))
+    shutil.copy(package, server / mine["asset"]["name"])
+    env = dict(env, SEGARECOMP_CATALOG_FIXTURE=str(server))
+    details = ["frames 10", "focus_card 0", "frames 4", "key Return", "frames 8", "expect page=details", "details_tab mods", "frames 6"]
+    trace = p.run([*details, "online_catalog 1", "catalog_refresh", "catalog_wait", "frames 12", "expect catalog_state=fresh", f"expect mod_offers={mine['id']}", "catalog_open game", "frames 12",
+                   "expect catalog_entries=1", "expect catalog_status=not_installed", "catalog_only 0", "mods_tab 1", "frames 6", "expect catalog_entries=2", "expect catalog_status=not_installed,no_match",
+                   "catalog_back", "frames 8", "mod_offer_install 0", "catalog_wait", "frames 14", "expect modal=1", "expect modal_has=includes Luau scripts", "patch_confirm", "frames 20", "expect patches=1",
+                   "expect mod_offers=-", "expect variant=patched", "quit"], env)
+    check("official catalog", trace, 12)
+
+
 def finish(failures):
     print("\n".join(failures) if failures else "saturn launcher flow: ok")
     return 1 if failures else 0
@@ -137,6 +162,7 @@ def main():
 
         if sys.argv[6:] == ["mods"]:
             mods(p, disc, env, args_log, run_log, expect, check)
+            catalog(p, disc, env, p.dir / "hud.segapatch", check)
             return finish(failures)
 
         # The same disc from its CUE sheet or ISO is the same game: nothing is added.
