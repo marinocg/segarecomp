@@ -1,0 +1,163 @@
+name: macos-job-diagnosis
+on:
+  push:
+    branches: [claude/ecstatic-mayer-55rl8o-macos-diagnosis]
+permissions:
+  contents: read
+jobs:
+  job2:
+    runs-on: macos-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: brew install ninja
+      - run: cmake --preset dev
+      - run: cmake --build --preset dev -- -k 0
+      - name: Start the tests of job 2/4
+        run: bash .github/scripts/diag.sh start
+      - name: Wait (1)
+        if: always()
+        run: bash .github/scripts/diag.sh wait
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: progress-01, path: build/diag, if-no-files-found: ignore }
+      - name: Wait (2)
+        if: always()
+        run: bash .github/scripts/diag.sh wait
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: progress-02, path: build/diag, if-no-files-found: ignore }
+      - name: Wait (3)
+        if: always()
+        run: bash .github/scripts/diag.sh wait
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: progress-03, path: build/diag, if-no-files-found: ignore }
+      - name: Wait (4)
+        if: always()
+        run: bash .github/scripts/diag.sh wait
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: progress-04, path: build/diag, if-no-files-found: ignore }
+      - name: Wait (5)
+        if: always()
+        run: bash .github/scripts/diag.sh wait
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: progress-05, path: build/diag, if-no-files-found: ignore }
+      - name: Wait (6)
+        if: always()
+        run: bash .github/scripts/diag.sh wait
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: progress-06, path: build/diag, if-no-files-found: ignore }
+      - name: Wait (7)
+        if: always()
+        run: bash .github/scripts/diag.sh wait
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: progress-07, path: build/diag, if-no-files-found: ignore }
+      - name: Wait (8)
+        if: always()
+        run: bash .github/scripts/diag.sh wait
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: progress-08, path: build/diag, if-no-files-found: ignore }
+      - name: Wait (9)
+        if: always()
+        run: bash .github/scripts/diag.sh wait
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: progress-09, path: build/diag, if-no-files-found: ignore }
+      - name: Wait (10)
+        if: always()
+        run: bash .github/scripts/diag.sh wait
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: progress-10, path: build/diag, if-no-files-found: ignore }
+      - name: Wait (11)
+        if: always()
+        run: bash .github/scripts/diag.sh wait
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: progress-11, path: build/diag, if-no-files-found: ignore }
+      - name: Wait (12)
+        if: always()
+        run: bash .github/scripts/diag.sh wait
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: progress-12, path: build/diag, if-no-files-found: ignore }
+      - name: Wait (13)
+        if: always()
+        run: bash .github/scripts/diag.sh wait
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: progress-13, path: build/diag, if-no-files-found: ignore }
+      - name: Wait (14)
+        if: always()
+        run: bash .github/scripts/diag.sh wait
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: progress-14, path: build/diag, if-no-files-found: ignore }
+      - name: Wait (15)
+        if: always()
+        run: bash .github/scripts/diag.sh wait
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: progress-15, path: build/diag, if-no-files-found: ignore }
+      - name: Wait (16)
+        if: always()
+        run: bash .github/scripts/diag.sh wait
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: progress-16, path: build/diag, if-no-files-found: ignore }
+      - name: Wait (17)
+        if: always()
+        run: bash .github/scripts/diag.sh wait
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: progress-17, path: build/diag, if-no-files-found: ignore }
+      - name: Wait (18)
+        if: always()
+        run: bash .github/scripts/diag.sh wait
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: progress-18, path: build/diag, if-no-files-found: ignore }
+      - name: Wait (19)
+        if: always()
+        run: bash .github/scripts/diag.sh wait
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: progress-19, path: build/diag, if-no-files-found: ignore }
+      - name: Wait (20)
+        if: always()
+        run: bash .github/scripts/diag.sh wait
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: progress-20, path: build/diag, if-no-files-found: ignore }
+      - name: Wait (21)
+        if: always()
+        run: bash .github/scripts/diag.sh wait
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: progress-21, path: build/diag, if-no-files-found: ignore }
+      - name: Wait (22)
+        if: always()
+        run: bash .github/scripts/diag.sh wait
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: progress-22, path: build/diag, if-no-files-found: ignore }
+      - name: Wait (23)
+        if: always()
+        run: bash .github/scripts/diag.sh wait
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: progress-23, path: build/diag, if-no-files-found: ignore }
+      - name: Wait (24)
+        if: always()
+        run: bash .github/scripts/diag.sh wait
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: progress-24, path: build/diag, if-no-files-found: ignore }
