@@ -26,4 +26,13 @@ host-specific code, run the relevant tests on that host or start the `nightly` w
 tests shorter than 30 s `quick`. `ci_shard_guard_test` checks that no test is left out. When jobs of one host drift apart, refresh
 the durations from the logs of a full run with `.github/scripts/ci_test_costs.py`.
 
+## The compile cache
+
+Most of the test time is spent compiling the same generated programs and runtime sources. On Linux the `pr` tier therefore runs the tests with
+GCC behind ccache (`.github/scripts/test-compiler.sh`). A compile is reused only when the compiler, the options and the preprocessed
+content are the same; linking and running always happen. Only `main` writes the cache, and pull requests read it.
+
+The `full` tier compiles everything again (`CCACHE_RECACHE`), so a wrong cache entry cannot stay hidden for longer than a day, and the nightly
+run leaves a fresh cache for the next day.
+
 **A run that is red without a failed test.** "The job was not acquired by Runner" means that GitHub had no machine for the job (almost always macOS): re-run the failed jobs.

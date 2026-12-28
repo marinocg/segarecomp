@@ -1,0 +1,42 @@
+name: Cached test compiler
+description: Select, as CC and CXX, the hosted GCC behind a compile cache that is kept between runs. Use it before CMake configures.
+inputs:
+  key:
+    description: Name of the job that owns the cache
+    required: true
+  tier:
+    description: The CI tier. The full tier compiles everything again and only refreshes the cache.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install the compiler wrapper
+      shell: bash
+      env:
+        TIER: ${{ inputs.tier }}
+      run: |
+        if ! command -v ccache >/dev/null; then sudo apt-get update; sudo apt-get install -y ccache; fi
+        bin="$RUNNER_TEMP/test-compiler"
+        mkdir -p "$bin"
+        install -m 755 .github/scripts/test-compiler.sh "$bin/cc"
+        ln -sf cc "$bin/c++"
+        export CCACHE_COMPILERCHECK=content CCACHE_NOHASHDIR=1 CCACHE_SLOPPINESS=include_file_ctime,include_file_mtime
+        bash .github/scripts/test-compiler-check.sh "$bin"
+        {
+          echo "CC=$bin/cc"
+          echo "CXX=$bin/c++"
+          echo "CCACHE_DIR=$RUNNER_TEMP/test-ccache"
+          echo "CCACHE_MAXSIZE=700M"
+          echo "CCACHE_COMPILERCHECK=$CCACHE_COMPILERCHECK"
+          echo "CCACHE_NOHASHDIR=$CCACHE_NOHASHDIR"
+          echo "CCACHE_SLOPPINESS=$CCACHE_SLOPPINESS"
+          if [[ "$TIER" != pr ]]; then echo "CCACHE_RECACHE=1"; fi
+        } >> "$GITHUB_ENV"
+        echo "$bin" >> "$GITHUB_PATH"   # for the builds that look up `cc` themselves
+    # Only main writes the cache (every pull request can read it): the storage is shared and limited, and a pull request's own copy would push it out.
+    - uses: actions/cache/restore@v4
+      if: inputs.tier == 'pr'
+      with:
+        path: ${{ runner.temp }}/test-ccache
+        key: test-ccache-${{ inputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: test-ccache-${{ inputs.key }}-
