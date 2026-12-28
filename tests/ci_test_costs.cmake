@@ -71,7 +71,9 @@ set(SEGARECOMP_CI_TEST_COSTS
   genesis_z80_view_test=5
   launcher_audio_gui_test=222
   launcher_build_cancel_gui_test=53
-  launcher_catalog_gui_test=764
+  launcher_catalog_gui_install_test=280
+  launcher_catalog_gui_offers_test=260
+  launcher_catalog_gui_test=260
   launcher_data_location_gui_test=436
   launcher_default_mode_test=82
   launcher_gamepad_journey_build_narrow_test=71

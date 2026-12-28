@@ -615,11 +615,17 @@ if(BUILD_TESTING)
   set_property(TEST launcher_schema3_gui_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
   set_property(TEST launcher_schema3_gui_test PROPERTY TIMEOUT 900)
   # SEG-143-T004 (ADR 0332): the opt-in official catalog through the window: off makes no request, matching/mismatch/no-match states, every install through the approval sheet.
-  add_test(NAME launcher_catalog_gui_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/launcher_catalog_gui_test.py
-    $<TARGET_FILE:segarecomp-launcher> $<TARGET_FILE:fake_segarecomp> $<TARGET_FILE:fake_game> $<TARGET_FILE:segarecomp> ${PROJECT_SOURCE_DIR})
-  set_property(TEST launcher_catalog_gui_test APPEND PROPERTY LABELS full fast)
-  set_property(TEST launcher_catalog_gui_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
-  set_property(TEST launcher_catalog_gui_test PROPERTY TIMEOUT 900)
+  foreach(part default offers install)   # independent parts of one script, so that they run side by side
+    set(t launcher_catalog_gui_${part}_test)
+    if(part STREQUAL "default")
+      set(t launcher_catalog_gui_test)
+    endif()
+    add_test(NAME ${t} COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/launcher_catalog_gui_test.py
+      $<TARGET_FILE:segarecomp-launcher> $<TARGET_FILE:fake_segarecomp> $<TARGET_FILE:fake_game> $<TARGET_FILE:segarecomp> ${PROJECT_SOURCE_DIR} ${part})
+    set_property(TEST ${t} APPEND PROPERTY LABELS full fast)
+    set_property(TEST ${t} APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
+    set_property(TEST ${t} PROPERTY TIMEOUT 900)
+  endforeach()
   # ADR 0404: the daily version and mod notices, their switches, and the Mods page (cards, pictures, tabs, format 3 fallback).
   add_test(NAME launcher_news_gui_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/launcher_news_gui_test.py
     $<TARGET_FILE:segarecomp-launcher> $<TARGET_FILE:fake_segarecomp> $<TARGET_FILE:fake_game> $<TARGET_FILE:segarecomp> ${PROJECT_SOURCE_DIR})
