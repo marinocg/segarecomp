@@ -16,7 +16,7 @@ a release lists the same files individually.
 | SDL3 | 3.4.16 | built from the official source tarball (shared) on every OS by `build-sdl3.sh`, with libusb so SDL compiles its Nintendo Switch 2 USB driver (`SDL_REQUIRE_LIBUSB=1` and the Windows build fail without it; post-build `sdl_check.py` checks the binary). Windows: MSVC `SDL3.dll` + `SDL3.lib` (launcher) and a `libSDL3.dll.a` generated from the same DLL (bundled Zig). See `docs/testing/input-diagnostics.md` |
 | libusb | 1.0.29 (Windows only) | LGPL-2.1; the official MinGW `libusb-1.0.dll` (SHA-256 in `build-sdl3.sh`) is shipped unmodified beside the launcher and in `sdl3/lib`, with its license and source archive in `licenses/`; Linux/macOS use the OS libusb at run time |
 | Dear ImGui | 1.92.9b | fetched at configure time with a pinned hash (`apps/segarecomp-launcher/CMakeLists.txt`) |
-| stb_image.h | pinned commit | fetched at configure time with a pinned hash; decodes the launcher's own PNG assets only |
+| stb_image.h | pinned commit | vendored verbatim in `third_party/stb` with a pinned hash; decodes the launcher's own PNG assets only |
 | Inter 4.1 font (Regular, SemiBold) | rsms/inter release v4.1 (`Inter-4.1.zip` SHA-256 `9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e`, `extras/ttf`) | `apps/segarecomp-launcher/assets/fonts/`, SIL OFL 1.1 |
 | Silkscreen font | Google Fonts release | `apps/segarecomp-launcher/assets/fonts/`, SIL OFL 1.1 |
 

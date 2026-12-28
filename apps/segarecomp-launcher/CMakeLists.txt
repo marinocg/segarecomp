@@ -9,11 +9,12 @@ FetchContent_Declare(imgui
 FetchContent_MakeAvailable(imgui)
 
 # stb_image.h (public domain / MIT dual-license, single header): the only decoder needed for the
-# launcher's own PNG pixel-art assets. Pinned by content hash; not a general image-library dependency.
-set(_stb_dir "${CMAKE_CURRENT_BINARY_DIR}/stb")
-file(DOWNLOAD "https://raw.githubusercontent.com/nothings/stb/f0569113c93ad095470c54bf34a17b36646bbbb/stb_image.h"
-  "${_stb_dir}/stb_image.h"
-  EXPECTED_HASH SHA256=594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3)
+# launcher's own PNG pixel-art assets. Vendored (third_party/stb/README.md) so that configuring needs no download of it; not a general image-library dependency.
+set(_stb_dir "${PROJECT_SOURCE_DIR}/third_party/stb")
+file(SHA256 "${_stb_dir}/stb_image.h" _stb_hash)
+if(NOT _stb_hash STREQUAL "594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3")
+  message(FATAL_ERROR "third_party/stb/stb_image.h differs from the pinned upstream file (see third_party/stb/README.md)")
+endif()
 
 add_library(segarecomp_imgui STATIC
   ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp
@@ -614,11 +615,17 @@ if(BUILD_TESTING)
   set_property(TEST launcher_schema3_gui_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
   set_property(TEST launcher_schema3_gui_test PROPERTY TIMEOUT 900)
   # SEG-143-T004 (ADR 0332): the opt-in official catalog through the window: off makes no request, matching/mismatch/no-match states, every install through the approval sheet.
-  add_test(NAME launcher_catalog_gui_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/launcher_catalog_gui_test.py
-    $<TARGET_FILE:segarecomp-launcher> $<TARGET_FILE:fake_segarecomp> $<TARGET_FILE:fake_game> $<TARGET_FILE:segarecomp> ${PROJECT_SOURCE_DIR})
-  set_property(TEST launcher_catalog_gui_test APPEND PROPERTY LABELS full fast)
-  set_property(TEST launcher_catalog_gui_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
-  set_property(TEST launcher_catalog_gui_test PROPERTY TIMEOUT 900)
+  foreach(part default offers install)   # independent parts of one script, so that they run side by side
+    set(t launcher_catalog_gui_${part}_test)
+    if(part STREQUAL "default")
+      set(t launcher_catalog_gui_test)
+    endif()
+    add_test(NAME ${t} COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/launcher_catalog_gui_test.py
+      $<TARGET_FILE:segarecomp-launcher> $<TARGET_FILE:fake_segarecomp> $<TARGET_FILE:fake_game> $<TARGET_FILE:segarecomp> ${PROJECT_SOURCE_DIR} ${part})
+    set_property(TEST ${t} APPEND PROPERTY LABELS full fast)
+    set_property(TEST ${t} APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
+    set_property(TEST ${t} PROPERTY TIMEOUT 900)
+  endforeach()
   # ADR 0404: the daily version and mod notices, their switches, and the Mods page (cards, pictures, tabs, format 3 fallback).
   add_test(NAME launcher_news_gui_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/launcher_news_gui_test.py
     $<TARGET_FILE:segarecomp-launcher> $<TARGET_FILE:fake_segarecomp> $<TARGET_FILE:fake_game> $<TARGET_FILE:segarecomp> ${PROJECT_SOURCE_DIR})

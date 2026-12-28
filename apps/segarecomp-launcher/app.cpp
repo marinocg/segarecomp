@@ -618,6 +618,7 @@ void App::poll_maintenance() {
     for (std::size_t i = 0; i < result.problems.size() && i < 8; ++i) lines.push_back("- " + result.problems[i]);
     if (result.problems.size() > 8) lines.push_back("... and " + std::to_string(result.problems.size() - 8) + " more.");
     lines.push_back("Nothing outside the Segarecomp cache was touched.");
+    trace("cleanup=problems count=" + std::to_string(result.problems.size()) + " first=" + result.problems[0]);   // the sheet below takes the next Escape
     show_message("Cleanup finished with problems", lines);
   }
 }

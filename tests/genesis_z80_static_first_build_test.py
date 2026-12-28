@@ -17,6 +17,8 @@ runs), and only where the producer proved something. Groups (separate CTest entr
                 audio outcome
   determinism   repeated static builds with different worker counts are byte-identical
 
+`fallback` is two CTest entries (the longest group): `fallback_sound` and `fallback_static` split its fixtures by name prefix; `fallback` runs both.
+
 usage: genesis_z80_static_first_build_test.py <segarecomp> <cc> <cxx> <source-root> [group ...]
 """
 import hashlib
@@ -31,8 +33,8 @@ cli, cc, cxx, root = sys.argv[1], sys.argv[2], sys.argv[3], pathlib.Path(sys.arg
 sys.path.insert(0, str(root / "tools"))
 import genesis_z80_fixture_rom as fx  # noqa: E402
 
-ALL_GROUPS = ("equivalence", "fallback", "determinism")
-GROUPS = tuple(sys.argv[5:]) or ALL_GROUPS
+ALL_GROUPS = ("equivalence", "fallback_sound", "fallback_static", "determinism")
+GROUPS = tuple(g for a in sys.argv[5:] for g in (("fallback_sound", "fallback_static") if a == "fallback" else (a,))) or ALL_GROUPS
 assert all(g in ALL_GROUPS for g in GROUPS), GROUPS
 failures = []
 
@@ -159,10 +161,10 @@ def main():
                     z = static["z80"]
                     check(z["discovery_runs"] == 1 and z["verification_runs"] == 1 and z["units_reused"] == 0,
                           "%s: no discovery recompilation: one discovery run, one verification run, no reused unit" % name)
-        if "fallback" in GROUPS:
-            results = {}
-            for name, (outcome, fallback) in sorted(FALLBACK.items()):
-                results[name] = compare(name, tmp, outcome, fallback)
+        fallback_prefixes = tuple(g[len("fallback_"):] + "_" for g in GROUPS if g.startswith("fallback_"))
+        assert all(name.startswith(("sound_", "static_")) for name in FALLBACK)   # every fixture belongs to exactly one half
+        results = {name: compare(name, tmp, outcome, fallback) for name, (outcome, fallback) in sorted(FALLBACK.items()) if name.startswith(fallback_prefixes)}
+        if "fallback_sound" in GROUPS:
             # The `sound_smc` static build is the one compare() just made (same ROM, same flags): its status is checked here instead of building
             # the identical program a second time.
             smc = results["sound_smc"][1] if results["sound_smc"] else {}

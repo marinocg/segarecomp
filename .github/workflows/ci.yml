@@ -11,14 +11,15 @@ on:
 permissions:
   contents: read
 
-# Only a superseded run of the SAME pull request is cancelled. Every other event (a push to main, a tag validated through release.yml's
-# workflow_call, a manual dry run) gets a group made unique by its run id, so it is neither cancelled nor queued behind another run.
+# A superseded run of the SAME pull request is cancelled. Pushes to main share one group without cancellation: the run in progress finishes and
+# only the newest waiting push is kept, so a burst of merges is validated once at its tip. Every other event (a tag validated through
+# release.yml's workflow_call, a manual dry run) gets a group made unique by its run id, so it is neither cancelled nor queued.
 # `github.event_name` and `github.run_id` are the caller's when this workflow is called, and the literal `ci-` prefix keeps the group
 # distinct from any caller group (a called workflow whose group equals its caller's would be cancelled by it), so a reusable invocation can
 # never cancel its caller. A draft promoted with `ready_for_review` starts a new run for the same head; the older run of that PR was
 # draft-skipped and has nothing to lose. The newest run of a PR head always runs to completion, so the required checks of the final head exist.
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.event_name, github.run_id) }}
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || format('{0}-{1}', github.event_name, github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -26,8 +27,12 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     name: CI scope and documentation checks
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read   # looks up the record of an earlier green run (job `result`)
     outputs:
       coverage: ${{ steps.scope.outputs.coverage }}
+      tree: ${{ steps.scope.outputs.tree }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,6 +45,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           coverage=full
@@ -58,6 +64,15 @@ jobs:
             fi
           fi
           case "$coverage" in documentation|python) ;; *) coverage=full ;; esac
+          # A push to main whose files are exactly those a green run already tested (normally its own pull request) is not tested again.
+          # Only records made by runs of this repository's own branches count, never a fork's. Any doubt means a complete run.
+          tree=$(git rev-parse 'HEAD^{tree}')
+          if [[ "$coverage" == full && "$EVENT" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+            records=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=ci-validated-$tree&per_page=100" --jq \
+              '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)] | length') || records=0
+            if [[ "$records" =~ ^[1-9][0-9]*$ ]]; then coverage=validated; fi
+          fi
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
           echo "coverage=$coverage" >> "$GITHUB_OUTPUT"
           echo "Validation scope: $coverage"
       - name: Validate documentation and policy
@@ -131,15 +146,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Balance six existing groups using test timings from runs 47540809070,
-        # 47534448921 and 47529841493. The shard guard checks their exact union.
         include:
-          - { host: linux, job: "1/6", shards: "2|7|9|12|17|26|37" }
-          - { host: linux, job: "2/6", shards: "4|6|18|21|25|33|38" }
-          - { host: linux, job: "3/6", shards: "1|3|11|22|27|35|39" }
-          - { host: linux, job: "4/6", shards: "10|14|15|20|23|29|40" }
-          - { host: linux, job: "5/6", shards: "13|16|19|32|34|36" }
-          - { host: linux, job: "6/6", shards: "5|8|24|28|30|31" }
+          - { host: linux, job: "1/6" }
+          - { host: linux, job: "2/6" }
+          - { host: linux, job: "3/6" }
+          - { host: linux, job: "4/6" }
+          - { host: linux, job: "5/6" }
+          - { host: linux, job: "6/6" }
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/linux-dev-build
@@ -147,14 +160,12 @@ jobs:
           artifact: ${{ needs.linux-dev-build.outputs.artifact }}
       - name: Hermetic tests (job ${{ matrix.job }})
         shell: bash
-        env:
-          SHARDS: ${{ matrix.shards }}
-        run: bash .github/scripts/run-ci-shard.sh '${{ matrix.job }}' "$SHARDS"
+        run: bash .github/scripts/run-ci-shard.sh '${{ matrix.job }}'
 
   build-test:
     needs: scope
     if: needs.scope.outputs.coverage == 'full'
-    # Every host covers all 40 CTest shards exactly once. Four macOS shard jobs
+    # Every host covers all 60 CTest shards exactly once. Four macOS shard jobs
     # leave the fifth macOS slot for the viewer. See ci_shard_guard_test.py.
     name: ${{ matrix.name }} job ${{ matrix.job }}
     runs-on: ${{ matrix.os }}
@@ -213,7 +224,7 @@ jobs:
         run: cmake --preset dev
       - name: Build
         run: cmake --build --preset dev -- -k 0
-      - name: Hermetic tests (job ${{ matrix.job }}, shards j, j+J, ... of 40)
+      - name: Hermetic tests (job ${{ matrix.job }}, shards j, j+J, ... of 60)
         shell: bash
         run: bash .github/scripts/run-ci-shard.sh '${{ matrix.job }}'
 
@@ -224,9 +235,9 @@ jobs:
     # The optional SDL3 presenter must configure and build on every host; SDL3 is
     # provisioned through vcpkg (preinstalled on hosted runners), never vendored.
     # The viewer/launcher suites were the longest single job on Linux (~19 min: the four GUI journeys alone are ~8 min each under contention).
-    # Linux therefore runs them in two parts: `gui` is those four tests, `rest` is the same selection minus them (ctest -E), so the union is
-    # exactly the original selection and a mistyped `gui` name can only run extra tests, never drop one. Windows (~17 min) and macOS (~13 min)
-    # stay one job each. See build-test for the macOS slot budget.
+    # Linux therefore runs them in parts: `gui` is those tests, `f29` also takes the `moved` ones, `rest` is the same selection minus both (ctest -E), so the
+    # union is exactly the original selection and a mistyped name can only run extra tests, never drop one. Windows (~37 min as one job)
+    # is split the same way (`windows-gui` and its complement); macOS stays one job. See build-test for the macOS slot budget.
     name: SDL3 viewer (${{ matrix.name }}${{ matrix.part && format(', {0}', matrix.part) || '' }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -252,6 +263,10 @@ jobs:
             part: f29
           - name: Windows
             os: windows-latest
+            part: windows-gui
+          - name: Windows
+            os: windows-latest
+            part: windows-rest
     steps:
       - uses: actions/checkout@v4
       - name: Install Ninja and SDL3 build prerequisites (macOS)
@@ -313,13 +328,15 @@ jobs:
           # The Linux spec lists core to disable defaults. The generated static
           # programs do not link the additional Linux dependencies in the defaults.
           "$VCPKG_INSTALLATION_ROOT/vcpkg" install "$SDL3_VCPKG_SPEC"
+      - uses: ./.github/actions/fetch-imgui
       - name: Configure with the SDL3 viewer
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then export CC=clang CXX=clang++; fi
           hint="-DCMAKE_TOOLCHAIN_FILE=$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
           cmake -S . -B build/sdl3 -G Ninja -DCMAKE_BUILD_TYPE=Debug \
-            -DSEGARECOMP_WARNINGS_AS_ERRORS=ON -DSEGARECOMP_ENABLE_SDL3_VIEWER=ON -DSEGARECOMP_BUILD_LAUNCHER=ON -DBUILD_TESTING=ON $hint
+            -DSEGARECOMP_WARNINGS_AS_ERRORS=ON -DSEGARECOMP_ENABLE_SDL3_VIEWER=ON -DSEGARECOMP_BUILD_LAUNCHER=ON -DBUILD_TESTING=ON \
+            -DFETCHCONTENT_SOURCE_DIR_IMGUI="$IMGUI_DIR" $hint
       - name: Build the SDL3 viewer targets (Genesis, Master System) and the consumer launcher
         run: cmake --build build/sdl3 --target segarecomp_viewer_genesis_sdl3 segarecomp_viewer_sega_cd_sdl3 segarecomp_viewer_master_system_sdl3 segarecomp_viewer_master_system_main_check segarecomp-launcher launcher_policy_test launcher_sms_policy_test launcher_mod_variant_test launcher_schema3_flow_test launcher_mod_set_test launcher_catalog_test launcher_private_file_test library_catalog_test cartridge_recognition_test storage_test launcher_ui_support_test launcher_maps_test data_location_test launcher_build_cancel_test older_build_test file_picker_test sv_host_test sv_vsprite_admission_test sv_state_test sv_state_service_test sv_viewer_core_test sv_input_diag_test fake_segarecomp fake_game fake_scd_program launcher_sega_cd_test segarecomp
       - name: Run the launcher AOT-policy test and the SEG-058 library, storage and viewer-host tests (CTest; dummy video driver, no packaging dependency)
@@ -327,13 +344,17 @@ jobs:
         run: |
           # SDL3 runtime libraries from vcpkg must be findable by the test binary on Windows (a plain test step, never POST_BUILD).
           for d in "$VCPKG_INSTALLATION_ROOT"/installed/*/bin; do [ -d "$d" ] && export PATH="$d:$PATH"; done
-          selection='^(launcher_(sms_)?policy_test|cartridge_recognition_test|launcher_lock_on_[a-z]*_test|launcher_sega_cd(_flow|_gui|_mods_gui|_picture_gui)?_test|launcher_saturn_gui(_mods)?_test|sega_cd_viewer_sdl_test|mod_luau_executable_test|launcher_mod_variant_test|launcher_mod_set_test|launcher_catalog(_gui)?_test|launcher_private_file_test|packaging_no_game_content_test|launcher_build_cancel(_gui)?_test|launcher_default_mode_test|older_build_test|file_picker_test|launcher_gamepad_journey_[a-z_]*_narrow_test|launcher_parity_gui_[a-z_]*_narrow_test|library_catalog_test|storage_test|launcher_ui_support_test|sv_host_test|sv_vsprite_admission_test|sv_state_test|sv_state_service_test|genesis_states_test|sms_viewer_states_test|sms_viewer_mod_test|sega_cd_viewer_states_test|sv_viewer_core_test|sv_input_diag_test|launcher_gui_navigation_test|launcher_audio_gui_test|launcher_input_diagnostics_test|viewer_foundation_layout_test|ci_shard_guard_test)$'
+          selection='^(launcher_(sms_)?policy_test|cartridge_recognition_test|launcher_lock_on_[a-z]*_test|launcher_sega_cd(_flow|_gui|_mods_gui|_picture_gui)?_test|launcher_saturn_gui(_mods)?_test|sega_cd_viewer_sdl_test|mod_luau_executable_test|launcher_mod_variant_test|launcher_mod_set_test|launcher_catalog(_gui(_offers|_install)?)?_test|launcher_private_file_test|packaging_no_game_content_test|launcher_build_cancel(_gui)?_test|launcher_default_mode_test|older_build_test|file_picker_test|launcher_gamepad_journey_[a-z_]*_narrow_test|launcher_parity_gui_[a-z_]*_narrow_test|library_catalog_test|storage_test|launcher_ui_support_test|sv_host_test|sv_vsprite_admission_test|sv_state_test|sv_state_service_test|genesis_states_test|sms_viewer_states_test|sms_viewer_mod_test|sega_cd_viewer_states_test|sv_viewer_core_test|sv_input_diag_test|launcher_gui_navigation_test|launcher_audio_gui_test|launcher_input_diagnostics_test|viewer_foundation_layout_test|ci_shard_guard_test)$'
           heavy='^(launcher_sega_cd_gui_test|launcher_sega_cd_mods_gui_test|launcher_parity_gui_journey_narrow_test|launcher_parity_gui_persist_narrow_test|launcher_gui_navigation_test)$'
+          moved='^(launcher_catalog_gui(_offers|_install)?_test|launcher_sega_cd_picture_gui_test|launcher_saturn_gui_mods_test)$'   # long suites that run in the f29 part, which has room
+          windows='^(launcher_parity_gui_journey_narrow_test|launcher_parity_gui_persist_narrow_test|launcher_gui_navigation_test|launcher_saturn_gui_test|launcher_saturn_gui_mods_test|launcher_lock_on_gamepad_test)$'
           case "${{ matrix.part || 'all' }}" in
+            windows-gui)  ctest --test-dir build/sdl3 -j 4 -R "$windows" --no-tests=error --output-on-failure --timeout 1500 ;;
+            windows-rest) ctest --test-dir build/sdl3 -j 4 -R "$selection" -E "$windows" --no-tests=error --output-on-failure --timeout 1500 ;;
             all)  ctest --test-dir build/sdl3 -j 4 -R "$selection" --no-tests=error --output-on-failure --timeout 1500 ;;
             gui)  ctest --test-dir build/sdl3 -j 4 -R "$heavy" --no-tests=error --output-on-failure --timeout 1500 ;;
             rest)
-              ctest --test-dir build/sdl3 -j 4 -R "$selection" -E "$heavy" --no-tests=error --output-on-failure --timeout 1500 | tee rest.log
+              ctest --test-dir build/sdl3 -j 4 -R "$selection" -E "$heavy|$moved" --no-tests=error --output-on-failure --timeout 1500 | tee rest.log
               # SEG-144-T001: the played-program state and mod suites must RUN on Linux. They self-skip without SDL3 (exit 77, "Skipped"), which fails this job.
               for t in genesis_states_test sms_viewer_states_test sms_viewer_mod_test sega_cd_viewer_states_test; do
                 grep -Eq "Test +#[0-9]+: $t \.+ +Passed" rest.log || { echo "$t did not run and pass"; exit 1; }
@@ -362,7 +383,8 @@ jobs:
               [ "$count" = "4" ] || { echo "expected 4 F29 acceptance tests, found $count"; exit 1; }
               ctest --test-dir build/sdl3 -j 2 -R "$f29" --no-tests=error --output-on-failure --timeout 1800 -V | tee f29.log
               grep -q 'tests passed, 0 tests failed out of 4' f29.log || { echo "the four F29 tests did not all pass"; exit 1; }
-              if grep -Eiq '(mod_[a-z0-9_]+_test|launcher_[a-z0-9_]+_test): skipped' f29.log; then echo "an F29 test skipped itself"; exit 1; fi ;;
+              if grep -Eiq '(mod_[a-z0-9_]+_test|launcher_[a-z0-9_]+_test): skipped' f29.log; then echo "an F29 test skipped itself"; exit 1; fi
+              ctest --test-dir build/sdl3 -j 4 -R "$moved" --no-tests=error --output-on-failure --timeout 1500 ;;
             f32)
               # F32 acceptance (SEG-152-T003/T004 and F33 T005/T006, ADR 0320; SEG-152-T008): the exact-frame callback, the bitmap/refusal compositor parity and the ABI 1 / ABI 2 parity gate (viewer half) through the real producer and the SDL3 viewer, with the ADR 0315 viewport suites they must leave unchanged. All five MUST exist, run and not skip themselves on Linux.
               f32='^(mod_exact_frame_abi2_test|mod_bitmap_abi2_test|mod_parity_gate_abi2_test|mod_view_abi2_test|mod_view_transitions_abi2_test)$'
@@ -379,7 +401,7 @@ jobs:
               if grep -Eq '\*\*\*Skipped|did not run' launcher-gui.log; then echo "a launcher suite did not run"; exit 1; fi ;;
           esac
       - name: Run the recompilation map tests of the launcher (ADR 0383)
-        if: ${{ !matrix.part || matrix.part == 'rest' }}
+        if: ${{ !matrix.part || endsWith(matrix.part, 'rest') }}
         shell: bash
         run: |
           for d in "$VCPKG_INSTALLATION_ROOT"/installed/*/bin; do [ -d "$d" ] && export PATH="$d:$PATH"; done
@@ -521,3 +543,29 @@ jobs:
             ${{ runner.temp }}/fuzz/reports
             ${{ runner.temp }}/fuzz/*.log
           if-no-files-found: ignore
+
+  result:
+    # One verdict for the whole run. A job that never got a runner is reported by GitHub as cancelled and is not a pass.
+    # A complete green run records the tree it tested, so that the push of the same files to main is not tested again (job `scope`).
+    needs: [scope, python-checks, linux-dev-build, linux-test, build-test, sdl3-viewer, luau-sanitizers, determinism-tests, determinism, fuzz]
+    if: ${{ !cancelled() && needs.scope.result != 'skipped' }}
+    name: CI result
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every job that ran to pass
+        env:
+          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$RESULTS"
+          test "$FAILED" = false
+      - name: Record the tested tree
+        if: needs.scope.outputs.coverage == 'full'
+        run: echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > validated.txt
+      - uses: actions/upload-artifact@v4
+        if: needs.scope.outputs.coverage == 'full'
+        with:
+          name: ci-validated-${{ needs.scope.outputs.tree }}
+          path: validated.txt
+          retention-days: 30
+          overwrite: true
