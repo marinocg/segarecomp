@@ -1,7 +1,13 @@
 name: ci
 
+# Two tiers (docs/testing/ci.md). `pr`: pull requests and pushes to main; every test on Linux, the short ones on Windows and macOS, the Windows
+# launcher. `full`: the nightly run and releases (workflow_call); every test on every host, the repeated determinism suite and the fuzzers.
 on:
   workflow_call:
+    inputs:
+      tier:
+        type: string
+        default: full
   pull_request:
     # ready_for_review re-triggers the run when a draft is promoted.
     types: [opened, synchronize, reopened, ready_for_review]
@@ -33,6 +39,8 @@ jobs:
     outputs:
       coverage: ${{ steps.scope.outputs.coverage }}
       tree: ${{ steps.scope.outputs.tree }}
+      tier: ${{ steps.scope.outputs.tier }}
+      viewers: ${{ steps.scope.outputs.viewers }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -46,8 +54,10 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           GH_TOKEN: ${{ github.token }}
+          TIER: ${{ inputs.tier || 'pr' }}
         shell: bash
         run: |
+          case "$TIER" in pr|full) ;; *) echo "unknown tier: $TIER"; exit 1 ;; esac
           coverage=full
           if [[ "$EVENT" == pull_request ]]; then
             # The checked-out merge result must belong to this exact base and head.
@@ -65,14 +75,16 @@ jobs:
           fi
           case "$coverage" in documentation|python) ;; *) coverage=full ;; esac
           # A push to main whose files are exactly those a green run already tested (normally its own pull request) is not tested again.
-          # Only records made by runs of this repository's own branches count, never a fork's. Any doubt means a complete run.
           tree=$(git rev-parse 'HEAD^{tree}')
-          if [[ "$coverage" == full && "$EVENT" == push && "$GITHUB_REF" == refs/heads/main ]]; then
-            records=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=ci-validated-$tree&per_page=100" --jq \
-              '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)] | length') || records=0
-            if [[ "$records" =~ ^[1-9][0-9]*$ ]]; then coverage=validated; fi
+          if [[ "$coverage" == full && "$TIER" == pr && "$EVENT" == push && "$GITHUB_REF" == refs/heads/main ]] &&
+              bash .github/scripts/ci-validated.sh "$tree" pr full; then
+            coverage=validated
           fi
-          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          viewers='{"name":"Linux","os":"ubuntu-24.04","part":"f32"},{"name":"Linux","os":"ubuntu-24.04","part":"gui"},{"name":"Linux","os":"ubuntu-24.04","part":"rest"},
+            {"name":"Linux","os":"ubuntu-24.04","part":"f28"},{"name":"Linux","os":"ubuntu-24.04","part":"f29"},
+            {"name":"Windows","os":"windows-latest","part":"windows-gui"},{"name":"Windows","os":"windows-latest","part":"windows-rest"}'
+          if [[ "$TIER" == full ]]; then viewers+=',{"name":"macOS","os":"macos-latest"}'; fi
+          { echo "tree=$tree"; echo "tier=$TIER"; echo "viewers=$(jq -c . <<< "[$viewers]")"; } >> "$GITHUB_OUTPUT"
           echo "coverage=$coverage" >> "$GITHUB_OUTPUT"
           echo "Validation scope: $coverage"
       - name: Validate documentation and policy
@@ -89,6 +101,12 @@ jobs:
           if [[ "$EVENT" == pull_request ]]; then
             python3 tools/check_api_stability.py --base "$BASE"
           fi
+      # SEG-144-T006 (ADR 0333): entries of the API version log that exist on the base branch must be unchanged (a changed list needs a NEW entry; CTest api_stability_test checks the rest).
+      - name: API version log is append-only
+        if: github.event_name == 'pull_request' && steps.scope.outputs.coverage == 'full'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: git fetch --no-tags --depth=1 origin "$BASE" && python3 tools/check_api_stability.py --base FETCH_HEAD
 
   python-checks:
     needs: scope
@@ -162,9 +180,36 @@ jobs:
         shell: bash
         run: bash .github/scripts/run-ci-shard.sh '${{ matrix.job }}'
 
+  quick-test:
+    # The short tests (label `quick`, tests/ci_shards.cmake) on the hosts whose complete run is nightly.
+    needs: scope
+    if: needs.scope.outputs.coverage == 'full' && needs.scope.outputs.tier == 'pr'
+    name: Quick tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Ninja (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja
+      - uses: ./.github/actions/windows-llvm
+        if: runner.os == 'Windows'
+      - name: Configure and build
+        shell: bash
+        run: cmake --preset dev && cmake --build --preset dev -- -k 0
+      - name: Quick tests
+        shell: bash
+        run: ctest --test-dir build/dev -L '^quick$' -j 4 --no-tests=error --output-on-failure
+
   build-test:
     needs: scope
-    if: needs.scope.outputs.coverage == 'full'
+    if: needs.scope.outputs.coverage == 'full' && needs.scope.outputs.tier == 'full'
     # Every host covers all 60 CTest shards exactly once. Four macOS shard jobs
     # leave the fifth macOS slot for the viewer. See ci_shard_guard_test.py.
     name: ${{ matrix.name }} job ${{ matrix.job }}
@@ -190,28 +235,8 @@ jobs:
       - name: Install Ninja (macOS)
         if: runner.os == 'macOS'
         run: brew install ninja
-      - name: Windows MSVC environment (for the LLVM/Clang route)
+      - uses: ./.github/actions/windows-llvm
         if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@v1
-      - name: Windows LLVM 22 (the Clang route needs it for MSVC STL 14.52)
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          # Image 20261111+ ships MSVC STL 14.52, whose STL1000 static assertion requires Clang >= 22, while the image's own LLVM is 20.1.8 and no older MSVC toolset is installed
-          # any more. Keep the existing Clang route and provision a pinned, compatible LLVM (the check is not silenced). It goes first on PATH, after the MSVC environment.
-          choco upgrade llvm --version=22.1.8 -y --no-progress
-          echo 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
-          # The upgrade can exit 0 and leave another Clang in place (seen on hosted images). Verify the version; reinstall once, then fail rather than build with an unexpected compiler.
-          pinned() { "/c/Program Files/LLVM/bin/clang.exe" --version | head -1 | grep -q "clang version 22\.1\."; }
-          pinned || choco install llvm --version=22.1.8 -y --no-progress --force
-          "/c/Program Files/LLVM/bin/clang.exe" --version | head -1
-          pinned || { echo "LLVM 22.1 is not installed"; exit 1; }
-      - name: Select Windows compiler
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          echo "CC=clang" >> "$GITHUB_ENV"
-          echo "CXX=clang++" >> "$GITHUB_ENV"
       - name: Record toolchain versions
         shell: bash
         run: |
@@ -243,30 +268,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: macOS
-            os: macos-latest
-          - name: Linux
-            os: ubuntu-24.04
-            part: f32
-          - name: Linux
-            os: ubuntu-24.04
-            part: gui
-          - name: Linux
-            os: ubuntu-24.04
-            part: rest
-          - name: Linux
-            os: ubuntu-24.04
-            part: f28
-          - name: Linux
-            os: ubuntu-24.04
-            part: f29
-          - name: Windows
-            os: windows-latest
-            part: windows-gui
-          - name: Windows
-            os: windows-latest
-            part: windows-rest
+        include: ${{ fromJSON(needs.scope.outputs.viewers) }}   # macOS in the full tier only
     steps:
       - uses: actions/checkout@v4
       - name: Install Ninja and SDL3 build prerequisites (macOS)
@@ -280,22 +282,8 @@ jobs:
           libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libdrm-dev libgbm-dev
           libgl1-mesa-dev libegl1-mesa-dev libasound2-dev libpulse-dev libudev-dev
           libdbus-1-dev libdecor-0-dev libibus-1.0-dev
-      - name: Windows MSVC environment
+      - uses: ./.github/actions/windows-llvm
         if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@v1
-      - name: Windows LLVM 22 (see the build-test job, STL 14.52 needs Clang >= 22)
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          # Image 20261111+ ships MSVC STL 14.52, whose STL1000 static assertion requires Clang >= 22, while the image's own LLVM is 20.1.8 and no older MSVC toolset is installed
-          # any more. Keep the existing Clang route and provision a pinned, compatible LLVM (the check is not silenced). It goes first on PATH, after the MSVC environment.
-          choco upgrade llvm --version=22.1.8 -y --no-progress
-          echo 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
-          # The upgrade can exit 0 and leave another Clang in place (seen on hosted images). Verify the version; reinstall once, then fail rather than build with an unexpected compiler.
-          pinned() { "/c/Program Files/LLVM/bin/clang.exe" --version | head -1 | grep -q "clang version 22\.1\."; }
-          pinned || choco install llvm --version=22.1.8 -y --no-progress --force
-          "/c/Program Files/LLVM/bin/clang.exe" --version | head -1
-          pinned || { echo "LLVM 22.1 is not installed"; exit 1; }
       - name: Identify the vcpkg toolchain
         id: vcpkg
         shell: bash
@@ -437,10 +425,16 @@ jobs:
         run: cmake --build build/luau-san --target luau_host_test luau_api_test luau_adversarial_test luau_phase_scheduler_test mod_platform_conformance_tests segarecomp_fuzz input_limits_test segarecomp
       - name: Luau tests under the sanitizers (any sanitizer report fails the job, tests/sanitizer_gate.sh)
         run: tests/sanitizer_gate.sh "$RUNNER_TEMP/sanitizer-reports" ctest --test-dir build/luau-san -R '^(luau_host_test|luau_api_test|luau_adversarial_test|luau_phase_scheduler_test|mod_platform_conformance_tests|mod_luau_test|mod_luau_api_test|fuzz_smoke_test|input_limits_test)$' --no-tests=error --output-on-failure
+      # SEG-144-T007: GCC 15 turns libstdc++ assertions on by default at -O0. Programs with the vendored C++ sound core are linked by the C driver plus a small shim, so every std:: symbol that
+      # build needs must come from the shim. The hosted Linux image uses GCC 13; this step builds and links the sound core with the official GCC 15 image.
+      - name: C++ sound core links with the C driver on GCC 15
+        if: ${{ !cancelled() }}
+        run: docker run --rm -v "$PWD:$PWD:ro" -w "$PWD" gcc:15 sh -ec 'gcc -dumpfullversion | grep -E "^15\." && python3 -B tests/genesis_ym2612_device_test.py gcc g++ "$PWD"'
 
   determinism-tests:
-    # Preserve the three consecutive executions per test and the no-skip check.
-    needs: linux-dev-build
+    # Preserve the three consecutive executions per test and the no-skip check. The pr tier runs the same tests once, in the Linux shards.
+    needs: [scope, linux-dev-build]
+    if: needs.scope.outputs.tier == 'full'
     name: Mod determinism (Linux, ${{ matrix.group }})
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -489,21 +483,11 @@ jobs:
       - name: Report determinism compiler-cache statistics
         if: ${{ !cancelled() }}
         run: ccache --show-stats
-      # SEG-144-T007: GCC 15 turns libstdc++ assertions on by default at -O0. Programs with the vendored C++ sound core are linked by the C driver plus a small shim, so every std:: symbol that
-      # build needs must come from the shim. The hosted Linux image uses GCC 13; this step builds and links the sound core with the official GCC 15 image.
-      - name: C++ sound core links with the C driver on GCC 15
-        if: ${{ !cancelled() && matrix.group == 'main' }}
-        run: docker run --rm -v "$PWD:$PWD:ro" -w "$PWD" gcc:15 sh -ec 'gcc -dumpfullversion | grep -E "^15\." && python3 -B tests/genesis_ym2612_device_test.py gcc g++ "$PWD"'
-      # SEG-144-T006 (ADR 0333): on a pull request, entries of the API version log that exist on the base branch must be unchanged (a changed list needs a NEW entry; CTest api_stability_test checks the rest).
-      - name: API version log is append-only
-        if: ${{ !cancelled() && matrix.group == 'main' && github.event_name == 'pull_request' }}
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: git fetch --no-tags --depth=1 origin "$BASE_SHA" && python3 tools/check_api_stability.py --base FETCH_HEAD
+
   determinism:
     # Preserve one status check whose success covers every determinism job.
     needs: [scope, determinism-tests]
-    if: ${{ !cancelled() && needs.scope.outputs.coverage == 'full' }}
+    if: ${{ !cancelled() && needs.scope.outputs.coverage == 'full' && needs.scope.outputs.tier == 'full' }}
     name: Mod determinism (Linux)
     runs-on: ubuntu-24.04
     steps:
@@ -513,10 +497,10 @@ jobs:
         run: test "$RESULT" = success
 
   fuzz:
-    # Independent of the determinism suite. Keep all targets, time budgets,
-    # sanitizer reporting and crash artifacts on the critical path to green.
+    # Coverage-guided, so what it finds depends on chance more than on the change under test. Keep all targets, time budgets, sanitizer
+    # reporting and crash artifacts. The pr tier runs the deterministic `fuzz_smoke_test` over the same targets, also under the sanitizers.
     needs: scope
-    if: needs.scope.outputs.coverage == 'full'
+    if: needs.scope.outputs.coverage == 'full' && needs.scope.outputs.tier == 'full'
     name: Input fuzzing (Linux)
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -547,7 +531,7 @@ jobs:
   result:
     # One verdict for the whole run. A job that never got a runner is reported by GitHub as cancelled and is not a pass.
     # A complete green run records the tree it tested, so that the push of the same files to main is not tested again (job `scope`).
-    needs: [scope, python-checks, linux-dev-build, linux-test, build-test, sdl3-viewer, luau-sanitizers, determinism-tests, determinism, fuzz]
+    needs: [scope, python-checks, linux-dev-build, linux-test, quick-test, build-test, sdl3-viewer, luau-sanitizers, determinism-tests, determinism, fuzz]
     if: ${{ !cancelled() && needs.scope.result != 'skipped' }}
     name: CI result
     runs-on: ubuntu-24.04
@@ -565,7 +549,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: needs.scope.outputs.coverage == 'full'
         with:
-          name: ci-validated-${{ needs.scope.outputs.tree }}
+          name: ci-validated-${{ needs.scope.outputs.tier }}-${{ needs.scope.outputs.tree }}
           path: validated.txt
           retention-days: 30
           overwrite: true

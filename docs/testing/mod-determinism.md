@@ -6,7 +6,7 @@ The suite is the CTest label `mod-determinism`. It selects suites that also run 
 
 ```sh
 ctest --test-dir build/dev -L '^mod-determinism$' -j 6 --output-on-failure
-ctest --test-dir build/dev -L '^mod-determinism$' -j 6 --repeat until-fail:3 --output-on-failure   # same repeats as the Mod determinism CI job
+ctest --test-dir build/dev -L '^mod-determinism$' -j 6 --repeat until-fail:3 --output-on-failure   # same repeats as the nightly Mod determinism CI job
 ```
 
 ## What covers what

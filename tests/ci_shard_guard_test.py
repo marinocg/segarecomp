@@ -11,7 +11,7 @@ this guard fails only when that mechanism is bypassed or the estimated cost no l
   * every test labelled `full` carries exactly one `shard-N` label, N in 1..count, and nothing else carries a shard label;
   * `fast` is a subset of `full`; every test has a tier label (`full` or `extended`) except the documented exceptions;
   * the estimated cost of each shard (the CTest COST property) is within the budget and no single test is above the per-test limit;
-  * for each host (linux, macos, windows) the CI workflow runs jobs that together select every shard 1..count exactly once,
+  * for each host (linux, macos, windows) the CI workflow's full tier runs jobs that together select every shard 1..count exactly once,
     and macOS runs at most 4 shard jobs (its concurrency limit is 5 including the SDL3 viewer).
 """
 import json
@@ -37,11 +37,13 @@ def main():
     tests = json.loads(listing.stdout)["tests"]
     shards = {n: [] for n in range(1, COUNT + 1)}
     cost = {n: 0.0 for n in shards}
-    full = set()
+    full, quick = set(), set()
     for test in tests:
         props = {p["name"]: p["value"] for p in test.get("properties", [])}
         labels = set(props.get("LABELS", []))
         name = test["name"]
+        if "quick" in labels:
+            quick.add(name)
         mine = sorted(label for label in labels if label.startswith("shard-"))
         if "full" in labels:
             full.add(name)
@@ -75,6 +77,12 @@ def main():
         check(all(t == total for _, t, _ in entries) and sorted(j for j, _, _ in entries) == list(range(1, total + 1)) and 1 <= total <= COUNT
               and selected == list(range(1, COUNT + 1)),
               "the %s jobs %s must be exactly 1..J of one J <= %d and together select each of the shards 1..%d once" % (host, entries, COUNT, COUNT))
+    # Pull requests run the complete Linux shards but only the `quick` tests elsewhere, so the nightly run must be the complete tier.
+    nightly = (ROOT / ".github" / "workflows" / "nightly.yml").read_text(encoding="utf-8")
+    check(re.search(r"uses: \./\.github/workflows/ci\.yml\s+with:\s+tier: full\b", nightly) is not None and "schedule:" in nightly,
+          "nightly.yml must call ci.yml with the full tier on a schedule")
+    check("-L '^quick$'" in workflow and "os: [windows-latest, macos-latest]" in workflow, "ci.yml must run the quick tests on Windows and macOS")
+    check(0 < len(quick) and quick <= full, "the quick tests must be a non-empty part of the full tier")
     # A free-plan account runs 5 macOS jobs at once (the viewer job is the fifth); more would queue for ~10 min behind the first.
     check(len(jobs.get("macos", [])) <= 4, "macOS may run at most 4 shard jobs (plus its viewer job): a hosted free plan allows 5 concurrent macOS jobs")
     if FAILED:

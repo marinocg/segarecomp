@@ -26,7 +26,7 @@ A `.segapatch` package, a `mod.toml` project, a BPS patch, a mod-set definition 
 ## Two runners
 
 * **`fuzz_smoke_test`** (CTest, tiers `fast` and `full`, every CI host): `segarecomp_fuzz <repo> smoke` runs each target's seeds and 300 seeded mutations. It is deterministic and short. It also fails when a target's seeds are all refused, so a format change cannot silently leave a target at its first rejection.
-* **Coverage-guided** (CI job `hardening`, Linux, Clang, AddressSanitizer and UndefinedBehaviorSanitizer): libFuzzer, a bounded time per target. A crash or any sanitizer report fails the job, which uploads the inputs, the full logs and the reports.
+* **Coverage-guided** (CI job `fuzz`, nightly and for releases, Linux, Clang, AddressSanitizer and UndefinedBehaviorSanitizer): libFuzzer, a bounded time per target. A crash or any sanitizer report fails the job, which uploads the inputs, the full logs and the reports.
 
 ```sh
 CC=clang CXX=clang++ cmake -S . -B build/fuzz -G Ninja -DSEGARECOMP_FUZZ=ON -DSEGARECOMP_SANITIZE=ON -DBUILD_TESTING=ON
@@ -49,7 +49,7 @@ build/fuzz/tests/fuzz/segarecomp_fuzz "$PWD" replay <target> <crash-file>
 
 ## Sanitizer enforcement
 
-The aim is that a sanitizer finding cannot leave a job green. Both sanitizer jobs (`luau-sanitizers`, GCC; `hardening`, Clang) have three independent stops:
+The aim is that a sanitizer finding cannot leave a job green. Both sanitizer jobs (`luau-sanitizers`, GCC; `fuzz`, Clang) have three independent stops:
 
 1. **Nonrecovering build** (`SEGARECOMP_SANITIZE`): `-fno-sanitize-recover=undefined,float-cast-overflow`. `float-cast-overflow` is named because GCC does not include it in `undefined`: before this was added the GCC job **did not check float casts at all**.
 2. **`halt_on_error=1`, exit status 99**, set by `tests/sanitizer_gate.sh`: ends a recovering build at its first finding too.

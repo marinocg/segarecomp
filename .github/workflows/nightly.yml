@@ -1,0 +1,40 @@
+name: nightly
+
+# The complete tier of ci.yml (every test on Linux, macOS and Windows, repeated determinism, fuzzing) on main, only when main changed since
+# the last green complete run. A failed night is retried the next night even without a change.
+on:
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:   # always runs
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  changes:
+    name: Has main changed?
+    runs-on: ubuntu-24.04
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          run=true
+          if [[ "$EVENT" == schedule ]] && bash .github/scripts/ci-validated.sh "$(git rev-parse 'HEAD^{tree}')" full; then run=false; fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  tests:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    uses: ./.github/workflows/ci.yml
+    with:
+      tier: full
