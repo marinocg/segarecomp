@@ -3,6 +3,7 @@
 
 #include "storage.hpp"
 
+#include <chrono>
 #include <fstream>
 #include <map>
 #include <functional>
@@ -11,7 +12,12 @@
 #include <string>
 #include <thread>
 
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
 #include <unistd.h>
 #endif
 
@@ -680,6 +686,38 @@ int main() {
     }
     fs::remove_all(root);
   }
+#if defined(_WIN32)
+  {   // a file that Windows keeps locked for a moment (a program that has just ended, a virus scanner) does not fail a cleanup; a lasting lock is reported
+    const fs::path locked = dir / "locked" / "cache";
+    Catalog lcatalog(dir / "locked" / "library" / "library.json");
+    LibraryEntry e = entry('c');
+    e.current_build_key = key32('5');
+    e.builds = {{key32('4'), 1, "compatibility", "", "", ""}, {key32('5'), 2, "compatibility", "", "", ""}};
+    lcatalog.entries() = {e};
+    const auto hold = [&](const fs::path &p) { return CreateFileW(p.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); };
+    const auto clean = [&] {
+      BusyGuard guard;
+      const Plan plan = plan_superseded(scan_storage(lcatalog, locked, dir / "locked" / "library"), {lcatalog.entries()[0].id()}, guard);
+      expect(plan.items.size() == 1 && guard.try_begin_maintenance(), "lock test: one superseded build");
+      const ExecResult r = execute_plan(plan, locked, guard);
+      guard.end_maintenance();
+      return r;
+    };
+    make_build(locked / "games" / key32('4'));
+    make_build(locked / "games" / key32('5'));
+    const HANDLE brief = hold(locked / "games" / key32('4') / exe_name);
+    expect(brief != INVALID_HANDLE_VALUE, "lock test: the program is held");
+    std::thread release([brief] { std::this_thread::sleep_for(std::chrono::milliseconds(400)); CloseHandle(brief); });
+    const ExecResult waited = clean();
+    release.join();
+    expect(waited.ok() && !fs::exists(locked / "games" / key32('4')), "a briefly locked build is removed");
+    make_build(locked / "games" / key32('4'));
+    const HANDLE lasting = hold(locked / "games" / key32('4') / exe_name);
+    const ExecResult refused = clean();
+    CloseHandle(lasting);
+    expect(!refused.ok() && fs::exists(locked / "games" / key32('4') / exe_name) && entry_ready(locked / "games" / key32('5')), "a lasting lock is reported; the current build stays");
+  }
+#endif
   fs::remove_all(dir);
   if (failures != 0) return 1;
   std::cout << "storage_test: ok\n";
