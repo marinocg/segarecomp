@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 
 LAUNCHER, SEGARECOMP, CC, ROOT = sys.argv[1], sys.argv[2], sys.argv[3], pathlib.Path(sys.argv[4]).resolve()
 sys.path.insert(0, str(ROOT / "tests"))
@@ -39,6 +40,25 @@ def add(bios, cue):
             "focus_card 0", "frames 4", "key Return", "frames 8"]
 
 
+def looks_while_building(script):
+    """How many `expect` lines the last build a script looks at must stay running for: those up to the `wait_scd` that lets it finish. None when the script
+    never expects a running build; 0 when that build is cancelled (it must never finish)."""
+    if "expect scd_building=1" not in script:
+        return None
+    last = len(script) - 1 - script[::-1].index("expect scd_building=1")
+    end = script.index("wait_scd", last)
+    return 0 if "cancel_build" in script[last:end] else sum(line.startswith("expect ") for line in script[:end])
+
+
+def release_build(hold, trace_path, looks, done):
+    """Let the held compiler go on once the window has written its first `looks` expectations (0: never)."""
+    while not done.wait(0.05):
+        text = trace_path.read_text() if trace_path.exists() else ""
+        if looks and sum(line.startswith("expect ") for line in text.splitlines()) >= looks:
+            break
+    hold.unlink(missing_ok=True)
+
+
 def run_window(tmp, name, script, extra_env=None, timeout=300):
     lib = tmp / name
     lib.mkdir(exist_ok=True)
@@ -51,7 +71,19 @@ def run_window(tmp, name, script, extra_env=None, timeout=300):
                SEGARECOMP_GUI_TRACE=str(trace_path))
     env.setdefault("SEGARECOMP_HOME", str(tmp / "no-home"))
     env.update(extra_env or {})
-    subprocess.run([LAUNCHER], env=env, timeout=timeout, check=True, capture_output=True)
+    looks, done = looks_while_building(script), threading.Event()
+    releaser = None
+    if looks is not None:   # a fixed number of frames can outlast a fast build, so the build waits for the window instead
+        hold = pathlib.Path(env["SEGARECOMP_HOME"]) / "toolchain" / "hold"
+        hold.touch()
+        releaser = threading.Thread(target=release_build, args=(hold, trace_path, looks, done))
+        releaser.start()
+    try:
+        subprocess.run([LAUNCHER], env=env, timeout=timeout, check=True, capture_output=True)
+    finally:
+        done.set()
+        if releaser is not None:
+            releaser.join()
     return trace_path.read_text().splitlines() if trace_path.exists() else [], lib
 
 
