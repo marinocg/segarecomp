@@ -63,6 +63,7 @@ typedef struct SvHostConfig {
    * menu/presentation thread between guest slices; it only reports what the viewer can currently do and must not touch guest state. */
   void (*widescreen_caps)(void *ctx, SvWidescreenCaps *out);
   void *widescreen_ctx;
+  int want_canvas;             /* ADR 0415: the program holds a mod that draws its own picture: the window is opened on the graphics processor for it, and its options are saved for this game */
   int want_gpu;                /* ADR 0398: open the window on SDL's GPU interface if a graphics processor supports it, so that the adapter can draw on it (sv_host_gpu) */
   void (*repaint)(void *ctx);  /* ADR 0399: an option of the hardware renderer changed in the pause menu: draw the shown moment again and hand it to sv_host_show_fine. Optional */
   void *repaint_ctx;
@@ -191,6 +192,15 @@ void sv_host_set_effects(SvHost *host, unsigned effects);
 /* ADR 0379: the depth rank (0 = the backdrop, 1..6 = the console's layers, far to near) of every pixel of the NEXT presented frame, one byte each, tightly packed: the native picture; the picture without the sprites a
  * replacement leaves out (NULL = none); the whole extended surface (NULL = none). Read during that call. A frame without ranks is shown flat. Only for an adapter that offers SV_FX_VOLUME. */
 void sv_host_set_ranks(SvHost *host, const uint8_t *native, const uint8_t *replaced, const uint8_t *wide);
+/* ADR 0415: a mod's own picture. `store` (sv_canvas_store.h) is the adapter's recorder's and must live until it is replaced or the host is closed; NULL = none. While its scene is visible and the player's setting is on,
+ * that is drawn over the whole window in place of the presented picture, which is still presented as always. The phase belongs to the NEXT present: 1 (default) = the newest scene, less = on the way to it (Smooth Motion). */
+struct SvCanvasStore;
+enum { SV_CANVAS_NONE = 0, SV_CANVAS_NO_GPU, SV_CANVAS_FAILED, SV_CANVAS_READY };
+void sv_host_set_canvas(SvHost *host, const struct SvCanvasStore *store);
+void sv_host_set_canvas_phase(SvHost *host, float phase);
+int sv_host_canvas_state(const SvHost *host);
+/* The photo mode: the game stands still, the camera is the player's. A modal loop like the pause menu; 0 when there is no such picture. */
+int sv_host_open_photo(SvHost *host);
 /* ADR 0398: the graphics processor the window is on, for an adapter that draws there itself; NULL without `want_gpu`, without one that takes the shader formats (SPIR-V, MSL), or if it is a program that only acts as one
  * (SEGARECOMP_VIEWER_GPU=any allows that, SEGARECOMP_VIEWER_GPU=off asks for none). Everything made on it must be released before sv_host_close. */
 struct SDL_GPUDevice *sv_host_gpu(const SvHost *host);

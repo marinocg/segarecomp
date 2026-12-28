@@ -1,0 +1,34 @@
+# Canvas example (ADR 0415): a fabricated program's picture drawn anew on the graphics processor through render.canvas. The revision is the FIXTURE image of ../gameplay (not a game).
+# Native code is host code: installing it asks for the approval of this exact package identity.
+[mod]
+id = "canvas-example-native"
+author = "segarecomp examples"
+version = "0.1.0"
+name = "Canvas example (native)"
+license = "CC0-1.0"
+
+[target]
+platform = "genesis"
+
+[[target.revision]]
+label = "fixture"
+sha256 = "fc7126ee2497cfbc7e1e3337c230a967d21c4c98e44493a4dfd01ae3ff6a5a34"
+
+[[source]]
+kind = "native-c11"
+path = "src/provider.c"
+
+[abi]
+native = 2
+minor = 9
+
+[capabilities]
+required = ["memory.read.m68k.work_ram", "render.canvas"]
+
+# The score word of the fixture program: the towers show its digits.
+[[memory]]
+revision = "fixture"
+space = "m68k.work_ram"
+offset = 16
+length = 2
+access = "read"

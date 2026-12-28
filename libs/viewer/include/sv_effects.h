@@ -33,6 +33,14 @@ typedef enum SvSmoothing { SV_SMOOTH_OFF = 0, SV_SMOOTH_SHARP, SV_SMOOTH_FULL, S
 typedef enum SvHardwarePreset { SV_HW_ORIGINAL = 0, SV_HW_CLEAN, SV_HW_MODERN, SV_HW_CUSTOM } SvHardwarePreset;
 #define SV_CPU_SPEED_MAX 4    /* ADR 0378: SvSettings.cpu_speed */
 
+/* ADR 0415: the options of a mod's own picture. */
+typedef enum SvCanvasQuality { SV_CANVAS_OFF = 0, SV_CANVAS_LOW, SV_CANVAS_MEDIUM, SV_CANVAS_HIGH, SV_CANVAS_QUALITIES } SvCanvasQuality;   /* shadows and reflections; detail has no "off" */
+typedef enum SvCanvasStyle { SV_CANVAS_NATURAL = 0, SV_CANVAS_VIVID, SV_CANVAS_CONSOLE, SV_CANVAS_STYLES } SvCanvasStyle;
+typedef enum SvCanvasPreset { SV_CANVAS_PRESET_RETRO = 0, SV_CANVAS_PRESET_LIGHT, SV_CANVAS_PRESET_BALANCED, SV_CANVAS_PRESET_ULTRA, SV_CANVAS_PRESET_CUSTOM } SvCanvasPreset;
+#define SV_CANVAS_FIELD_MIN 70
+#define SV_CANVAS_FIELD_MAX 130
+#define SV_CANVAS_OPTIONS 8   /* of the mod itself */
+
 /* Merges the right eye into the left one, in place. The eye behind the first filter sees luminance rather than one raw channel (the "half colour" anaglyph), so a pure red or blue object is not visible to one eye only. */
 static inline void sv_fx_anaglyph(uint8_t *left, const uint8_t *right, size_t pixels, SvStereoMode mode) {
   size_t i;

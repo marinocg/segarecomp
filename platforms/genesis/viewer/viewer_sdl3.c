@@ -12,6 +12,9 @@
 #include "sv_layout.h"
 #include "vdp_render.h"
 #include "viewer_effects.h"
+#ifdef SEGARECOMP_MOD_VIEWER
+int segarecomp_mod_has_canvas(void);   /* ADR 0415: mod_capture.cpp */
+#endif
 #include "virtual_sprite.h"
 
 struct GenesisSdl3Viewer {
@@ -266,6 +269,7 @@ static int fx_present_view(GenesisSdl3Viewer *v, int index) {
   const GenesisFxView *view = &v->fx->view[index];
   SvExtendedSurface s;
   SvOverlayLayer layers[GENESIS_COMPAT_LAYERS_MAX];
+  sv_host_set_canvas_phase(v->host, (float)v->fx->plan.phase[index] / 65536.0f);   /* ADR 0415: a mod's own picture moves with it */
   if (v->fx->volume != SV_VOLUME_OFF) sv_host_set_ranks(v->host, view->rank_native, v->fx->have_suppressed ? view->rank_suppressed : NULL, v->fx->have_wide ? view->rank_wide : NULL);
   if (!v->fx_extended) return sv_host_present(v->host, view->native, (int)v->fx_w, (int)v->fx_h, (int)(v->fx_w * 3U));
   s = v->fx_surface;
@@ -349,6 +353,8 @@ static void attach_effects(GenesisSdl3Viewer *v, unsigned offered) {
   v->fx_immediate = immediate != NULL && strcmp(immediate, "1") == 0;
   sv_host_set_effects(v->host, offered);
 }
+
+void genesis_sdl3_viewer_set_canvas(GenesisSdl3Viewer *v, const struct SvCanvasStore *store) { if (v != NULL) sv_host_set_canvas(v->host, store); }
 
 void genesis_sdl3_viewer_attach_effects(GenesisSdl3Viewer *v) { attach_effects(v, SV_FX_STEREO | SV_FX_FPS | SV_FX_BLEND | SV_FX_CPU | SV_FX_VOLUME); }
 void genesis_sdl3_viewer_attach_blend(GenesisSdl3Viewer *v) { attach_effects(v, SV_FX_BLEND); }
@@ -646,6 +652,9 @@ GenesisSdl3Viewer *genesis_sdl3_viewer_open_platform(const char *title, int scal
   cfg.diagnostics_ctx = v;
   cfg.widescreen_caps = sdl_widescreen_caps;
   cfg.widescreen_ctx = v;
+#ifdef SEGARECOMP_MOD_VIEWER
+  cfg.want_canvas = segarecomp_mod_has_canvas();   /* ADR 0415 */
+#endif
   load_pad_script(v);
   v->host = sv_host_open(&cfg);
   if (v->host == NULL) { free(v); return NULL; }

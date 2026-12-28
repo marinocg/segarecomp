@@ -3,6 +3,14 @@
 Releases are published on the [Releases](../../releases) page. This file records what changed between them. Per-game and per-feature status is in the
 [compatibility ledger](docs/product/compatibility-ledger.md); the operator checklist for cutting the next release is [docs/product/release-readiness.md](docs/product/release-readiness.md).
 
+## Unreleased
+
+* **Mods can draw a game anew on the graphics processor (experimental, Genesis).** A native mod with the new capability `render.canvas` describes a scene of models, cameras and light, and the viewer draws it at
+  the window's resolution in place of the game's picture (ADR 0415). **F2** switches between the two at any time, **Shift+F2** shows them side by side, **F4** changes the camera and **F6** opens a photo
+  mode. **Video & Display > Mod Picture Options** has the mod's own options, presets, resolution, anti-aliasing, shadows, reflections, detail, glow, field of view and colours, saved for each game. Smooth
+  Motion works on it. It needs Vulkan or Metal; without, the game's own picture is shown. Only a software Vulkan was tested so far. Guide: [canvas mods](docs/product/canvas-mods.md).
+* **Native ABI 2 minor 9** adds the header `segarecomp_mod_canvas.h`. Older mods build and run unchanged.
+
 ## v0.14.0 (2026-12-28)
 
 A **developer-preview** release on top of v0.13.0 (29 merged pull requests since). Experimental consumer build: run the Windows installer or the Linux AppImage, or extract the archive for your platform, open Segarecomp and drop in a game you legally own. **No ROMs, BIOS images, discs or game assets are included.** Verify downloads against `SHA256SUMS.txt`. The macOS and Windows packages are unsigned and not notarized. The automatic "Source code" archives are not consumer packages.

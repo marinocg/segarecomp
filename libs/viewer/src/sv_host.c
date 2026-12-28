@@ -645,7 +645,7 @@ static SvRect fine_dest(const SvHost *h, int out_w, int out_h) {
   if (h->fine_side > 0 && sv_layout_extended_dest(out_w, out_h, h->last_w, h->last_h, h->fine_side, h->settings.video.aspect, h->settings.video.scale, &el) == 0) return el.surface;
   return sv_layout_dest(out_w, out_h, h->last_w, h->last_h, h->settings.video.aspect, h->settings.video.scale);
 }
-static void render_game(SvHost *h, int out_w, int out_h) {
+static void render_original(SvHost *h, int out_w, int out_h) {
   const SvVideoSettings *v = &h->settings.video;
   SvRect dest;
   SDL_FRect d, src;
@@ -669,6 +669,11 @@ static void render_game(SvHost *h, int out_w, int out_h) {
   d.x = (float)dest.x; d.y = (float)dest.y; d.w = (float)dest.w; d.h = (float)dest.h;
   h->game_rect.x = dest.x; h->game_rect.y = dest.y; h->game_rect.w = dest.w; h->game_rect.h = dest.h;
   render_picture(h, &h->crt, use_src ? &src : NULL, d, h->last_h);
+}
+
+static void render_game(SvHost *h, int out_w, int out_h) {
+  if (sv_canvas_view_prepare(h, out_w, out_h)) render_original(h, out_w, out_h);   /* ADR 0415 */
+  sv_canvas_view_show(h, out_w, out_h);
 }
 
 /* The Video page's live preview: a centre crop of the picture (about 112 source pixels wide, so the scanlines and the mask are resolved) rendered with the
@@ -708,7 +713,7 @@ static void draw_perf_overlay(SvHost *h, int out_w, int out_h, int top) {
   uint32_t recent[SV_PERF_GRAPH], sorted[SV_PERF_GRAPH];
   uint8_t kind[SV_PERF_GRAPH]; /* 0 exact frame, 1 coalesced/partial observation (average only), 2 missed a deadline */
   uint64_t n, k, sum_us = 0, sum_frames = 0, tgt, exact = 0, missed = 0;
-  char line[3 + 8][72];
+  char line[4 + 8][72];
   int lines = 0, w = 0, i, gw = SV_PERF_GRAPH * u, gh = 28 * u, bx = 8 * u, bh, tw;
   SDL_FRect bar;
   if (p == NULL || !p->active || h->menu_open) return;
@@ -737,6 +742,7 @@ static void draw_perf_overlay(SvHost *h, int out_w, int out_h, int top) {
       snprintf(line[lines++], sizeof line[0], "Emulation %.2f ms (VDP %.2f)", (double)s[SV_SPAN_EMULATION].total_ns / vf / 1e6, (double)s[SV_SPAN_VDP_COMPOSE].total_ns / vf / 1e6);
       snprintf(line[lines++], sizeof line[0], "Present %.2f ms (upload %.2f)", (double)s[SV_SPAN_PRESENT].total_ns / vf / 1e6, (double)s[SV_SPAN_TEXTURE_UPLOAD].total_ns / vf / 1e6);
       snprintf(line[lines++], sizeof line[0], "Audio %.2f ms  Pacing wait %.2f ms", (double)s[SV_SPAN_AUDIO_PRESENT].total_ns / vf / 1e6, (double)s[SV_SPAN_PACING_WAIT].total_ns / vf / 1e6);
+      if (sv_host_canvas_shown(h)) sv_canvas_view_cost(h, line[lines++], sizeof line[0]);
     }
   }
   for (i = 0; i < lines; ++i) { tw = sv_ui_text_w(SV_FONT_BODY, u, line[i]); if (tw > w) w = tw; }
@@ -824,6 +830,21 @@ static void draw_hud(SvHost *h, int out_w, int out_h) {
   }
 }
 
+static void draw_photo_hints(SvHost *h, int out_w, int out_h) {
+  const int u = sv_host_ui_scale(out_w, out_h), lh = sv_ui_line_h(SV_FONT_BODY, u);
+  const char *text = h->last_input_pad ? "Left stick: turn   Right stick: move   Triggers: zoom   A: take photo   X: hide this   Y: reset   B: back"
+                                       : "Arrows or drag: turn   W A S D: move   Wheel or + -: zoom   Space: take photo   H: hide this   R: reset   Esc: back";
+  int start[4], len[4], n, k, truncated = 0;
+  if (h->photo.hints) return;
+  n = sv_font_wrap(SV_FONT_BODY, text, u, out_w - 24 * u, 3, start, len, &truncated);
+  sv_host_fill(h, 0, out_h - n * lh - 12 * u, out_w, n * lh + 12 * u, (SDL_Color){4, 8, 20, 170});
+  for (k = 0; k < n; ++k) {
+    char line[200];
+    snprintf(line, sizeof line, "%.*s", len[k] < 190 ? len[k] : 190, text + start[k]);
+    sv_ui_text(h, SV_FONT_BODY, u, (out_w - sv_ui_text_w(SV_FONT_BODY, u, line)) / 2, out_h - (n - k) * lh - 6 * u, (SDL_Color){232, 240, 255, 255}, line);
+  }
+}
+
 static void draw_scene(SvHost *h, int overlay) {
   int out_w = 0, out_h = 0;
   SDL_GetCurrentRenderOutputSize(h->renderer, &out_w, &out_h);
@@ -839,6 +860,7 @@ static void draw_scene(SvHost *h, int overlay) {
     if (!sv_pages_wants_preview(h)) sv_host_fill(h, 0, 0, out_w, out_h, dim);
     sv_pages_draw(h, out_w, out_h);
   }
+  if (h->photo.open) draw_photo_hints(h, out_w, out_h);
   if (h->rewind != NULL) sv_draw_rewind(h, out_w, out_h);   /* SEG-131: the rewind surface owns the whole window while it is open */
   if (!h->menu_open && !h->stop_screen) (void)sv_draw_rewind_hint(h, out_w, out_h);
   draw_hud(h, out_w, out_h);
@@ -1020,7 +1042,7 @@ SvHost *sv_host_open(const SvHostConfig *cfg) {
     h->profile_path[0] = '\0';
     if (id != NULL && cfg->platform_id != NULL && h->settings_path[0] != '\0' &&
         sv_profile_path(h->settings_path, cfg->platform_id, id, h->profile_path, sizeof h->profile_path) == 0) {
-      h->profile_options = cfg->want_gpu ? (unsigned)SV_OPT_RENDERER : 0u;   /* ADR 0399 */
+      h->profile_options = (cfg->want_gpu ? (unsigned)SV_OPT_RENDERER : 0u) | (cfg->want_canvas ? (unsigned)SV_OPT_CANVAS_ALL : 0u);   /* ADR 0399, ADR 0415 */
       (void)sv_profile_load_options(&h->settings, h->profile_path, h->profile_options);   /* 2: the original game's profile (never written while a patch is active) */
       if (cfg->patch_id != NULL) {
         /* SEG-122: 3: the verified patch's defaults, 4: this variant's own profile. Fail closed: a bad identity or value means no override and the Vanilla behaviour. */
@@ -1069,7 +1091,8 @@ SvHost *sv_host_open(const SvHostConfig *cfg) {
   h->window = SDL_CreateWindow(cfg->title != NULL ? cfg->title : "Segarecomp", w, hh, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
   if (h->window == NULL) { sv_diag_destroy(h->diag); SDL_Quit(); free(h); return NULL; }
   SDL_SetWindowMinimumSize(h->window, cfg->picture_w / 2 > 160 ? cfg->picture_w / 2 : 160, cfg->picture_h / 2 > 120 ? cfg->picture_h / 2 : 120);
-  if (cfg->want_gpu) open_gpu(h);
+  if (cfg->want_gpu || cfg->want_canvas) open_gpu(h);
+  h->canvas_phase = 1.0f;
   if (h->renderer == NULL) h->renderer = SDL_CreateRenderer(h->window, NULL);
   if (h->renderer == NULL) { if (h->gpu != NULL) SDL_DestroyGPUDevice(h->gpu); SDL_DestroyWindow(h->window); sv_diag_destroy(h->diag); SDL_Quit(); free(h); return NULL; }
   h->plain_rgb = (uint8_t *)malloc((size_t)(cfg->max_w > 0 ? cfg->max_w : 320) * (size_t)(cfg->max_h > 0 ? cfg->max_h : 240) * 3u);
@@ -1105,6 +1128,7 @@ void sv_host_close(SvHost *h) {
   if (h->hid_thread != NULL) SDL_WaitThread(h->hid_thread, NULL);
   save_settings_if_dirty(h);
   sv_diag_destroy(h->diag);
+  sv_canvas_view_close(h);
   if (h->frame_tex != NULL) SDL_DestroyTexture(h->frame_tex);
   volume_destroy(&h->volume);
   crt_state_destroy(&h->crt);
@@ -1691,6 +1715,7 @@ static int present_frame_impl(SvHost *h, const uint8_t *rgb, int w, int hgt, int
    * the same code that re-applies the side style at once when it changes in the paused menu */
   for (y = 0; y < hgt; ++y) memcpy(h->plain_rgb + (size_t)y * (size_t)w * 3u, rgb + (size_t)y * (size_t)pitch, (size_t)w * 3u);
   h->last_rgb = h->plain_rgb;
+  ++h->picture_serial;
   volume_retain(h, (size_t)w * (size_t)hgt, ext != NULL ? (size_t)(w + 2 * side) * (size_t)hgt : 0u);
   memset(&h->repl, 0, sizeof h->repl);
   h->ext_bare_valid = 0;
@@ -1788,6 +1813,7 @@ static int present_frame(SvHost *h, const uint8_t *rgb, int w, int hgt, int pitc
   const uint64_t t0 = sv_perf_span_begin(h->perf);
   const int rc = present_frame_impl(h, rgb, w, hgt, pitch, ext, ovl);
   h->ranks_next[0] = h->ranks_next[1] = h->ranks_next[2] = NULL;
+  h->canvas_phase = 1.0f;
   h->repl_next = NULL;   /* one frame's: never read after its caller's storage is gone */
   account_frame(h);      /* a frame that failed before its upload is still accounted, once */
   sv_perf_span_end(h->perf, SV_SPAN_PRESENT, t0);
@@ -2255,6 +2281,102 @@ static void rewind_step_anim(SvRewindUi *ui) {
   ui->anim = ui->closing ? 1.0f - (t > 1.0f ? 1.0f : t) : (t > 1.0f ? 1.0f : t);
 }
 
+/* ADR 0415: the photo mode. Like the rewind surface and the menu it runs while the adapter waits in sv_host_service, so the game stands still. */
+static void photo_reset(SvHost *h) { h->photo.moved = 0; h->photo.yaw = h->photo.pitch = h->photo.pan[0] = h->photo.pan[1] = 0.0f; h->photo.zoom = 1.0f; }
+static void photo_take(SvHost *h) { h->photo.taking = 1; sv_host_take_screenshot(h); h->photo.taking = 0; }
+int sv_host_open_photo(SvHost *h) {
+  SDL_Event e;
+  int done = 0, drag = 0, iteration = 0;
+  Uint64 last;
+  if (h == NULL || h->quit) return 0;
+  if (sv_host_canvas_state(h) != SV_CANVAS_READY || !sv_host_canvas_shown(h)) { sv_host_toast(h, "Photo mode works while the mod's own picture is shown"); return 0; }
+  memset(&h->photo, 0, sizeof h->photo);
+  photo_reset(h);
+  h->photo.open = 1;
+  h->hint_done = 1;
+  sv_host_release_inputs(h);
+  if (h->audio != NULL) { SDL_PauseAudioStreamDevice(h->audio); SDL_ClearAudioStream(h->audio); }
+  h->menu_open = 1;
+  last = SDL_GetTicksNS();
+  while (!done && !h->quit) {
+    int got = SDL_WaitEventTimeout(&e, 8), i;
+    float turn[2] = {0.0f, 0.0f}, move[2] = {0.0f, 0.0f}, zoom = 0.0f, dt;
+    while (got) {
+      common_event(h, &e);
+      if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
+        const int sc = (int)e.key.scancode;
+        h->last_input_pad = 0;
+        if (sc == SDL_SCANCODE_ESCAPE || sc == SDL_SCANCODE_F6 || sc == h->settings.menu_key) done = 1;
+        else if (sc == SDL_SCANCODE_SPACE || sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_F12) photo_take(h);
+        else if (sc == SDL_SCANCODE_H) h->photo.hints = !h->photo.hints;
+        else if (sc == SDL_SCANCODE_R) photo_reset(h);
+        else if (sc == SDL_SCANCODE_F11) sv_host_toggle_fullscreen(h);
+      } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+        const int b = e.gbutton.button;
+        h->last_input_pad = 1;
+        if (b == SDL_GAMEPAD_BUTTON_EAST || b == SDL_GAMEPAD_BUTTON_BACK || b == SDL_GAMEPAD_BUTTON_GUIDE) done = 1;
+        else if (b == SDL_GAMEPAD_BUTTON_SOUTH) photo_take(h);
+        else if (b == SDL_GAMEPAD_BUTTON_WEST) h->photo.hints = !h->photo.hints;
+        else if (b == SDL_GAMEPAD_BUTTON_NORTH) photo_reset(h);
+      } else if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && e.gaxis.axis < 4) {
+        const float a = (float)e.gaxis.value / 32768.0f;
+        h->photo.stick[e.gaxis.axis] = sv_axis_direction(e.gaxis.value, h->settings.deadzone) != 0 ? a : 0.0f;
+      } else if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP) { if (e.button.button == SDL_BUTTON_LEFT) drag = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN; }
+      else if (e.type == SDL_EVENT_MOUSE_MOTION && drag) { h->photo.yaw -= e.motion.xrel * 0.005f; h->photo.pitch += e.motion.yrel * 0.005f; h->photo.moved = 1; }
+      else if (e.type == SDL_EVENT_MOUSE_WHEEL) { h->photo.zoom *= e.wheel.y > 0.0f ? 0.9f : e.wheel.y < 0.0f ? 1.1f : 1.0f; h->photo.moved = 1; }
+      got = SDL_PollEvent(&e);
+    }
+    dt = (float)(SDL_GetTicksNS() - last) * 1.0e-9f;
+    last = SDL_GetTicksNS();
+    if (dt > 0.1f) dt = 0.1f;
+    turn[0] = (float)(h->key_held[SDL_SCANCODE_RIGHT] - h->key_held[SDL_SCANCODE_LEFT]) + h->photo.stick[SDL_GAMEPAD_AXIS_LEFTX];
+    turn[1] = (float)(h->key_held[SDL_SCANCODE_UP] - h->key_held[SDL_SCANCODE_DOWN]) - h->photo.stick[SDL_GAMEPAD_AXIS_LEFTY];
+    move[0] = (float)(h->key_held[SDL_SCANCODE_D] - h->key_held[SDL_SCANCODE_A]) + h->photo.stick[SDL_GAMEPAD_AXIS_RIGHTX];
+    move[1] = (float)(h->key_held[SDL_SCANCODE_W] - h->key_held[SDL_SCANCODE_S]) - h->photo.stick[SDL_GAMEPAD_AXIS_RIGHTY];
+    zoom = (float)(h->key_held[SDL_SCANCODE_MINUS] | h->key_held[SDL_SCANCODE_KP_MINUS]) - (float)(h->key_held[SDL_SCANCODE_EQUALS] | h->key_held[SDL_SCANCODE_KP_PLUS]) + (float)(h->trigger_l - h->trigger_r) / 32768.0f;
+    for (i = 0; i < 2; ++i) { h->photo.pan[i] = SDL_clamp(h->photo.pan[i] + move[i] * dt * 0.8f, -2.0f, 2.0f); if (turn[i] > 0.05f || turn[i] < -0.05f || move[i] > 0.05f || move[i] < -0.05f) h->photo.moved = 1; }
+    if (zoom > 0.05f || zoom < -0.05f) { h->photo.zoom *= 1.0f + zoom * dt * 1.2f; h->photo.moved = 1; }
+    h->photo.zoom = SDL_clamp(h->photo.zoom, 0.25f, 6.0f);
+    h->photo.yaw += turn[0] * dt * 1.6f;
+    h->photo.pitch = SDL_clamp(h->photo.pitch + turn[1] * dt * 1.1f, -1.6f, 1.6f);
+    draw_scene(h, 0);
+    if (h->hook != NULL && h->hook(h->hook_ctx, h, iteration++) != 0) done = 1;
+    SDL_RenderPresent(h->renderer);
+  }
+  h->photo.open = 0;
+  h->menu_open = 0;
+  sv_host_release_inputs(h);
+  h->trigger_latched = 1;
+  if (h->audio != NULL) { SDL_ClearAudioStream(h->audio); SDL_ResumeAudioStreamDevice(h->audio); }
+  sv_host_apply_audio(h);
+  return 1;
+}
+
+/* ADR 0415: the game's own picture or the mod's, at once. */
+static void canvas_switch(SvHost *h) {
+  h->canvas_broken = 0;   /* another try */
+  h->settings.video.canvas = !h->settings.video.canvas;
+  h->canvas_split = 0;
+  sv_host_mark_dirty(h);
+  sv_host_toast(h, h->settings.video.canvas ? "Picture: the mod's" : "Picture: the original game's");
+}
+static void canvas_next(SvHost *h) {   /* the mod's first option, by convention its camera */
+  const char *names[8], *label;
+  char text[96];
+  int count = 0, now = 0;
+  if ((label = sv_canvas_option(h, 1, names, &count, &now)) == NULL || !h->settings.video.canvas) return;
+  now = (now + 1) % count;
+  sv_canvas_choose(&h->settings.video, 1, now);
+  sv_host_mark_dirty(h);
+  snprintf(text, sizeof text, "%s: %s", label, names[now]);
+  sv_host_toast(h, text);
+}
+static int pad_is_bound(const SvHost *h, int button) {
+  int p, a;
+  for (p = 0; p < SV_PLAYERS; ++p) for (a = 0; a < SV_ACT_COUNT; ++a) if (h->settings.bind[h->cfg.system].pad[p][a] == button) return 1;
+  return 0;
+}
+
 int sv_host_open_rewind(SvHost *h) {
   SvRewindUi *ui;
   SDL_Event e;
@@ -2484,7 +2606,7 @@ static void auto_save(SvHost *h) {
 
 void sv_host_service(SvHost *h, SvSample *out) {
   SDL_Event e;
-  int open_menu = 0, p, want_rewind = 0;
+  int open_menu = 0, p, want_rewind = 0, want_photo = 0;
   memset(out, 0, sizeof *out);
   auto_resume(h);
   while (SDL_PollEvent(&e)) {
@@ -2499,6 +2621,13 @@ void sv_host_service(SvHost *h, SvSample *out) {
       else if (sc == SDL_SCANCODE_F5) (void)sv_host_quick_save(h);   /* SEG-131: quick save / quick load, at the adapter's snapshot barrier */
       else if (sc == SDL_SCANCODE_F8) (void)sv_host_quick_load(h);
       else if (sc == SDL_SCANCODE_F7) want_rewind = 1;
+      else if (h->canvas_store != NULL && (sc == SDL_SCANCODE_F2 || sc == SDL_SCANCODE_F4 || sc == SDL_SCANCODE_F6) && !key_is_bound(h, sc)) {   /* ADR 0415 */
+        if (sc == SDL_SCANCODE_F4 && (e.key.mod & SDL_KMOD_ALT) != 0) { }   /* the window's close */
+        else if (sc == SDL_SCANCODE_F4) canvas_next(h);
+        else if (sc == SDL_SCANCODE_F6) want_photo = 1;
+        else if ((e.key.mod & SDL_KMOD_SHIFT) == 0) canvas_switch(h);
+        else { h->canvas_split = !h->canvas_split; h->settings.video.canvas = 1; sv_host_toast(h, h->canvas_split ? "Split view: original | mod" : "Split view off"); }
+      }
       else if (sc == SDL_SCANCODE_F2 && (h->effects & SV_FX_HARDWARE) != 0u && !key_is_bound(h, sc)) {   /* ADR 0398: to compare the two */
         h->settings.video.hardware = !h->settings.video.hardware;
         sv_host_mark_dirty(h);
@@ -2512,6 +2641,8 @@ void sv_host_service(SvHost *h, SvSample *out) {
     } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
       if (e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK && h->cfg.system == SV_SYSTEM_SATURN) { h->back_since = SDL_GetTicks(); h->back_pad = e.gbutton.which; }
       else if (e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK || e.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE) open_menu = 1;
+      else if (h->canvas_store != NULL && e.gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_STICK && !pad_is_bound(h, e.gbutton.button)) canvas_switch(h);
+      else if (h->canvas_store != NULL && e.gbutton.button == SDL_GAMEPAD_BUTTON_LEFT_STICK && !pad_is_bound(h, e.gbutton.button)) canvas_next(h);
     } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_UP && e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK && h->back_since != 0u && e.gbutton.which == h->back_pad) {
       h->back_since = 0u;
       open_menu = 1;
@@ -2523,6 +2654,7 @@ void sv_host_service(SvHost *h, SvSample *out) {
     h->hint_done = 1;   /* the player has found the menu: nothing left to say */
     run_menu(h);
     out->menu_was_open = 1;
+    if (h->want_photo) { want_photo = 1; h->want_photo = 0; }
     if (h->want_rewind) { want_rewind = 1; h->want_rewind = 0; }   /* the Rewind row of the pause menu: open the surface once the menu is gone */
     sv_perf_resync(h->perf, paused_from);   /* a pause is not a slow frame: the interval clock restarts and the pause is reported separately */
   }
@@ -2537,6 +2669,11 @@ void sv_host_service(SvHost *h, SvSample *out) {
     const uint64_t paused_from = sv_perf_span_begin(h->perf);
     (void)sv_host_open_rewind(h);
     out->menu_was_open = 1;
+    sv_perf_resync(h->perf, paused_from);
+  }
+  if (want_photo && !h->quit) {
+    const uint64_t paused_from = sv_perf_span_begin(h->perf);
+    if (sv_host_open_photo(h)) out->menu_was_open = 1;
     sv_perf_resync(h->perf, paused_from);
   }
   perf_sync(h);

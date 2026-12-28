@@ -78,6 +78,16 @@ struct SvHost {
   SDL_Texture *fine_tex;       /* the same for the renderer */
   int fine_side;               /* ADR 0401: dots of it beside the picture, left and right */
   unsigned profile_options;    /* ADR 0399: patch_options and those of the hardware renderer: saved for the game, not in the global file */
+  /* ADR 0415 */
+  const struct SvCanvasStore *canvas_store;   /* the adapter's; NULL = no mod draws a picture */
+  struct SvCanvas *canvas;     /* the renderer, made with the first picture */
+  struct SDL_GPUTexture *canvas_gpu_tex;
+  SDL_Texture *canvas_tex;     /* its last picture */
+  float canvas_mix, canvas_phase;             /* 0 = the game's own picture .. 1 = the mod's; the moment between two scenes */
+  Uint64 canvas_drawn_ns;
+  uint64_t picture_serial;     /* counts the presented pictures' contents */
+  int canvas_split, canvas_broken, canvas_told;
+  struct { int open, moved, hints, taking; float yaw, pitch, zoom, pan[2], stick[4]; } photo;
   int keep_only;               /* sv_host_keep_picture is running */
   int tex_w, tex_h;
   int ext_shift;               /* ADR 0315: the picture starts at texture column ext_side + ext_shift (0 = centred) */
@@ -199,6 +209,7 @@ struct SvHost {
   SvStateSlotInfo slot_info[SV_STATE_SLOTS];
   uint8_t slot_thumb[SV_STATE_SLOTS][SV_STATE_THUMB_MAX_W * SV_STATE_THUMB_MAX_H * 2];
   int pending_slot;            /* the slot a confirmation page is about */
+  int want_photo;              /* the Photo Mode row, likewise */
   int want_rewind;             /* the Rewind row was chosen: the rewind surface opens when the pause menu has closed */
   SvRewindUi *rewind;          /* the open rewind surface, or NULL */
   int trigger_l, trigger_r;    /* analog trigger positions (SDL axis values) for the two-trigger rewind shortcut */
@@ -215,17 +226,19 @@ struct SvHost {
 
 /* Page and item identifiers shared by the page builder (sv_pages.c) and the drawer (sv_draw.c). */
 enum {
-  PAGE_MAIN = 1, PAGE_QUICK, PAGE_VIDEO, PAGE_CONTROLS, PAGE_AUDIO, PAGE_SYSTEM, PAGE_PADSTATUS, PAGE_STATE_SAVE, PAGE_STATE_LOAD, PAGE_HARDWARE, PAGE_CONFIRM_QUIT, PAGE_CONFIRM_RESET, PAGE_CONFIRM_VIDEO, PAGE_CONFIRM_CONTROLS,
+  PAGE_MAIN = 1, PAGE_QUICK, PAGE_VIDEO, PAGE_CONTROLS, PAGE_AUDIO, PAGE_SYSTEM, PAGE_PADSTATUS, PAGE_STATE_SAVE, PAGE_STATE_LOAD, PAGE_HARDWARE, PAGE_CANVAS, PAGE_CONFIRM_QUIT, PAGE_CONFIRM_RESET, PAGE_CONFIRM_VIDEO, PAGE_CONFIRM_CONTROLS,
   PAGE_CONFIRM_OVERWRITE, PAGE_CONFIRM_LOADSTATE
 };
 enum {
   I_RESUME = 1, I_GO_QUICK, I_GO_VIDEO, I_GO_CONTROLS, I_GO_AUDIO, I_GO_SYSTEM, I_QUIT,
   I_FULLSCREEN, I_SCALE, I_ASPECT, I_WIDESCREEN, I_WS_WIDTH, I_WS_RATIO, I_WS_CUSTOM, I_SIDE_STYLE, I_PRESET, I_VSYNC, I_FPS, I_PERF, I_FPS_TARGET, I_RENDERER, I_RESOLUTION, I_GO_HARDWARE, I_HW_PRESET, I_ANTIALIAS, I_POLYGONS, I_SPRITES, I_LAYERS, I_MESH, I_FADES, I_CPU, I_BLEND, I_VOLUME3D, I_STEREO, I_STEREO_DEPTH, I_SCANLINES, I_MASK, I_CURVE, I_BLOOM, I_BRIGHT, I_VIDEO_DEFAULTS,
+  I_CANVAS, I_GO_CANVAS, I_CANVAS_PRESET, I_CANVAS_SHADOWS, I_CANVAS_REFLECTIONS, I_CANVAS_DETAIL, I_CANVAS_GLOW, I_CANVAS_FIELD, I_CANVAS_STYLE, I_CANVAS_SPLIT, I_PHOTO,
   I_VOLUME, I_MUTE, I_AUDIO_NOTE, I_AUDIO_DEFAULTS,
   I_SHOT, I_RESET, I_INFO, I_REWIND_PICTURES,
   I_PLAYER, I_PAD, I_PAD_ASSIGNED, I_DEADZONE, I_RUMBLE, I_MENUKEY, I_CTRL_DEFAULTS, I_GO_PADSTATUS, I_PAD_RESCAN, I_PAD_HID,
   I_YES, I_NO,
   I_STATE_SAVE, I_STATE_LOAD, I_REWIND, I_SESSION_STOP,
+  I_CANVAS_OPTION = 200, /* + the mod's option (from 1) */
   I_SLOT = 300, /* + slot index (0 = quick) */
   I_BIND = 100 /* + action (one row per action: keyboard and gamepad columns) */
 };
@@ -247,6 +260,14 @@ void sv_pages_state_refresh(SvHost *host);
 void sv_draw_rewind(SvHost *host, int out_w, int out_h);   /* sv_draw.c: the rewind surface, drawn over the game picture */
 int sv_draw_rewind_hint(SvHost *host, int out_w, int out_h); /* sv_draw.c: how to rewind, at the lower centre when a game starts; 1 while it is on screen */
 void sv_draw_stop_screen(SvHost *host, int out_w, int out_h, const char *title, const char *detail);
+
+/* sv_canvas_view.c (ADR 0415) */
+int sv_canvas_view_prepare(SvHost *host, int out_w, int out_h);   /* 1: the game's own picture is to be drawn first */
+void sv_canvas_view_show(SvHost *host, int out_w, int out_h);
+void sv_canvas_view_cost(const SvHost *host, char *text, size_t cap);
+void sv_canvas_view_close(SvHost *host);
+int sv_host_canvas_shown(const SvHost *host);
+const char *sv_canvas_option(const SvHost *host, int option, const char *names[8], int *count, int *now);   /* the label; NULL = the mod has no such option */
 
 /* sv_host.c */
 void sv_host_mark_dirty(SvHost *host);

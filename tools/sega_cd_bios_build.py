@@ -68,7 +68,7 @@ SCD_VIEWER = ROOT / "platforms" / "sega-cd" / "viewer"
 GENESIS_VIEWER = ROOT / "platforms" / "genesis" / "viewer"
 SV_DIR = ROOT / "libs" / "viewer"
 SV_SOURCES = ("sv_settings.c", "sv_layout.c", "sv_menu.c", "sv_rewind.c", "sv_state_store.c", "sv_state_service.c", "sv_input_state.c", "sv_input_diag.c", "sv_font.c", "sv_font_data.c", "sv_ui.c",
-              "sv_host.c", "sv_pages.c", "sv_draw.c")
+              "sv_host.c", "sv_pages.c", "sv_draw.c", "sv_canvas.c", "sv_canvas_view.c")
 CFLAGS = ["-std=c11", "-Wall", "-Wextra", "-pedantic", "-Werror", "-Wno-type-limits", "-O1"]
 MAX_EPOCHS = 4
 MAX_TEMPLATES = 64        # template ADMISSIONS (rounds) - ADR 0142 decision 8; one admission is one instruction or, SEG-079-T002, one slot run
