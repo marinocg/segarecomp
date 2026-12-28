@@ -34,10 +34,11 @@ Tiers are CTest labels: `fast` (representative subset), `full` (all hermetic tes
 
 ## Pull requests
 
-Use one focused branch and pull request per change. CI validates product changes with CMake/CTest
-on macOS, Linux and Windows. Audited prose and isolated documentation-checker changes run the
+Use one focused branch and pull request per change. CI validates product changes with CMake/CTest:
+every test on Linux, the short ones on macOS and Windows. The complete macOS and Windows runs are nightly
+([docs/testing/ci.md](docs/testing/ci.md)), so run the relevant tests there yourself for host-specific changes. Audited prose and isolated documentation-checker changes run the
 documentation and policy checks without building the product. CI evaluates the complete diff.
-Code, runnable documentation, deletions, and changes outside the audited paths use the full matrix.
+Code, runnable documentation, deletions, and changes outside the audited paths build and test the product.
 Release workflows run the full matrix.
 
 ## Hardware behavior and design

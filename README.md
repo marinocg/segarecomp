@@ -278,7 +278,8 @@ For the optional authorized-local Genesis viewer add `--viewer` (needs SDL3; see
 
 ### Supported hosts
 
-`.github/workflows/ci.yml` builds and tests every change on all three hosts (configure with the
+`.github/workflows/ci.yml` builds and tests every change on all three hosts: the whole suite on Linux and the short tests on Windows and macOS for a pull request, the
+whole suite on every host each night and for releases ([how CI works](docs/testing/ci.md)). A complete run is (configure with the
 `dev` preset, build, then one cost-balanced selection of the hermetic suite's 60 shards per matrix job (six Linux, five Windows and four macOS jobs;
 job `j/J` runs shards `j, j+J, ...`), labelled `shard-1`..`shard-60` by `tests/ci_shards.cmake`, whose union is the `full` tier that contains `fast`; run one locally with
 `ctest --preset dev -L '^shard-3$'`, and the whole partition is checked by `ci_shard_guard_test`); Ninja is the generator everywhere.

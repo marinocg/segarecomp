@@ -23,6 +23,8 @@ else()
   set(SEGARECOMP_CI_MAX_TEST_SECONDS 600)
 endif()
 set(SEGARECOMP_CI_DEFAULT_COST 3)
+# Every shorter `full` test is also labelled `quick`: what a pull request runs on Windows and macOS (most of the tests, a small part of the time).
+set(SEGARECOMP_CI_QUICK_SECONDS 30)
 include(${CMAKE_CURRENT_SOURCE_DIR}/ci_test_costs.cmake)
 
 # The guard runs inside the shard it is assigned to (it only lists tests, so it is cheap) and must exist before the partition below.
@@ -118,5 +120,8 @@ foreach(_key IN LISTS _segarecomp_ci_keys)
   endif()
   set_property(TEST ${_t} ${_dir_arg} APPEND PROPERTY LABELS shard-${_best})
   set_property(TEST ${_t} ${_dir_arg} PROPERTY COST ${_cost})
+  if(_cost LESS SEGARECOMP_CI_QUICK_SECONDS)
+    set_property(TEST ${_t} ${_dir_arg} APPEND PROPERTY LABELS quick)
+  endif()
 endforeach()
 
