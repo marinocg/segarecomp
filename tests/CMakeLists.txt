@@ -1619,9 +1619,14 @@ add_test(NAME sega_cd_frame_capture_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_frame_capture_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
 set_property(TEST sega_cd_frame_capture_test APPEND PROPERTY LABELS full fast)
 # SEG-078-T003 (ADR 0205): reference-independent disc-extent discovery - the pre-registered synthetic matrix, determinism and evidence refusals.
+# Three parts of one matrix (every case is a whole program build); `-R sega_cd_extent_discovery_test` runs them all.
 add_test(NAME sega_cd_extent_discovery_test COMMAND ${Python3_EXECUTABLE}
-  ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_extent_discovery_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
-set_property(TEST sega_cd_extent_discovery_test APPEND PROPERTY LABELS full fast)
+  ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_extent_discovery_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR} delivered)
+foreach(_part overlay refused)
+  add_test(NAME sega_cd_extent_discovery_test_${_part} COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_extent_discovery_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR} ${_part})
+endforeach()
+set_property(TEST sega_cd_extent_discovery_test sega_cd_extent_discovery_test_overlay sega_cd_extent_discovery_test_refused APPEND PROPERTY LABELS full fast)
 add_test(NAME sega_cd_derived_image_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_derived_image_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
 set_property(TEST sega_cd_derived_image_test APPEND PROPERTY LABELS full fast)
@@ -2083,11 +2088,16 @@ set_property(TEST ${_z80_pipeline_tests} APPEND PROPERTY LABELS full)
 set_property(TEST ${_z80_pipeline_tests} PROPERTY TIMEOUT 3000)
 # ADR 0291: the sound-implementation record and the refusal of an unverified driver identity, on synthetic fixtures.
 add_test(NAME genesis_native_gems_build_test COMMAND ${Python3_EXECUTABLE}
-  ${CMAKE_CURRENT_SOURCE_DIR}/genesis_native_gems_build_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER} ${PROJECT_SOURCE_DIR})
-set_property(TEST genesis_native_gems_build_test APPEND PROPERTY LABELS full)
-set_property(TEST genesis_native_gems_build_test PROPERTY TIMEOUT 3000)
+  ${CMAKE_CURRENT_SOURCE_DIR}/genesis_native_gems_build_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER} ${PROJECT_SOURCE_DIR} record)
+foreach(_part alternatives gems krisalis)
+  add_test(NAME genesis_native_gems_build_test_${_part} COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/genesis_native_gems_build_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER} ${PROJECT_SOURCE_DIR} ${_part})
+endforeach()
+set(_native_gems_tests genesis_native_gems_build_test genesis_native_gems_build_test_alternatives genesis_native_gems_build_test_gems genesis_native_gems_build_test_krisalis)
+set_property(TEST ${_native_gems_tests} APPEND PROPERTY LABELS full)
+set_property(TEST ${_native_gems_tests} PROPERTY TIMEOUT 3000)
 # ADR 0277: the static-first build against the unchanged fixed point (one CTest entry per group, like the pipeline groups above).
-foreach(_group equivalence fallback determinism)
+foreach(_group equivalence fallback_sound fallback_static determinism)
   add_test(NAME genesis_z80_static_first_build_${_group}_test COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/genesis_z80_static_first_build_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER} ${PROJECT_SOURCE_DIR} ${_group})
   list(APPEND _z80_static_first_tests genesis_z80_static_first_build_${_group}_test)

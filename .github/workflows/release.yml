@@ -21,6 +21,7 @@ on:
 
 permissions:
   contents: read
+  actions: read   # the called ci.yml asks for it (its `scope` job)
 
 # Only a superseded packaging run of the SAME pull request is cancelled. A tag release, a manual dry run and anything else get a group made
 # unique by the run id (never cancelled, never queued), and the `release-` prefix differs from ci.yml's `ci-` group that the `tests` job
@@ -148,6 +149,7 @@ jobs:
           "/c/Program Files/LLVM/bin/clang.exe" --version | head -1
           pinned || { echo "LLVM 22.1 is not installed"; exit 1; }
 
+      - uses: ./.github/actions/fetch-imgui
       - name: Configure
         run: |
           extra=""
@@ -161,7 +163,7 @@ jobs:
           if [ "$RUNNER_OS" = "macOS" ]; then extra="-DCMAKE_OSX_DEPLOYMENT_TARGET=12.0"; fi
           cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release $extra \
             -DBUILD_TESTING=OFF -DSEGARECOMP_BUILD_LAUNCHER=ON \
-            -DCMAKE_PREFIX_PATH="$SDL3_PREFIX" \
+            -DCMAKE_PREFIX_PATH="$SDL3_PREFIX" -DFETCHCONTENT_SOURCE_DIR_IMGUI="$IMGUI_DIR" \
             -DSEGARECOMP_ZIG_VERSION="$ZIG_VERSION" -DSEGARECOMP_RELEASE_VERSION="$VERSION" \
             -DSEGARECOMP_PACKAGE_ZIG_DIR="$ZIG_DIR" -DSEGARECOMP_PACKAGE_SDL3_PREFIX="$SDL3_PKG_PREFIX" \
             -DSEGARECOMP_PACKAGE_SDL3_LICENSE="$SDL3_LICENSE" -DSEGARECOMP_PACKAGE_SDL3_DLL="$SDL3_DLL" -DSEGARECOMP_PACKAGE_LIBUSB_DIR="$LIBUSB_DIR"

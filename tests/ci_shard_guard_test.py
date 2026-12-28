@@ -62,19 +62,12 @@ def main():
         check(bool(names), "shard-%d is empty" % n)
         check(cost[n] <= BUDGET, "shard-%d estimated cost %.0f s exceeds the %.0f s budget" % (n, cost[n], BUDGET))
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    # Linux groups are explicit. Windows and macOS retain the strided partition.
+    script = (ROOT / ".github" / "scripts" / "run-ci-shard.sh").read_text(encoding="utf-8")
+    check('"${job%/*}" "${job#*/}" ' + str(COUNT) + ")" in script, "run-ci-shard.sh must stride over all %d shards" % COUNT)
     jobs = {}
-    for host, j, total, explicit in re.findall(
-        r'host:\s*(\w+),\s*job:\s*"([0-9]+)/([0-9]+)"\s*(?:,\s*shards:\s*"([0-9|]*)")?\s*}', workflow
-    ):
+    for host, j, total in re.findall(r'host:\s*(\w+),\s*job:\s*"([0-9]+)/([0-9]+)"\s*}', workflow):
         j, total = int(j), int(total)
-        if host == "linux":
-            selection = [int(n) for n in explicit.split("|") if n]
-            check(bool(re.fullmatch(r"[0-9]+(?:\|[0-9]+)*", explicit)), "Linux job %s needs an explicit shard list" % j)
-        else:
-            check(not explicit, "%s job %s must use strided shards" % (host, j))
-            selection = list(range(j, COUNT + 1, total)) if total else []
-        jobs.setdefault(host, []).append((j, total, selection))
+        jobs.setdefault(host, []).append((j, total, list(range(j, COUNT + 1, total)) if total else []))
     check(sorted(jobs) == ["linux", "macos", "windows"], "the .github/workflows/ci.yml build-test matrix must list jobs for linux, macos and windows (has %s)" % sorted(jobs))
     for host, entries in sorted(jobs.items()):
         total = entries[0][1]
