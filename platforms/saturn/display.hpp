@@ -79,6 +79,7 @@ class Display {
   bool silent = false, wanted = false;
   const bool unthrottled = std::getenv("SEGARECOMP_VIEWER_UNTHROTTLED") != nullptr;
   uint32_t pressed_for[SV_PLAYERS][SV_ACT_COUNT] = {};
+  int side = SIDE; // dots beside the picture at most
   bool edges = false, analog = false, steering[SV_PLAYERS] = {};
   uint64_t shown = 0;
 
@@ -112,7 +113,7 @@ class Display {
             v.smooth_layers,
             v.mesh_blend != 0,
             v.smooth_fades != 0,
-            sv_host_plan_side(host, fine_w, fine_h, SIDE)};
+            sv_host_plan_side(host, fine_w, fine_h, side)};
   }
   static void wide(void *ctx, SvWidescreenCaps *out) {
     const auto &d = *static_cast<Display *>(ctx);
@@ -139,8 +140,8 @@ class Display {
   }
   bool draw(uint32_t phase, bool present = true) {
     latest_phase = phase;
-    const int side = sv_host_plan_side(host, fine_w, fine_h, SIDE);
-    int w = (fine_w + 2 * side) * video().resolution, h = fine_h * video().resolution;
+    const int beside = sv_host_plan_side(host, fine_w, fine_h, side);
+    int w = (fine_w + 2 * beside) * video().resolution, h = fine_h * video().resolution;
     if (!w)
       sv_host_shown_size(host, &w, &h);
     const float at = (static_cast<float>(held) + static_cast<float>(phase) / 65536) /
@@ -212,8 +213,13 @@ public:
   void allow_analog(bool allowed) { analog = allowed; }
   // The images of the program's mod.
   void use(std::shared_ptr<const Images> images) { hardware.use(std::move(images)); }
-  // For a title whose map names the comparisons with the edge of the screen.
-  void allow_wide(bool allowed) { edges = allowed; }
+  // For a title whose map names the comparisons with the edge of the screen, and how many dots it
+  // can fill beside the picture, if there is a limit.
+  void allow_wide(bool allowed, int most) {
+    edges = allowed;
+    if (most)
+      side = std::min(most, SIDE);
+  }
 
   bool start(const char *disc = nullptr) {
     const char *game = std::getenv("SEGARECOMP_GAME_TITLE");
@@ -448,7 +454,7 @@ public:
     fine_w = static_cast<int>(w * wide), fine_h = static_cast<int>(h * tall);
     recorder.wanted = hardware && video().hardware;
     sh2_side = recorder.wanted && edges && video().widescreen == SV_WIDESCREEN_ENHANCED_GAMEPLAY
-                   ? sv_host_plan_side(host, fine_w, fine_h, SIDE)
+                   ? sv_host_plan_side(host, fine_w, fine_h, side)
                    : 0;
     if (painter && recorder.wanted && Hardware::draws(*painter->scene, painter->drawing.get())) {
       if (sv_host_keep_picture(host, rgb.data(), fine_w, fine_h, fine_w * 3) != 0)

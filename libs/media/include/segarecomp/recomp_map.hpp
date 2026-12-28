@@ -79,6 +79,7 @@ struct ScreenEdge {
   std::uint32_t offset{};
   std::uint8_t reg{};
   std::int32_t scale{};
+  std::uint32_t per{1}; // dots a step stands for: a program that counts blocks of the map (ADR 0404)
 };
 
 // Position-independent code of one source (ADR 0385): the source is compiled
@@ -143,6 +144,7 @@ struct Machine {
   std::uint32_t region{};  // SMPC area code, 1 to 15; 0 = not stated
   bool va2_low_mirror{}, defer_slot_irq{};
   bool analog_pad{}; // the title reads the 3D Control Pad
+  std::uint32_t side{}; // dots beside the picture the title can fill at most; 0 = not stated
 };
 
 enum class Evidence { static_proven, runtime_observed, decompiler_proposed, mixed };

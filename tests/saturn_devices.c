@@ -650,7 +650,7 @@ static void peripherals(void) {
   assert(!sat_device(&m, 1, 0, 0, device, 6));
   assert(put(smpc + 3, 1, 8) == SH2_OK);
   assert(put(SAT_COMREG, 1, 16) == SH2_OK && sat_run(&m, 1) == SH2_BUDGET);
-  assert(m.smpc.status == 0xa0 && m.smpc.out[0] == 0x16 && m.smpc.out[31] == 255);
+  assert(m.smpc.status == 0xe0 && m.smpc.out[0] == 0x16 && m.smpc.out[31] == 255);
   assert(sat_device(&m, 0, 5, 1, NULL, 0));
   assert(put(smpc + 1, 1, 128) == SH2_OK && sat_run(&m, 1) == SH2_BUDGET);
   assert(m.smpc.status == 128 && m.smpc.out[4] == 0x16 && m.smpc.out[11] == 0xf0);
@@ -658,6 +658,11 @@ static void peripherals(void) {
   command(16);
   assert(m.smpc.status == 0x60);
   assert(put(smpc + 1, 1, 64) == SH2_OK && !m.smpc.length);
+  sat_pad(&m, 0, 1, 0x800);
+  sat_pad(&m, 1, 0, 0);
+  assert(put(smpc + 1, 1, 0) == SH2_OK);
+  command(16);
+  assert(m.smpc.status == 0xc0 && m.smpc.out[0] == 0xf1 && m.smpc.out[2] == 0xf7);
 }
 
 static void concurrent(void) {

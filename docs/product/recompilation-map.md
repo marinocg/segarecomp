@@ -84,8 +84,10 @@ map's derivations (see *Building with derivations*); no memory dump is used for 
   Each must be an instruction the roots reach and each value one the producer can compile.
   `wide` (optional) lists the comparisons, and the multiplications for them, by which the program leaves out what lies beyond the edge of the screen:
   `{"offset": "0xb746", "register": "r4", "scale": "+1"}`. For a wider picture the register reads there, and only there, as its
-  value plus `scale` times the dots added on one side (`-1` for a left edge, `+65536` for a value in 16.16). At the console's width
-  the program is the same with and without them ([ADR 0401](../decisions/0401-saturn-widescreen.md)).
+  value plus `scale` times the dots added on one side (`-1` for a left edge, `+65536` for a value in 16.16). With `"per": "32"` (2 to 256) it is
+  `scale` for every started 32 dots, for a title that counts in blocks. Additions, `AND` and `EXTU.W` are admitted too, for a margin that is added before
+  the comparison. At the console's width the program is the same with and without them ([ADR 0401](../decisions/0401-saturn-widescreen.md),
+  [ADR 0412](../decisions/0412-saturn-fourth-title-and-widescreen-maps-of-2d-games.md)).
 - **Derived.** Optional. Bytes the guest computes before running them (an unpacked or
   relocated module) are not stored: a derivation names one call of compiled code of its
   `stage` (`entry`, the 16 general registers, `sr`, `gbr`), its `inputs` (literal big-endian
@@ -103,9 +105,9 @@ map's derivations (see *Building with derivations*); no memory dump is used for 
   the other values it takes: `{"address": "0x1414", "values": ["0x0", "0x100"]}`.
 - **DSP.** Optional, at most 8 programs: `{"source", "offset", "length"}` of 1 to 256 words, and
   `"reserved_x": true` when the program uses the reserved X-bus selector.
-- **Machine.** Optional: `{"region": "0x1", "va2_low_mirror": true, "defer_slot_irq": true, "analog_pad": true}`.
+- **Machine.** Optional: `{"region": "0x1", "va2_low_mirror": true, "defer_slot_irq": true, "analog_pad": true, "side": "0x40"}`.
   The area code the console reports (`0x1` to `0xf`), the runtime's two opt-in assumptions, neither of
-  which is hardware-qualified, and whether the title reads the 3D Control Pad.
+  which is hardware-qualified, whether the title reads the 3D Control Pad, and how many dots beside its picture it can fill at most (`0x1` to `0x200`; without it, any number).
 - **Bounds.** 16 MiB of text, 8 stages, 4,096 images a stage, 65,536 segments an image,
   131,072 roots a stage or code entry, 4,096 ranges of each kind a stage, 4,096 sources and
 code entries, 1 MiB a source.

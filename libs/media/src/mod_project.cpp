@@ -410,6 +410,7 @@ Project build_project(const std::vector<Section> &sections, FileReader read, voi
   if (!have_target) fail("E_FIELD_MISSING", "mod.toml needs a [target] table");
   if (m.revisions.empty() && m.source_kind == "cartridge-image") fail("E_SOURCE_DIGEST", "a cartridge-image target needs at least one [[target.revision]] with an exact digest");
   if (m.source_kind == "disc-image" && !m.revisions.empty()) fail("E_FIELD_UNKNOWN", "a disc-image target has no revisions");
+  if (m.source_kind != "disc-image" && !m.disc_identity.empty()) fail("E_FIELD_UNKNOWN", "disc_identity exists only for a disc-image target");
   if (m.source_kind != "disc-image" && !m.bios_requirement.empty()) fail("E_FIELD_UNKNOWN", "[bios] exists only for a disc-image target");
   if (m.source_kind == "disc-image") {   // the same declaration checks the package reader runs (it re-reads the packed manifest too)
     if (m.bios_requirement.empty()) fail("E_FIELD_MISSING", "a disc-image target needs [bios]");

@@ -206,7 +206,7 @@ Map read(const Value &doc) {
       if (const Value *wide = item.find("wide")) {
         if (wide->kind != Kind::array || wide->items.empty() || wide->items.size() > 4096) fail("\"wide\" is an array of one to 4096 comparisons");
         for (const Value &w : wide->items) {
-          closed(w, {"offset", "register", "scale"}, "a comparison");
+          closed(w, {"offset", "register", "scale", "per"}, "a comparison");
           ScreenEdge edge;
           edge.offset = hex(w, "offset", "a comparison");
           const std::string &reg = text(w, "register"), &scale = text(w, "scale");
@@ -217,8 +217,9 @@ Map read(const Value &doc) {
           };
           std::uint32_t number = 0, amount = 0;
           if (reg.size() < 2 || reg[0] != 'r' || !whole(std::string_view(reg).substr(1), 15, number)) fail("a comparison's register is not r0 to r15");
-          if (scale.size() < 2 || (scale[0] != '+' && scale[0] != '-') || !whole(std::string_view(scale).substr(1), 65536, amount) || !amount) fail("a comparison's scale is not +1 to +65536 or -1 to -65536");
+          if (scale.size() < 2 || (scale[0] != '+' && scale[0] != '-') || !whole(std::string_view(scale).substr(1), 1048576, amount) || !amount) fail("a comparison's scale is not +1 to +1048576 or -1 to -1048576");
           edge.reg = static_cast<std::uint8_t>(number);
+          if (w.find("per") != nullptr && (!whole(text(w, "per"), 256, edge.per) || edge.per < 2)) fail("a comparison's step is not 2 to 256 dots");
           edge.scale = scale[0] == '-' ? -static_cast<std::int32_t>(amount) : static_cast<std::int32_t>(amount);
           entry.wide.push_back(edge);
         }
@@ -274,12 +275,16 @@ Map read(const Value &doc) {
     }
   }
   if (const Value *machine = doc.find("machine")) {
-    closed(*machine, {"region", "va2_low_mirror", "defer_slot_irq", "analog_pad"}, "\"machine\"");
+    closed(*machine, {"region", "va2_low_mirror", "defer_slot_irq", "analog_pad", "side"}, "\"machine\"");
     map.machine.region = hex(*machine, "region", "the machine region");
     if (!map.machine.region || map.machine.region > 15) fail("the machine region is not 0x1 to 0xf");
     if (machine->find("va2_low_mirror") != nullptr) map.machine.va2_low_mirror = member(*machine, "va2_low_mirror", Kind::boolean).flag;
     if (machine->find("defer_slot_irq") != nullptr) map.machine.defer_slot_irq = member(*machine, "defer_slot_irq", Kind::boolean).flag;
     if (machine->find("analog_pad") != nullptr) map.machine.analog_pad = member(*machine, "analog_pad", Kind::boolean).flag;
+    if (machine->find("side") != nullptr) {
+      map.machine.side = hex(*machine, "side", "the machine's side");
+      if (!map.machine.side || map.machine.side > 512) fail("the machine's side is not 0x1 to 0x200 dots");
+    }
   }
   if (const Value *dsp = doc.find("dsp")) {
     if (dsp->kind != Kind::array || dsp->items.size() > kMaxPrograms) fail("\"dsp\" is not an array of at most eight programs");

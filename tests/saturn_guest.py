@@ -738,7 +738,9 @@ def wide_edges(aot, out, cc, cxx, root, board, flags, objects, firmware, documen
     import json
     h = lambda b: sha256(bytes(b)).hexdigest()
     # R4 is the edge, R5 and R7 places: @R6 = (R4 > R5) | (R4 > R7) << 1 | (R4 == 176) << 2.
-    program = bytes.fromhex("3457" "0129" "3477" "0229" "322c" "212b" "6043" "88b0" "0229" "4208" "212b" "2612" "000b" "0009")
+    # Then @(4,R6) = (32 + 3) + R7 where the constant is added, @(8,R6) = R4 + R5 (ADR 0404).
+    program = bytes.fromhex("3457" "0129" "3477" "0229" "322c" "212b" "6043" "88b0" "0229" "4208" "212b" "2612"
+                            "e320" "7303" "337c" "1631" "6343" "335c" "1632" "000b" "0009")
     media = bytearray(track)
     media[0x400:0x480] = program + bytes(range(0x80 - len(program)))
     doc = copy.deepcopy(document)
@@ -757,18 +759,21 @@ def wide_edges(aot, out, cc, cxx, root, board, flags, objects, firmware, documen
     work.mkdir(exist_ok=True)
     exe = out / "wide.exe"
 
-    def make(code, expected=0):
+    def make(code, expected=(0, 131, 176)):
         doc["code"] = [code]
         doc["derived"] = [{"id": "edge", "stage": 0, "entry": "0x6003800", "registers": registers, "sr": "0xf0", "gbr": "0x0",
                            "inputs": [{"address": "0x6003800", "source": "ip", "offset": "0x4c0", "length": "0x4"},
                                       {"address": "0x6003000", "source": "ip", "offset": "0x400", "length": "0x80"}],
-                           "output": {"address": "0x6008000", "length": "0x4"}, "budget": "0x100", "sha256": h(expected.to_bytes(4, "big"))}]
+                           "output": {"address": "0x6008000", "length": "0xc"}, "budget": "0x100", "sha256": h(words(expected))}]
         path.write_text(json.dumps(doc))
         return subprocess.run([aot, "--map", path, firmware, disc], capture_output=True, timeout=15)
 
+    words = lambda v: b"".join(w.to_bytes(4, "big") for w in v)
     plain = {"source": "ip", "roots": ["0x400"]}
-    edge = {**plain, "wide": [{"offset": "0x400", "register": "r4", "scale": "+1"}]}
-    for side, expected in ((0, 0), (17, 1)):  # 80 + 17 > 96 there, and still 80 at the second comparison
+    edge = {**plain, "wide": [{"offset": "0x400", "register": "r4", "scale": "+1"}, {"offset": "0x41a", "register": "r3", "scale": "-2", "per": "8"},
+                              {"offset": "0x422", "register": "r5", "scale": "+1"}]}
+    # 80 + 17 > 96 there, and still 80 at the second comparison. The sum keeps two for each of three started steps of eight; R5 is itself again after its own.
+    for side, expected in ((0, (0, 131, 176)), (16, (0, 127, 192)), (17, (1, 125, 193))):
         made = make(edge, expected)
         if made.returncode or made.stdout.count(b"extern int32_t sh2_side;") != 1:
             raise AssertionError(f"a screen edge was refused: {made.stderr}")
@@ -779,16 +784,25 @@ def wide_edges(aot, out, cc, cxx, root, board, flags, objects, firmware, documen
                         root / "libs/media/src/sha256.cpp", *sorted([*work.glob("*.o"), *work.glob("*.obj")]),
                         *[o for o in objects if o.stem != "program"], "-o", exe], cwd=out, check=True, timeout=60)
         ran = subprocess.run([exe, firmware, "600000", disc, f"--derive={outputs}"], capture_output=True, timeout=15)
-        if ran.returncode or outputs.read_bytes() != expected.to_bytes(4, "big"):
+        if ran.returncode or outputs.read_bytes() != words(expected):
             raise AssertionError(f"side {side}: {outputs.read_bytes().hex()} {ran.stderr}")
     if b"sh2_side" in make(plain).stdout:
         raise AssertionError("a map without screen edges mentions them")
     good = edge["wide"][0]
     for bad, why in (({"offset": "0x401"}, "an odd offset"), ({"offset": "0x402"}, "an instruction that compares nothing"), ({"register": "r6"}, "a register the comparison does not read"),
                      ({"register": "r16"}, "a register that is none"), ({"register": "4"}, "a bare number"), ({"scale": "1"}, "a scale without sign"), ({"scale": "+0"}, "a scale of nothing"),
-                     ({"scale": "+65537"}, "a scale out of range"), ({"scale": "+01"}, "a scale with a leading zero"), ({"offset": "0x41c"}, "data")):
+                     ({"scale": "+1048577"}, "a scale out of range"), ({"scale": "+01"}, "a scale with a leading zero"), ({"offset": "0x42c"}, "data"), ({"per": "1"}, "a step of one dot"),
+                     ({"per": "257"}, "a step out of range"), ({"per": "08"}, "a step with a leading zero")):
         if make({**plain, "wide": [{**good, **bad}]}).returncode != 2:
             raise AssertionError(f"{why} was admitted as a screen edge")
+    if make({**plain, "wide": [{"offset": "0x418", "register": "r3", "scale": "+1"}]}).returncode != 2:
+        raise AssertionError("a move was admitted as a screen edge")
+    for side, code in (("0x40", 0), ("0x0", 2), ("0x201", 2), ("64", 2)):
+        doc["machine"] = {"region": "0x4", "side": side}
+        made = make(edge)
+        del doc["machine"]
+        if made.returncode != code or (not code and b"sat_profile[]={4u,0u,0u,0u,64u}" not in made.stdout):
+            raise AssertionError(f"a limit of {side} dots beside the picture")
     if make({**plain, "wide": [good, good]}).returncode != 2 or make({**plain, "wide": []}).returncode != 2:
         raise AssertionError("a repeated screen edge, or none, was admitted")
 
@@ -1087,6 +1101,53 @@ def schedulers(aot, out, cc, cxx, root, board, flags, objects):
                 seen.add((fields, quick.stdout.split("high=")[1].split()[0]))
         if len(seen) != 3 * (1 + (case == 2)) or len({x[1] for x in seen if isinstance(x, tuple)}) not in (0, 3):
             raise AssertionError("the pair of processors stopped working")
+
+
+def sound_beside(sound, aot, out, cc, cxx, root, board, flags, objects):
+    """A sound CPU keeps its speed beside an SH-2 that runs ahead of it (ADR 0412): the count it reaches meanwhile is the reference's."""
+    work = out / "sound-beside"
+    work.mkdir()
+    image68k = bytearray(524288)
+    image68k[:8] = bytes.fromhex("0007fffc 00000400")
+    image68k[0x400:0x406] = bytes.fromhex("52b8 1000 60fa")  # ADDQ.L #1,$1000 / BRA back
+    words, literals = [], []
+
+    def load(reg, value):
+        literals.append((len(words), value))
+        words.append(0xd000 | reg << 8)
+
+    for address in (0, 4, 0x400, 0x404, 0x1000):
+        load(1, 0x25a00000 + address)
+        load(0, int.from_bytes(image68k[address:address + 4], "big"))
+        words.append(0x2102)  # MOV.L R0,@R1
+    load(1, 0x2010001f)
+    words.extend([0xe006, 0x2100])  # SNDON
+    load(1, 0x26000200)
+    load(0, 60000)
+    words.extend([0x2102, 0x4010, 0x8bfc])  # MOV.L R0,@R1 / DT R0 / BF back
+    load(2, 0x25a01000)
+    words.extend([0x6022, 0x4019, 0x2102, 0xaffe, 0x0009])  # MOV.L @R2,R0 / SHLR8 R0 / MOV.L R0,@R1 / BRA itself
+    rom = bytearray(524288)
+    rom[:16] = bytes.fromhex("20000200 06100000") * 2
+    code = finish(words, literals)[0]
+    rom[512:512 + len(code)] = code
+    guest, program, tone, unit, exe = (work / n for n in ("rom.bin", "program.c", "tone.bin", "tone.c", "reset.exe"))
+    guest.write_bytes(rom)
+    tone.write_bytes(image68k)
+    program.write_bytes(subprocess.check_output([aot, "--firmware", guest, sha256(rom).hexdigest()], timeout=15))
+    unit.write_bytes(subprocess.check_output([sound, tone], timeout=15))
+    subprocess.run([cc, *STRICT_C11, *flags, "-I", root / "libs/cpu/m68k/include", "-c", program, unit], cwd=work, check=True, timeout=60)
+    subprocess.run([cxx, "-std=c++20", "-DSATURN_SOUND_PROGRAM", *flags, "-I", root / "libs/media/include", board / "reset.cpp",
+                    root / "libs/media/src/sha256.cpp", *(work / o.name if o.stem == "program" else o for o in objects),
+                    *work.glob("tone.o"), *work.glob("tone.obj"), "-o", exe], cwd=work, check=True, timeout=60)
+    ends = []
+    for extra in ([], ["--lockstep"], ["--reference"]):
+        end = subprocess.run([exe, guest, "--fields=8", *extra], text=True, capture_output=True, timeout=120)
+        if end.returncode or end.stderr:
+            raise AssertionError(end)
+        ends.append(end.stdout.split("high=")[1].split()[0])
+    if len(set(ends)) != 1:
+        raise AssertionError(f"the sound CPU's speed depends on the SH-2s: {ends}")
 
 
 def run(out, cc, cxx, aot, root, media, sound, cli=None):
@@ -1503,6 +1564,7 @@ def run(out, cc, cxx, aot, root, media, sound, cli=None):
     if stopped.returncode != 1 or "stop=2 " not in stopped.stdout or "pc=536871440 " not in stopped.stdout:
         raise AssertionError(stopped)
     schedulers(aot, out, cc, cxx, root, board, flags, objects)
+    sound_beside(sound, aot, out, cc, cxx, root, board, flags, objects)
     table = subprocess.check_output([*reset, "table@208+4"], timeout=15)
     explicit = subprocess.check_output([*reset, "20000210"], timeout=15)
     if table != explicit or table == program.read_bytes():

@@ -440,7 +440,7 @@ inline bool firmware_emit(const std::vector<uint8_t> &rom, std::string_view dige
       for (auto value : v.values)
         image.variants.push_back({v.address, static_cast<uint16_t>(value)});
     for (const auto &w : declared.wide)
-      image.wide.push_back({w.offset, w.reg, w.scale});
+      image.wide.push_back({w.offset, w.reg, w.scale, w.per});
     dynamic.push_back(std::move(image));
     in_track.push_back(k < dynamic_track.size() ? dynamic_track[k] : std::nullopt);
   }
@@ -517,7 +517,8 @@ inline bool firmware_emit(const std::vector<uint8_t> &rom, std::string_view dige
     out << "\"" << d << "\",";
   const auto machine = map ? map->machine : recomp_map::Machine{};
   out << "0};\nconst unsigned sat_profile[]={" << machine.region << "u," << machine.va2_low_mirror
-      << "u," << machine.defer_slot_irq << "u," << machine.analog_pad << "u};\n";
+      << "u," << machine.defer_slot_irq << "u," << machine.analog_pad << "u," << machine.side
+      << "u};\n";
   return out.good();
 }
 
