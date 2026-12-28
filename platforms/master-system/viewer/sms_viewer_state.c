@@ -92,6 +92,17 @@ static int op_restore(void *ctx, const uint8_t *data, size_t size, char *why, si
   return 0;
 }
 
+static int op_adopt(void *ctx, const uint8_t (*from)[32], size_t count, const uint8_t *data, size_t size, uint8_t **out, size_t *out_size, char *why, size_t cap) {
+  SmsViewerState *s = (SmsViewerState *)ctx;
+  const SmsSnapshotMachine m = snap_of(s);
+  SmsSnapshotBuffer copy;
+  const SmsSnapshotStatus st = sms_snapshot_adopt(&m, &s->cfg.identity, from, count, data, size, &copy);
+  if (st != SMS_SNAPSHOT_OK) { set_text(why, cap, sms_snapshot_status_text(st)); return -1; }
+  *out = copy.data;
+  *out_size = copy.size;
+  return copy.data != NULL;
+}
+
 /* The rig-side consequences of a restore, at the barrier: host audio of the abandoned future is dropped, the presentation-only extension is re-derived by the next
  * frame, the input recorder agrees with the restored pad state, and the first frame after the restore is always presented. */
 static void op_after_restore(void *ctx) {
@@ -121,6 +132,7 @@ SmsViewerState *sms_viewer_state_create(const SmsViewerStateConfig *config) {
   sc.ops.restore = op_restore;
   sc.ops.after_restore = op_after_restore;
   sc.ops.guest_ms = op_guest_ms;
+  sc.ops.adopt = op_adopt;
   sc.state_dir = config->state_dir;
   sc.unavailable_reason = config->unavailable_reason;
   sc.rewind_unavailable_reason = config->rewind_unavailable_reason;

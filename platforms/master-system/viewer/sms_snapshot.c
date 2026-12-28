@@ -50,6 +50,7 @@ const char *sms_snapshot_status_text(SmsSnapshotStatus status) {
     case SMS_SNAPSHOT_MOD_MISMATCH: return "the state was made with a different mod setup";
     case SMS_SNAPSHOT_MOD_UNAVAILABLE: return "this mod does not support save states";
     case SMS_SNAPSHOT_MOD_REJECTED: return "the mod could not load its saved data";
+    case SMS_SNAPSHOT_OLDER_VERSION: return "the state is from an older version of this mod and does not fit this one";
   }
   return "unknown error";
 }
@@ -601,6 +602,44 @@ done:
   if (mod_staged != NULL) machine->mod->discard(machine->mod->context, mod_staged);
   free(st);
   return status;
+}
+
+SmsSnapshotStatus sms_snapshot_adopt(const SmsSnapshotMachine *machine, const SmsSnapshotIdentity *identity, const uint8_t (*from)[32], size_t from_count, const uint8_t *data,
+                                     size_t size, SmsSnapshotBuffer *out) {
+  SmsSnapshotInfo info;
+  SectionView views[SEC_LAST + 1U];
+  SmsSha256 sha;
+  uint8_t fp[32], *copy;
+  uint16_t flags;
+  size_t i;
+  if (!machine_ok(machine) || identity == NULL || data == NULL || out == NULL || (from == NULL && from_count != 0U)) return SMS_SNAPSHOT_BAD_ARGUMENT;
+  out->data = NULL;
+  out->size = 0U;
+  if (parse_container(data, size, &info, views) != SMS_SNAPSHOT_OK) return SMS_SNAPSHOT_OK;   /* the ordinary path names what is wrong with the file */
+  for (i = 0U; i < from_count && memcmp(info.variant_sha256, from[i], 32U) != 0; ++i) {}
+  if (i == from_count || memcmp(info.variant_sha256, identity->variant_sha256, 32U) == 0) return SMS_SNAPSHOT_OK;
+  flags = flags_of(machine);
+  exec_fingerprint(machine, flags, fp);
+  if (info.machine_flags != flags || info.mapper_family != (uint32_t)machine->machine->mem.family || memcmp(info.exec_fingerprint, fp, 32U) != 0 ||
+      (info.has_mod != 0) != (machine->mod != NULL) ||
+      (machine->mod != NULL && (memcmp(info.mod_identity, info.variant_sha256, 32U) != 0 || info.mod_state_schema != machine->mod->state_schema)))
+    return SMS_SNAPSHOT_OLDER_VERSION;
+  copy = (uint8_t *)malloc(size);
+  if (copy == NULL) return SMS_SNAPSHOT_NO_MEMORY;
+  memcpy(copy, data, size);
+  memcpy(copy + 32, identity->source_sha256, 32U);
+  memcpy(copy + 64, identity->variant_sha256, 32U);
+  if (machine->mod != NULL) {   /* the body refers to nothing of the older version: no hook frames exist here, and its values are checked by the codec as always */
+    uint8_t *m = copy + (views[SEC_MOD].data - data);
+    memcpy(m, machine->mod->identity, 32U);
+    memcpy(m + 36, machine->mod->compat, 32U);
+  }
+  sms_sha256_init(&sha);
+  sms_sha256_update(&sha, copy, (uint32_t)(size - DIGEST_BYTES));
+  sms_sha256_final(&sha, copy + size - DIGEST_BYTES);
+  out->data = copy;
+  out->size = (uint32_t)size;
+  return SMS_SNAPSHOT_OK;
 }
 
 SmsSnapshotStatus sms_snapshot_validate(const SmsSnapshotMachine *machine, const SmsSnapshotIdentity *identity, const uint8_t *data, size_t size,

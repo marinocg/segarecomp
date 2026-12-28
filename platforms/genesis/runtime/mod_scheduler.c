@@ -1114,6 +1114,14 @@ bad:
   return NULL;
 }
 
+/* Everything in the body but a hook frame's site index means the same under another version of the mod: the pad, the counters, the write digest and the mod's own blob (its state schema). */
+static int state_portable(void *ctx, const uint8_t *body, uint32_t length) {
+  StagedModState *st = (StagedModState *)state_stage(ctx, body, length);
+  const int portable = st != NULL && st->depth == 0U;
+  free(st);
+  return portable;
+}
+
 /* The only fallible step: the mod's own load. A mod that refuses (or a Luau VM whose load faults) must not leave a half-restored session: the previous blob is put back when the mod can take it,
  * otherwise the mod is disabled with cause `state` -- in both cases the guest state is not touched, because the container runs this before replacing anything. */
 static int state_apply(void *ctx, void *staged) {
@@ -1248,6 +1256,7 @@ void genesis_mod_snapshot_state(GenesisModScheduler *s, GenesisSnapshotModState 
   compat_digest(s, out->compat);
   out->put = state_put;
   out->stage = state_stage;
+  out->portable = state_portable;
   out->apply = state_apply;
   out->commit = state_commit;
   out->discard = state_discard;

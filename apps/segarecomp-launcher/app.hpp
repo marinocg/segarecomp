@@ -15,6 +15,7 @@
 #include "patch_library.hpp"
 #include "ram_cartridge.hpp"
 #include "saturn.hpp"
+#include "save_carry.hpp"
 #include "sega_cd.hpp"
 #include "library_view.hpp"
 #include "storage.hpp"
@@ -163,6 +164,8 @@ struct Modal {
   bool show_details = false;
   std::string retry_id;           // message: the game a "Try again" button installs, "" = no such button
   bool then_build = false;        // saturn_bios: the game is installed as soon as its BIOS is accepted
+  SaveCarry carry;                // install_patch: what an older version of this mod has that can be copied (ADR 0414)
+  bool carry_on = true;           // install_patch: the player's answer; on unless they clear it
   bool code_bearing = false;      // install_patch: the package carries executable source and the sheet is the user's approval of its exact identity
   RetryOffer offer;               // recovery: the broader builds it offers (`target` is the stop class)
   bool moment = false;            // recovery: a moment just before the stop was kept
@@ -310,6 +313,9 @@ private:
   void receive_files(std::vector<std::string> paths);
   void pump_dropped_mods();
   std::vector<std::string> dropped_mods_;              // packages waiting for the open sheet to close
+  std::map<std::string, std::string> mod_carry_;       // game -> the older version whose saves the mod being added gets
+  // Copies them now (nothing of this game runs) and returns what to tell the player, "" = nothing was asked for.
+  std::string carry_saves_now(const std::string &id, const std::string &identity);
   std::map<std::string, std::string> mod_enable_;      // game -> the mod to turn on once its running build or game has ended
   std::filesystem::path patch_pending_;                // the package the open "Install patch" sheet is about
   float draw_storage_rail(const LibraryEntry &entry, const StatusInfo &info, ImVec2 a, float w);

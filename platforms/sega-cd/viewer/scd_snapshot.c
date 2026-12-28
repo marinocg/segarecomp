@@ -94,6 +94,7 @@ const char *scd_snapshot_status_text(ScdSnapshotStatus status) {
     case SCD_SNAPSHOT_NOT_CAPTURABLE: return "the game is in a state that cannot be saved";
     case SCD_SNAPSHOT_MOD_MISMATCH: return "the state was made with a different mod configuration";
     case SCD_SNAPSHOT_MOD_REJECTED: return "the mod's saved data is damaged or the mod refused it";
+    case SCD_SNAPSHOT_OLDER_VERSION: return "the state is from an older version of this mod and does not fit this one";
   }
   return "unknown error";
 }
@@ -1323,6 +1324,45 @@ done:
   if (machine->ram_cart != NULL) free(stage->ram_cart);
   free(stage);
   return status;
+}
+
+ScdSnapshotStatus scd_snapshot_adopt(const ScdMachine *machine, const uint8_t (*from)[32], size_t from_count, const uint8_t *data, size_t size, ScdSnapshotBuffer *out) {
+  ScdSnapshotInfo info;
+  SectionView views[SEC_LAST + 1U];
+  const ScdModState *mod;
+  const uint8_t *older;
+  GenesisSha256 sha;
+  uint8_t fp[32], disc[32], bios[32], *copy, *m;
+  uint16_t flags;
+  size_t i;
+  if (machine == NULL || data == NULL || out == NULL || (from == NULL && from_count != 0U)) return SCD_SNAPSHOT_BAD_ARGUMENT;
+  out->data = NULL;
+  out->size = 0U;
+  if (parse_container(data, size, &info, views) != SCD_SNAPSHOT_OK) return SCD_SNAPSHOT_OK;   /* the ordinary path names what is wrong with the file */
+  if ((info.machine_flags & FLAG_MOD) == 0U || views[SEC_MOD].length < MOD_HEADER_BYTES) return SCD_SNAPSHOT_OK;
+  older = views[SEC_MOD].data;
+  mod = machine->mod_state;
+  for (i = 0U; i < from_count && memcmp(older, from[i], 32U) != 0; ++i) {}
+  if (i == from_count || (mod != NULL && memcmp(older, mod->identity, 32U) == 0)) return SCD_SNAPSHOT_OK;
+  flags = machine_flags(machine);
+  sha_str(k_bios_tag, machine->authentic->bios_sha256, bios);
+  exec_fingerprint(machine, flags, fp);   /* the program images, overlays and dynamic code the state refers to: another version may only differ in the rest of the disc and in the mod */
+  if (mod == NULL || info.machine_flags != flags || memcmp(info.bios_sha256, bios, 32U) != 0 || memcmp(info.exec_fingerprint, fp, 32U) != 0 || svc_le32(older + 32) != mod->state_schema)
+    return SCD_SNAPSHOT_OLDER_VERSION;
+  copy = (uint8_t *)malloc(size);
+  if (copy == NULL) return SCD_SNAPSHOT_NO_MEMORY;
+  memcpy(copy, data, size);
+  sha_str(k_disc_tag, machine->program->disc.identity, disc);
+  memcpy(copy + 32, disc, 32U);
+  m = copy + (older - data);
+  memcpy(m, mod->identity, 32U);
+  memcpy(m + 36, mod->compat, 32U);
+  genesis_sha256_init(&sha);
+  genesis_sha256_update(&sha, copy, (uint32_t)(size - DIGEST_BYTES));
+  genesis_sha256_final(&sha, copy + size - DIGEST_BYTES);
+  out->data = copy;
+  out->size = (uint32_t)size;
+  return SCD_SNAPSHOT_OK;
 }
 
 ScdSnapshotStatus scd_snapshot_validate(ScdMachine *machine, const uint8_t *data, size_t size, ScdSnapshotInfo *info) {

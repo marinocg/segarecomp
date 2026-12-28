@@ -1849,6 +1849,8 @@ void App::run_script() {
   } else if (cmd == "patch_confirm") {   // the confirm button of the open patch sheet: `patch_confirm` | `patch_confirm delete` (remove sheet: also delete the patched build)
     if (modal_.kind == Modal::Kind::remove_patch && arg == "delete") modal_.delete_cache = true;
     patch_modal_confirm();
+  } else if (cmd == "patch_carry") {   // the "Copy your saves" box of the open install sheet: `patch_carry 0|1`
+    modal_.carry_on = arg != "0";
   } else if (cmd == "patch_cancel") {   // the Cancel button of the open patch sheet
     if (modal_.kind == Modal::Kind::install_patch) trace(modal_.code_bearing ? "patch=declined_approval" : "patch=declined");
     if (modal_.kind == Modal::Kind::install_patch || modal_.kind == Modal::Kind::remove_patch) modal_ = Modal{};
@@ -2152,6 +2154,7 @@ void App::run_script() {
     else if (key == "patches") { const LibraryEntry *e = catalog_.find_id(detail_id_); actual = e == nullptr ? "-" : std::to_string(e->patches.size()); }
     else if (key == "patch_built") { const StatusInfo &si = status_of(detail_id_); actual = si.patches.empty() ? "-" : (si.patches.front().built ? "1" : "0"); }
     else if (key == "vanilla_ready") actual = !detail_id_.empty() && status_of(detail_id_).vanilla_ready ? "1" : "0";
+    else if (key == "modal_carry") actual = modal_.kind != Modal::Kind::install_patch || !modal_.carry.any() ? "-" : std::string(modal_.carry_on ? "on" : "off") + ":" + modal_.carry.version;
     else if (key == "modal_code") actual = modal_.kind == Modal::Kind::install_patch && modal_.code_bearing ? "1" : "0";
     else if (key == "approved") { const LibraryEntry *e = catalog_.find_id(detail_id_); const InstalledPatch *ip = e == nullptr ? nullptr : e->find_patch(e->selected_variant); actual = ip == nullptr ? "-" : (!ip->has_native() ? "n/a" : (ip->native_approved ? "1" : "0")); }
     else if (key == "patch_notice") actual = patch_notices_.count(detail_id_) != 0 ? patch_notices_.at(detail_id_).substr(0, 12) : "-";

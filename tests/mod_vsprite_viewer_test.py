@@ -129,7 +129,7 @@ def main():
         for case, reason in REJECTED.items():
             program = abi_plain
             img, rep, _ = play(program, "abi1-" + case, case)
-            check(mismatches(img, base) == 0 and toast_shown(img, base), f"ABI 1 {case}: a rejected set draws NOTHING (the frame is the Vanilla frame, a valid sibling command included) and the host says so")
+            check(img == base and rep.get("last_reason") == "virtual_sprite_rejected", f"ABI 1 {case}: a rejected set draws NOTHING (the frame is the Vanilla frame, a valid sibling command and any notice included); the coverage says why: {rep.get('last_reason')}")
             check(rep["last_vsprite_reason"] == reason and vs(rep).get("rejected") == rep["frames"] and vs(rep).get("composed") == 0 and vs(rep).get("presented") == 0 and actors(rep)["presented"] == 0 and actors(rep)["rejected"] == rep["frames"],
                   f"ABI 1 {case}: rejected as a whole with reason {reason} on every frame, nothing presented, `actors` rejected: {rep['last_vsprite_reason']} {vs(rep)}")
         gated, rep, _ = play(abi_state, "abi1-verified-with-gate", "verified_gated")
@@ -248,8 +248,8 @@ required = [{caps}]
                     continue
                 program = build_luau(f"{route}-bad-{label}", lua_for(sprites, **kwargs), scheduled)
                 img, rep, _ = play(program, f"{route}-bad-{label}", None)
-                check(mismatches(img, base) == 0 and toast_shown(img, base) and rep["last_vsprite_reason"] == reason and vs(rep).get("rejected") == rep["frames"] and vs(rep).get("presented") == 0,
-                      f"{route} {label}: rejected as a whole with reason {reason}, nothing drawn, the host says so: {rep['last_vsprite_reason']} {vs(rep)}")
+                check(img == base and rep.get("last_reason") == "virtual_sprite_rejected" and rep["last_vsprite_reason"] == reason and vs(rep).get("rejected") == rep["frames"] and vs(rep).get("presented") == 0,
+                      f"{route} {label}: rejected as a whole with reason {reason}, nothing drawn, the coverage says why: {rep['last_vsprite_reason']} {vs(rep)}")
         # a script cannot reach guest or VDP data through this API: a capability-less package cannot even name it
         nocap = tmp / "nocap"
         shutil.copytree(tmp / "luau-hud-seam-authored-src", nocap)

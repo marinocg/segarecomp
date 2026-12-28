@@ -187,7 +187,7 @@ static void hud_band_credit(void) {
   }
 }
 
-/* the "virtual sprites not presented" diagnostic never raises a notice, but stays fully diagnosed; every other presentation failure still does, also right after it */
+/* the "virtual sprites not presented" diagnostic never raises a notice, but stays fully diagnosed; nor does any other presentation failure */
 static void unpresented_is_silent(void) {
   SvHost *h = band_host(SV_SIDE_RAW);
   SvExtendedSurface e;
@@ -199,18 +199,17 @@ static void unpresented_is_silent(void) {
   }
   CHECK(h->toast_count == 0 && !toast_has(h, "virtual sprites"), "virtual sprites not presented: no notice, however often it repeats");
   CHECK(strstr(json_of(h), "\"last_reason\":\"virtual_sprite_unpresented\"") != NULL && strstr(json_of(h), "\"virtual_sprite_unpresented\":60") != NULL, "the diagnostic is intact: last_reason and 60 reason frames");
-  /* a genuine failure right after it is reported on its own transition */
+  /* a refused surface right after it */
   memset(&e, 0, sizeof e);
   e.rgb24 = g_ext; e.size = sizeof g_ext; e.width = W + 2 * side; e.height = H; e.pitch = (W + 2 * side) * 3 - 1; e.side = side; e.sequence = 200; e.mode = SV_WIDESCREEN_ENHANCED_GAMEPLAY; e.status = SV_WS_PARTIAL;
-  CHECK(sv_host_present_extended(h, g_native, W, H, W * 3, 200, &e) == 0 && toast_has(h, "extension surface invalid"), "a transition from the suppressed reason to a genuine one is reported");
-  /* and the suppressed reason after a genuine one stays silent while the genuine one is not repeated */
+  CHECK(sv_host_present_extended(h, g_native, W, H, W * 3, 200, &e) == 0 && h->toast_count == 0, "an invalid surface: no notice");
   sv_host_toast(h, "");
   CHECK(band_present(h, 201, 0, 32, 0, 16, 16) == 0 && h->toast_count == 0, "back to the unpresented set: still no notice");
-  /* a refused (virtual-sprite REJECTED) set is a genuine compositor rejection and is still announced */
+  /* a refused (virtual-sprite REJECTED) set is a compositor rejection */
   memset(&e, 0, sizeof e);
   e.rgb24 = g_ext; e.size = sizeof g_ext; e.width = W + 2 * side; e.height = H; e.pitch = (W + 2 * side) * 3; e.side = side; e.sequence = 202; e.mode = SV_WIDESCREEN_ENHANCED_GAMEPLAY; e.status = SV_WS_PARTIAL;
   e.actor_stage = SV_ACT_REJECTED; e.actor_reject = 1;
-  CHECK(sv_host_present_extended(h, g_native, W, H, W * 3, 202, &e) == 0 && toast_has(h, "virtual sprites rejected"), "a compositor rejection is still announced");
+  CHECK(sv_host_present_extended(h, g_native, W, H, W * 3, 202, &e) == 0 && h->toast_count == 0, "a compositor rejection: no notice");
   sv_host_close(h);
 }
 

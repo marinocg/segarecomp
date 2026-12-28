@@ -254,6 +254,33 @@ void state() {
   other_disc.machine.disc_identity = std::string(64U, 'c');
   other_disc.machine.program.disc.identity = other_disc.machine.disc_identity.c_str();
   check(other_disc.attach() && other_disc.machine.run_to_barrier(1U) && scd_snapshot_restore(&other_disc.m(), saved.data, saved.size) == SCD_SNAPSHOT_WRONG_DISC, "another (patched) disc identity is refused");
+  // ADR 0414: a newer version of the mod takes over the state of the version it was updated from, also on another build of the patched disc
+  {
+    uint8_t from[2][32] = {{0x99}, {}};
+    std::memcpy(from[1], a.config.identity_sha256, 32U);
+    ScdSnapshotBuffer copy{nullptr, 0};
+    Rig newer;
+    check(newer.prepare(), "init");
+    newer.config.identity_sha256[0] ^= 0xFFU;
+    newer.provider.implementation_version = 2U;
+    newer.machine.disc_identity = std::string(64U, 'd');
+    newer.machine.program.disc.identity = newer.machine.disc_identity.c_str();
+    check(newer.attach() && newer.machine.run_to_barrier(2U), "the newer version runs");
+    check(scd_snapshot_adopt(&newer.m(), from, 1U, saved.data, saved.size, &copy) == SCD_SNAPSHOT_OK && copy.data == nullptr, "a version that is not in the list is not adopted");
+    check(scd_snapshot_adopt(&newer.m(), from, 2U, saved.data, saved.size, &copy) == SCD_SNAPSHOT_OK && copy.data != nullptr && scd_snapshot_restore(&newer.m(), copy.data, copy.size) == SCD_SNAPSHOT_OK &&
+              newer.mod.counter == counter && newer.m().vdp_frames == 4U, "a listed version is adopted and restores");
+    ScdSnapshotBuffer own{nullptr, 0};
+    check(capture(newer.m(), own) == SCD_SNAPSHOT_OK && own.size == copy.size && std::memcmp(own.data, copy.data, copy.size) == 0, "the newer version's own state of that moment is the same bytes");
+    scd_snapshot_buffer_free(&own);
+    check(scd_snapshot_adopt(&newer.m(), from, 2U, copy.data, copy.size, &own) == SCD_SNAPSHOT_OK && own.data == nullptr, "a state of this version is used as it is");
+    scd_snapshot_buffer_free(&copy);
+    Rig schema;
+    check(schema.prepare(), "init");
+    schema.config.identity_sha256[0] ^= 0xFFU;
+    schema.config.state_schema = 2U;
+    check(schema.attach() && schema.machine.run_to_barrier(2U) && scd_snapshot_adopt(&schema.m(), from, 2U, saved.data, saved.size, &copy) == SCD_SNAPSHOT_OLDER_VERSION && copy.data == nullptr,
+          "another declared state schema is refused");
+  }
   // damage: every single-byte flip in the MODSTATE bytes is refused by the container digest
   std::vector<uint8_t> damaged(saved.data, saved.data + saved.size);
   damaged[damaged.size() - 40U] ^= 1U;

@@ -48,6 +48,9 @@ typedef struct SvStateOps {
   void (*after_restore)(void *ctx);
   /* The current guest playtime in milliseconds (never wall-clock). */
   uint64_t (*guest_ms)(void *ctx);
+  /* ADR 0414, optional: a state file of one of the `count` older versions of this mod (`from`) becomes one of this version. 0 = it is not from one of them; 1 = `*out` is a malloc'd
+   * copy that belongs to this version, still to be validated; -1 = it is, but it does not fit this version (`why`). */
+  int (*adopt)(void *ctx, const uint8_t (*from)[32], size_t count, const uint8_t *data, size_t size, uint8_t **out, size_t *out_size, char *why, size_t cap);
 } SvStateOps;
 
 typedef struct SvStateServiceConfig {

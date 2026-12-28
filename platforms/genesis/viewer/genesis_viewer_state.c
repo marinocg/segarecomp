@@ -1,5 +1,6 @@
 #include "genesis_viewer_state.h"
 #include "sv_state_service.h"
+#include "sv_state_store.h"
 
 #include <stdio.h>
 #include <time.h>
@@ -24,6 +25,8 @@ typedef struct RewindEntry {
 struct GenesisViewerState {
   GenesisViewerStateConfig cfg;
   char state_dir[1024];
+  uint8_t carried[SV_CARRIED_MAX][32];   /* the older versions this states folder was carried from (ADR 0414) */
+  size_t carried_count;
   char unavailable[96];
   /* ---- rewind (Checkpoint E): oldest first; bounded by age AND by the byte budget; in memory only, never on disk ---- */
   RewindEntry history[REWIND_MAX_ENTRIES];
@@ -277,6 +280,22 @@ static int p_history_note(void *ctx, char *note, size_t cap) {
 
 static int p_states_available(void *ctx, char *why, size_t cap) { return states_ready((GenesisViewerState *)ctx, why, cap); }
 
+/* ADR 0414: a state of an older version of this mod, carried over by the launcher: `*data` becomes the copy that belongs to this version. The file keeps its bytes. */
+static GenesisSnapshotStatus adopt(GenesisViewerState *s, uint8_t **data, size_t *size, int *carried) {
+  GenesisSnapshotBuffer copy;
+  GenesisSnapshotStatus st;
+  *carried = 0;
+  if (s->carried_count == 0U) return GENESIS_SNAPSHOT_OK;
+  st = genesis_snapshot_adopt(&s->cfg.machine, &s->cfg.identity, (const uint8_t(*)[32])s->carried, s->carried_count, *data, *size, &copy);
+  if (st == GENESIS_SNAPSHOT_OK && copy.data != NULL) {
+    free(*data);
+    *data = copy.data;
+    *size = copy.size;
+    *carried = 1;
+  }
+  return st;
+}
+
 static int p_slot_info(void *ctx, int slot, SvStateSlotInfo *out) {
   GenesisViewerState *s = (GenesisViewerState *)ctx;
   char name[SLOT_FILE_MAX];
@@ -296,7 +315,9 @@ static int p_slot_info(void *ctx, int slot, SvStateSlotInfo *out) {
   }
   {
     GenesisSnapshotInfo info;
-    const GenesisSnapshotStatus st = genesis_snapshot_validate(&s->cfg.machine, &s->cfg.identity, data, size, &info);
+    int carried;
+    GenesisSnapshotStatus st = adopt(s, &data, &size, &carried);
+    if (st == GENESIS_SNAPSHOT_OK) st = genesis_snapshot_validate(&s->cfg.machine, &s->cfg.identity, data, size, &info);
     if (st != GENESIS_SNAPSHOT_OK) {
       out->damaged = 1;
       set_text(out->note, sizeof out->note, genesis_snapshot_status_text(st));
@@ -363,15 +384,18 @@ static int p_load_slot(void *ctx, int slot, char *error, size_t cap) {
   size_t size = 0U;
   GenesisPersistStatus read;
   GenesisSnapshotStatus st;
+  int carried;
   if (!slot_valid(slot)) { set_text(error, cap, "invalid slot"); return -1; }
   if (!states_ready(s, why, sizeof why)) { set_text(error, cap, why); log_event("load", slot, "unavailable", why); return -1; }
   slot_file_name(slot, name, sizeof name);
   read = genesis_persist_read_file(s->state_dir, name, GENESIS_SNAPSHOT_MAX_FILE_BYTES, &data, &size);
   if (read == GENESIS_PERSIST_FRESH) { set_text(error, cap, "this slot is empty"); log_event("load", slot, "failed", "this slot is empty"); return -1; }
   if (read != GENESIS_PERSIST_OK) { set_text(error, cap, genesis_persist_status_text(read)); log_event("load", slot, "failed", genesis_persist_status_text(read)); return -1; }
-  st = genesis_snapshot_restore(&s->cfg.machine, &s->cfg.identity, data, size);
+  st = adopt(s, &data, &size, &carried);
+  if (st == GENESIS_SNAPSHOT_OK) st = genesis_snapshot_restore(&s->cfg.machine, &s->cfg.identity, data, size);
   free(data);
   if (st != GENESIS_SNAPSHOT_OK) { set_text(error, cap, genesis_snapshot_status_text(st)); log_event("load", slot, "failed", genesis_snapshot_status_text(st)); return -1; }
+  if (carried) log_event("load", slot, "carried", "from an older version of this mod");
   log_event("load", slot, "ok", name);
   history_clear(s);   /* the rolling history belonged to another timeline */
   s->last_capture_ticks = s->cfg.machine.runtime->scheduler.master_ticks;
@@ -390,6 +414,7 @@ GenesisViewerState *genesis_viewer_state_create(const GenesisViewerStateConfig *
   if (s == NULL) return NULL;
   s->cfg = *config;
   if (config->state_dir != NULL) snprintf(s->state_dir, sizeof s->state_dir, "%s", config->state_dir);
+  s->carried_count = sv_store_read_carried(config->state_dir, s->carried);
   if (config->unavailable_reason != NULL) snprintf(s->unavailable, sizeof s->unavailable, "%s", config->unavailable_reason);
   {
     const uint32_t interval = config->rewind_interval_ms != 0U ? config->rewind_interval_ms : GENESIS_REWIND_INTERVAL_MS;

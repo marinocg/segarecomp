@@ -42,7 +42,7 @@ The Video-page note now also explains the last rejection for a package that decl
 
 ## Decision 4: fallback and visibility
 
-Outside the declared range the host still shows only the native picture (ADR 0302 decision 3), under Raw or any side style, with no provider column and no HUD; this is unchanged and now covered in `sv_scene_rejection_test`. A stale surface is never shown or counted, and no sprite set, overlay or surface is cached across frames (the actor signal is per-frame data on the surface). A user sees a notice only when the reason changes (not per frame; the geometry reasons keep their own once-per-entry notices) and the Video page note ends with `Last frame: <reason>.` while a reason is current.
+Outside the declared range the host still shows only the native picture (ADR 0302 decision 3), under Raw or any side style, with no provider column and no HUD; this is unchanged and now covered in `sv_scene_rejection_test`. A stale surface is never shown or counted, and no sprite set, overlay or surface is cached across frames (the actor signal is per-frame data on the surface). These reasons raise no notice over the game (changed 2026-12-27: they come and go in normal play, for example after loading a state, and told a player nothing; the geometry reasons keep their own once-per-entry notices). The Video page note ends with `Last frame: <reason>.` while a reason is current.
 
 ## Evidence
 

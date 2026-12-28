@@ -58,7 +58,8 @@ typedef enum SmsSnapshotStatus {
   SMS_SNAPSHOT_NOT_CAPTURABLE,    /* the machine is in a latched stop (typed error, dead machine): never snapshot it */
   SMS_SNAPSHOT_MOD_MISMATCH,      /* E_STATE_MOD_MISMATCH: the state was written with another mod (identity, schema or configuration), or only one side has a mod */
   SMS_SNAPSHOT_MOD_UNAVAILABLE,   /* E_STATE_UNAVAILABLE: a guest-affecting mod without `state.mod`, or whose state cannot be saved: no state is ever produced */
-  SMS_SNAPSHOT_MOD_REJECTED       /* E_STATE_MOD_REJECTED: a malformed mod body or a mod that refuses its own state; the guest state is unchanged */
+  SMS_SNAPSHOT_MOD_REJECTED,      /* E_STATE_MOD_REJECTED: a malformed mod body or a mod that refuses its own state; the guest state is unchanged */
+  SMS_SNAPSHOT_OLDER_VERSION      /* sms_snapshot_adopt: a state of an older version of this mod that does not fit this version */
 } SmsSnapshotStatus;
 
 /* A short, user-presentable reason. Never NULL. */
@@ -123,6 +124,13 @@ SmsSnapshotStatus sms_snapshot_validate(const SmsSnapshotMachine *machine, const
 /* Restores a snapshot. On any status other than SMS_SNAPSHOT_OK the machine is byte-identical to before the call. In live-input mode (no script) the
  * machine's pending recorded events are dropped (`input_next = input_count`). Host-side objects (ring, extension, pacer) are the caller's to reset. */
 SmsSnapshotStatus sms_snapshot_restore(const SmsSnapshotMachine *machine, const SmsSnapshotIdentity *identity, const uint8_t *data, size_t size);
+
+/* A state carried over from an older version of the same mod (ADR 0414). `from` names the versions the save folder was carried from (package identities, `carried-from` in the
+ * states folder). When the state belongs to one of them and still fits this program, `out` receives a copy that belongs to this version; the file's bytes are never changed.
+ * The execution fingerprint (machine, mapper, cartridge size, sound) and the mod's declared state schema must be the same.
+ * OK with `out->data` NULL: the state is not from one of them, use it as it is. Another status: it is, but it cannot be used here. The caller still validates the copy. */
+SmsSnapshotStatus sms_snapshot_adopt(const SmsSnapshotMachine *machine, const SmsSnapshotIdentity *identity, const uint8_t (*from)[32], size_t from_count, const uint8_t *data,
+                                     size_t size, SmsSnapshotBuffer *out);
 
 /* Guest milliseconds of a Z80 T-state count (11 / 39,375,000 s per T-state). */
 uint64_t sms_snapshot_cycles_to_ms(uint64_t cycles);

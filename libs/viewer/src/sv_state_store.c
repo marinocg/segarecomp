@@ -213,3 +213,31 @@ SvStoreStatus sv_store_replace_file(const char *dir, const char *name, const uin
   return write_candidate_and_replace(dir, name, data, size);
 }
 
+
+static int hex_value(uint8_t c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+
+size_t sv_store_read_carried(const char *state_dir, uint8_t from[SV_CARRIED_MAX][32]) {
+  uint8_t *data = NULL;
+  size_t size = 0U, at = 0U, count = 0U, i;
+  if (state_dir == NULL || sv_store_read_file(state_dir, SV_CARRIED_FILE, 66U * SV_CARRIED_MAX, &data, &size) != SV_STORE_OK) return 0U;
+  while (at < size) {
+    if (count == SV_CARRIED_MAX || size - at < 64U) { count = 0U; break; }
+    for (i = 0U; i < 32U; ++i) {
+      const int high = hex_value(data[at + 2U * i]), low = hex_value(data[at + 2U * i + 1U]);
+      if (high < 0 || low < 0) break;
+      from[count][i] = (uint8_t)(high * 16 + low);
+    }
+    at += 64U;
+    if (at < size && data[at] == '\r') ++at;
+    if (i != 32U || (at < size && data[at] != '\n')) { count = 0U; break; }
+    ++at;
+    ++count;
+  }
+  free(data);
+  return count;
+}

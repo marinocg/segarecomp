@@ -57,7 +57,8 @@ typedef enum ScdSnapshotStatus {
   SCD_SNAPSHOT_IMAGE_MISSING,     /* a Z80 image the state executes is not in this program's registry */
   SCD_SNAPSHOT_NOT_CAPTURABLE,    /* a configuration or machine state whose future cannot be reproduced exactly (see scd_snapshot_refusal) */
   SCD_SNAPSHOT_MOD_MISMATCH,      /* E_STATE_MOD_MISMATCH: another mod, mod-state schema or mod configuration, or a mod on one side only */
-  SCD_SNAPSHOT_MOD_REJECTED       /* E_STATE_MOD_REJECTED: the mod state is damaged or the mod refuses it; the machine is unchanged */
+  SCD_SNAPSHOT_MOD_REJECTED,      /* E_STATE_MOD_REJECTED: the mod state is damaged or the mod refuses it; the machine is unchanged */
+  SCD_SNAPSHOT_OLDER_VERSION      /* scd_snapshot_adopt: a state of an older version of this mod that does not fit this version */
 } ScdSnapshotStatus;
 
 const char *scd_snapshot_status_text(ScdSnapshotStatus status);
@@ -98,6 +99,12 @@ ScdSnapshotStatus scd_snapshot_inspect(const uint8_t *data, size_t size, ScdSnap
 ScdSnapshotStatus scd_snapshot_validate(ScdMachine *machine, const uint8_t *data, size_t size, ScdSnapshotInfo *info);
 /* Restores a snapshot. On any status other than OK the machine is byte-identical to before the call. The instruction allowance, diagnostics and every host binding are untouched. */
 ScdSnapshotStatus scd_snapshot_restore(ScdMachine *machine, const uint8_t *data, size_t size);
+
+/* A state carried over from an older version of the same mod (ADR 0414). `from` names the versions the save folder was carried from (package identities, `carried-from` in the
+ * states folder). When the state belongs to one of them and still fits this program, `out` receives a copy that belongs to this version; the file's bytes are never changed.
+ * The BIOS, the execution fingerprint (program images, overlays, dynamic code) and the mod's declared state schema must be the same; the rest of a patched disc may differ.
+ * OK with `out->data` NULL: the state is not from one of them, use it as it is. Another status: it is, but it cannot be used here. The caller still validates the copy. */
+ScdSnapshotStatus scd_snapshot_adopt(const ScdMachine *machine, const uint8_t (*from)[32], size_t from_count, const uint8_t *data, size_t size, ScdSnapshotBuffer *out);
 
 /* Guest milliseconds of a machine tick count. */
 uint64_t scd_snapshot_ticks_to_ms(const ScdMachine *machine, uint64_t ticks);
