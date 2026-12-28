@@ -158,7 +158,7 @@ jobs:
           compression-level: 0
 
   linux-test:
-    needs: linux-dev-build
+    needs: [scope, linux-dev-build]
     name: Linux (GCC + Ninja) job ${{ matrix.job }}
     runs-on: ubuntu-24.04
     strategy:
@@ -173,12 +173,25 @@ jobs:
           - { host: linux, job: "6/6" }
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/test-compiler
+        with:
+          key: shards-${{ strategy.job-index }}
+          tier: ${{ needs.scope.outputs.tier }}
       - uses: ./.github/actions/linux-dev-build
         with:
           artifact: ${{ needs.linux-dev-build.outputs.artifact }}
       - name: Hermetic tests (job ${{ matrix.job }})
         shell: bash
         run: bash .github/scripts/run-ci-shard.sh '${{ matrix.job }}'
+      - name: Report the compile cache
+        if: ${{ !cancelled() }}
+        run: ccache --show-stats
+      - name: Keep the compile cache (main only)
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/test-ccache
+          key: test-ccache-shards-${{ strategy.job-index }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   quick-test:
     # The short tests (label `quick`, tests/ci_shards.cmake) on the hosts whose complete run is nightly.
@@ -317,6 +330,11 @@ jobs:
           # programs do not link the additional Linux dependencies in the defaults.
           "$VCPKG_INSTALLATION_ROOT/vcpkg" install "$SDL3_VCPKG_SPEC"
       - uses: ./.github/actions/fetch-imgui
+      - uses: ./.github/actions/test-compiler
+        if: runner.os == 'Linux'
+        with:
+          key: viewer-${{ matrix.part }}
+          tier: ${{ needs.scope.outputs.tier }}
       - name: Configure with the SDL3 viewer
         shell: bash
         run: |
@@ -403,6 +421,15 @@ jobs:
           set -o pipefail
           ctest --test-dir build/sdl3 -R '^mod_scd_viewer_sdl_test$' --no-tests=error --output-on-failure --timeout 1500 -V | tee scd-mod-viewer.log
           grep -q 'mod_scd_viewer_sdl_test: SDL3 viewer section ran' scd-mod-viewer.log || { echo "the modded Sega CD viewer test did not run"; exit 1; }
+      - name: Report the compile cache
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: ccache --show-stats
+      - name: Keep the compile cache (main only)
+        if: github.ref == 'refs/heads/main' && runner.os == 'Linux'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/test-ccache
+          key: test-ccache-viewer-${{ matrix.part }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   luau-sanitizers:
     # SEG-137-T002/T004 (ADR 0294/0295): the Luau host (restricted VM, trusted compile step, host API, state seam, adversarial corpus) under AddressSanitizer + UndefinedBehaviorSanitizer, incl. leak detection: teardown must be leak free and the memory,
