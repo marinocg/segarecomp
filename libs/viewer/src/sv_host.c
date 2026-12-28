@@ -832,8 +832,8 @@ static void draw_hud(SvHost *h, int out_w, int out_h) {
 
 static void draw_photo_hints(SvHost *h, int out_w, int out_h) {
   const int u = sv_host_ui_scale(out_w, out_h), lh = sv_ui_line_h(SV_FONT_BODY, u);
-  const char *text = h->last_input_pad ? "Left stick: turn   Right stick: move   Triggers: zoom   A: take photo   X: hide this   Y: reset   B: back"
-                                       : "Arrows or drag: turn   W A S D: move   Wheel or + -: zoom   Space: take photo   H: hide this   R: reset   Esc: back";
+  const char *text = h->last_input_pad ? "Left: turn   Right: move   Triggers: zoom   A: take photo   X: hide this   Y: reset   B: back"
+                                       : "Arrows: turn   WASD: move   + -: zoom   Space: take photo   H: hide this   R: reset   Esc: back";
   int start[4], len[4], n, k, truncated = 0;
   if (h->photo.hints) return;
   n = sv_font_wrap(SV_FONT_BODY, text, u, out_w - 24 * u, 3, start, len, &truncated);
