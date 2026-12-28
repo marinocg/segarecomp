@@ -3,6 +3,8 @@
 // Private deletion backend. Never delete through std::filesystem path traversal:
 // POSIX operations are relative to pinned directory descriptors, and Windows
 // holds non-delete/non-write-sharing handles for the whole ancestor chain.
+// Windows keeps a program that has just ended, or that a virus scanner is reading, locked for a moment. Only such an error is tried again, for at
+// most `lock_wait` per plan item, and every attempt makes the same checks as the first one.
 struct Remover {
   ExecResult &result;
   std::size_t visited = 0;
@@ -10,9 +12,11 @@ struct Remover {
 #if defined(_WIN32)
   struct Handle {
     HANDLE value = INVALID_HANDLE_VALUE;
+    DWORD error = ERROR_SUCCESS;   // why the open failed
     explicit Handle(const fs::path &p, bool deleting = false) {
       value = CreateFileW(p.c_str(), FILE_READ_ATTRIBUTES | (deleting ? DELETE : 0), FILE_SHARE_READ,
                           nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+      if (value == INVALID_HANDLE_VALUE) error = GetLastError();
     }
     ~Handle() { if (value != INVALID_HANDLE_VALUE) CloseHandle(value); }
     Handle(const Handle &) = delete;
@@ -21,10 +25,25 @@ struct Remover {
       return value != INVALID_HANDLE_VALUE && GetFileInformationByHandle(value, &i) && !(i.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
     }
   };
+  static constexpr std::chrono::milliseconds lock_wait{3000};
+  std::chrono::steady_clock::time_point give_up{};   // set by the first locked file
+  bool wait_for_lock(DWORD error) {
+    if (error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION && error != ERROR_ACCESS_DENIED && error != ERROR_USER_MAPPED_FILE && error != ERROR_DIR_NOT_EMPTY) return false;
+    const auto now = std::chrono::steady_clock::now();
+    if (give_up == std::chrono::steady_clock::time_point{}) give_up = now + lock_wait;
+    if (now >= give_up) return false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    return true;
+  }
   bool item(const fs::path &p, bool directory, int depth) {
     if (depth > max_depth || ++visited > max_entries_per_tree) { problem(p); return false; }
-    Handle h(p, true);
-    if (h.value == INVALID_HANDLE_VALUE && (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND)) return true;
+    auto opened = std::make_unique<Handle>(p, true);
+    while (opened->value == INVALID_HANDLE_VALUE) {
+      if (opened->error == ERROR_FILE_NOT_FOUND || opened->error == ERROR_PATH_NOT_FOUND) return true;
+      if (!wait_for_lock(opened->error)) break;
+      opened = std::make_unique<Handle>(p, true);
+    }
+    const Handle &h = *opened;
     BY_HANDLE_FILE_INFORMATION i{};
     if (!h.info(i) || ((i.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) != directory) { problem(p); return false; }
     if (directory) {
@@ -43,7 +62,10 @@ struct Remover {
     // Handle-based delete cannot be redirected by a final-name swap. Read-only
     // files fail closed; do not chmod a potentially replaced path and retry.
     FILE_DISPOSITION_INFO disposition{TRUE};
-    if (!SetFileInformationByHandle(h.value, FileDispositionInfo, &disposition, sizeof disposition)) { problem(p); return false; }
+    while (!SetFileInformationByHandle(h.value, FileDispositionInfo, &disposition, sizeof disposition)) {
+      const DWORD error = GetLastError();
+      if ((i.dwFileAttributes & FILE_ATTRIBUTE_READONLY) != 0 || !wait_for_lock(error)) { problem(p); return false; }
+    }
     if (!directory) { result.bytes_freed += (static_cast<std::uintmax_t>(i.nFileSizeHigh) << 32U) | i.nFileSizeLow; ++result.removed; }
     return true;
   }
