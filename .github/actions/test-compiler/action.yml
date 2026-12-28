@@ -15,7 +15,7 @@ runs:
       env:
         TIER: ${{ inputs.tier }}
       run: |
-        if ! command -v ccache >/dev/null; then sudo apt-get update; sudo apt-get install -y ccache; fi
+        if ! command -v ccache >/dev/null; then bash .github/scripts/apt-install.sh ccache; fi
         bin="$RUNNER_TEMP/test-compiler"
         mkdir -p "$bin"
         install -m 755 .github/scripts/test-compiler.sh "$bin/cc"
