@@ -47,6 +47,8 @@ jobs:
           fetch-depth: 2
       - name: Test the CI scope selector
         run: python3 .github/scripts/ci_scope_test.py
+      - name: Test the duration report
+        run: python3 .github/scripts/ci_slow_tests_test.py
       - name: Classify the complete change
         id: scope
         env:
@@ -183,6 +185,10 @@ jobs:
       - name: Hermetic tests (job ${{ matrix.job }})
         shell: bash
         run: bash .github/scripts/run-ci-shard.sh '${{ matrix.job }}'
+      - name: Report the slowest tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: python3 .github/scripts/ci_slow_tests.py ${{ needs.scope.outputs.tier == 'pr' && '--enforce' || '' }} shard-abi2.xml shard-rest.xml
       - name: Report the compile cache
         if: ${{ !cancelled() }}
         run: ccache --show-stats
@@ -218,7 +224,11 @@ jobs:
         run: cmake --preset dev && cmake --build --preset dev -- -k 0
       - name: Quick tests
         shell: bash
-        run: ctest --test-dir build/dev -L '^quick$' -j 4 --no-tests=error --output-on-failure
+        run: ctest --test-dir build/dev -L '^quick$' -j 4 --no-tests=error --output-on-failure --output-junit "$PWD/quick.xml"
+      - name: Report the slowest tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: python .github/scripts/ci_slow_tests.py quick.xml
 
   build-test:
     needs: scope

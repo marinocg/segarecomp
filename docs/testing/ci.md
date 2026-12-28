@@ -26,6 +26,10 @@ host-specific code, run the relevant tests on that host or start the `nightly` w
 tests shorter than 30 s `quick`. `ci_shard_guard_test` checks that no test is left out. When jobs of one host drift apart, refresh
 the durations from the logs of a full run with `.github/scripts/ci_test_costs.py`.
 
+**Adding a test.** Keep it under a minute. The job summary of every shard job lists its slowest tests. On a pull request, a test that takes longer than
+120 s on Linux and has no entry in the cost table fails the job: make it shorter, split it, or add an entry. No entry may exceed 600 s. A test
+listed above 60 s is not part of `ctest --preset fast`, whatever label it asks for.
+
 ## The compile cache
 
 Most of the test time is spent compiling the same generated programs and runtime sources. On Linux the `pr` tier therefore runs the tests with
