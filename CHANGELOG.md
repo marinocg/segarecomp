@@ -3,78 +3,89 @@
 Releases are published on the [Releases](../../releases) page. This file records what changed between them. Per-game and per-feature status is in the
 [compatibility ledger](docs/product/compatibility-ledger.md); the operator checklist for cutting the next release is [docs/product/release-readiness.md](docs/product/release-readiness.md).
 
-## Unreleased
+## v0.14.0 (2026-12-28)
 
-* **Updating a mod keeps your progress** (ADR 0414). Adding a newer version of a mod you already have offers to copy your game save, save states and options from the older one. The box is ticked; the older version
-  keeps its own copy. A save state that does not fit the new version stays usable in the old one. On Saturn only the game save is copied.
-* **No more "Presentation: current game state not verified" over the game.** That message and the others of its kind were for mod authors. The reason is still on the Video page and in the diagnostics.
-* **New recompilation maps reach games you already have** (ADR 0413). The launcher looks for newer official maps when it looks for new mods, once a day and with **Refresh**, and says *Update available*
-  on the game. Every install or update takes the newest one. A map you supplied as a file is left alone.
-* **macOS: an install no longer fails now and then with "Bad file descriptor".** The launcher tries the start again when one of its own files closed at that moment.
-* **A game that stops on missing code now asks what to do** instead of restarting by itself: retry Optimized without the recompilation map, retry in Compatibility, or report it on GitHub.
-  The retry continues from a moment just before the stop, taken from the rewind history (Genesis, Master System, Sega CD). Games installed by an earlier release need **Update** first
-  for the kept moment.
-* **Dither Blending is sharper and leaves fewer dots** (ADR 0377): light beams and clouds are blended up to their slanted edges and over textured backgrounds, and what shows through them and through
-  striped waterfalls is much less smeared.
-* **More Genesis games start, and line effects are drawn** (ADR 0411): games that copy a very short interrupt routine to work RAM no longer stop at their first frame, and games whose
-  line interrupt goes through an address in work RAM no longer lose it. Installed games need **Update** once to get this.
-* **Genesis sound is closer to the console** (ADR 0409): it is louder, the PSG voices and noise are no longer buried under the FM music, high notes and drum samples have much less
-  distortion, and a constant offset in the signal is gone. This also changes the Genesis part of the Sega CD mix. Existing save states still load.
-* **Sega CD mods can patch second-processor game code** in place, for games that build their picture there.
-* **More Sega CD games get further under the built-in firmware**: modules that patch themselves, the font generator, reads of write-only sound registers, and routines
-  with a built-in assertion are handled.
-* **Continue where you left off.** Leaving a game from the launcher now saves where you were; **Resume** (on the Library's *Continue playing* card, the game's page or its menu) goes
-  back to it. All four consoles. Games installed by an earlier release need **Update** first, because this is part of the installed program. Plain **Play** still starts from power-on.
-* **F12 saves what you see**, widescreen and picture effects included, without the menu or notices. **Shift+F12** saves the console's own picture, as F12 did before.
-* **Report how this game runs** (the game's menu, and beside a failure) opens a filled-in form on GitHub in your browser. Nothing is sent until you submit it.
-* **Add folder** on the Add game page, or drop a folder on the window: the games inside it go to the usual review.
-* **Play time** for each game, and **What works?** on the Add game page lists games that have been run.
+A **developer-preview** release on top of v0.13.0 (29 merged pull requests since). Experimental consumer build: run the Windows installer or the Linux AppImage, or extract the archive for your platform, open Segarecomp and drop in a game you legally own. **No ROMs, BIOS images, discs or game assets are included.** Verify downloads against `SHA256SUMS.txt`. The macOS and Windows packages are unsigned and not notarized. The automatic "Source code" archives are not consumer packages.
+
+**Mods run code you install.** Luau scripts and native C11 providers are for **trusted** mods only: neither the script engine nor native code is **a security boundary**. Install only mods you trust.
+
+**Installed games:** choose **Update** once on each game to get the fixes below. Saturn save states made before are refused; the games' own saves are kept.
+
+### Highlights
 * **A Windows installer and a Linux AppImage**, beside the archives. The installer is per user (no administrator rights), adds a Start menu entry and an uninstaller, and updates in place;
   uninstalling keeps your library and saves. Moving from an extracted archive to either one asks for **Update** on installed games once, because where the program is changed.
-* **Sega CD sound drivers that move their own routines into place no longer lose sound or freeze** (seen as a black screen in one game): a block copy with
-  statically known operands is compiled from its source.
-* **Two Sega CD fixes for NTSC discs.** The line counter, the blank status bits and the sound processor's frame interrupt now follow the Sega CD machine's own vertical
-  blank, not the cartridge console's; a game that waits for a late line no longer freezes. Writes to the controller ports' serial registers are accepted and ignored.
-* **Sega CD mods can rumble the gamepad and change second-processor memory** (`output.rumble`, `memory.write.sub.prg_ram`), and the Sega CD viewer offers **Dither Blending** (ADR 0406).
-* **Sega CD recompilation maps.** `sega-cd build --recompilation-map` compiles only the parts of a disc's files that hold code, for a smaller and faster build
-  ([Sega CD recompilation maps](docs/product/sega-cd-recompilation-map.md), ADR 0407). The launcher uses a map beside the CUE or from the official catalog for File-first builds.
-* **Sega CD widescreen mods can read level data the second processor holds** (`frame.sub_ram`, ABI 2 minor 8, ADR 0405).
-* **Sega CD discs can be added as CHD.** The launcher unpacks a `.chd` once into its library; the command line takes it wherever it takes a `.cue`
-  (`SEGARECOMP_DISC_CACHE` chooses where it is unpacked). The unpacked disc is the dump the CHD was made from, so mods match it when the CHD keeps the
-  dump's file name. Zstandard-compressed and parent CHDs are refused.
-* **A second Saturn game (experimental): NiGHTS into Dreams... (USA, Brazil)**, from your own disc (CHD or CUE/BIN) and BIOS 1.01a, with a recompilation map from
-  segarecomp-patches. The first dream plays from the title screen; the other dreams, the bosses and the ending were only tested by starting them directly. It is not
-  claimed playable to completion (ADR 0395).
-* **A fourth Saturn game (experimental): Sonic 3D Blast (USA)**, from your own disc and BIOS 1.01a (USA), with scenery and objects drawn by the game itself up to 18:9
-  (ADR 0412). In widescreen, enemies at the sides wake a little earlier than in 4:3.
-* **Saturn sound keeps its speed** while the main processors are busy, and pads are found by games that check for the first packet of pad data (ADR 0412).
-  Installed Saturn games need **Update** once to get this.
-* **A third Saturn game (experimental): Panzer Dragoon (Japan)**, from your own disc (CHD or CUE/BIN) and BIOS 1.00 (Japan). All seven episodes, their bosses, the options and
-  the ending ran with automatic input. It is not claimed playable to completion (ADR 0402).
-* **Saturn fixes that came with it:** sprites that went missing in busy scenes of NiGHTS are drawn now, with either renderer; the second processor no longer misses work the first hands it, which could
-  stop Cotton 2; the distance haze some games paint on the horizon is drawn; leaving a game with A+B+C+Start reaches the console's own menu
-  where the map covers it (ADR 0402).
-* **Saturn, for every title:** sprites and polygons are drawn, and layers mixed, as the reference emulator does, in 24-bit colour; rotating layers are exact; discs may
-  have movie tracks; an analog stick works as Sega's 3D Control Pad where the game reads it; a third or more less time a frame. SH-2 code
-  is now compiled in blocks (ADR 0396), which makes loading and movies twice as fast and play a little faster; building a game takes about half as long again. The picture no longer holds the
-  game up when it changes colours or tiles in the middle of a frame (ADR 0397). Save states made before are refused.
+* **Three more Saturn games (experimental)**, each from your own disc and BIOS, with a recompilation map from segarecomp-patches. None is claimed playable to completion.
+  * **NiGHTS into Dreams... (USA, Brazil)**, BIOS 1.01a. The first dream plays from the title screen; the other dreams, the bosses and the ending were only tested by starting them directly (ADR 0395).
+  * **Panzer Dragoon (Japan)**, BIOS 1.00 (Japan). All seven episodes, their bosses, the options and the ending ran with automatic input (ADR 0402).
+  * **Sonic 3D Blast (USA)**, BIOS 1.01a (USA), with scenery and objects drawn by the game itself up to 18:9. In widescreen, enemies at the sides wake a little earlier than in 4:3 (ADR 0412).
 * **A hardware renderer for Saturn (experimental, off by default):** **Video & Display → Renderer**, or F2 while playing, switches between the original software picture and
-  the graphics processor, with an internal resolution up to 8x or the window's own, and **Smooth Motion** up to 480 pictures a second for games that draw 30 or 60. Its
+  the graphics processor, with an internal resolution up to 8x or the window's own, and **Smooth Motion** up to 480 pictures a second for games that draw 30 or 60 (ADR 0398, 0400). Its
   own options page has presets, anti-aliasing, texture smoothing, real transparency instead of dot meshes and smooth fades, saved for each game (ADR 0399). **Widescreen** up to 32:9 works with
-  every game for backgrounds, and in NiGHTS and Panzer Dragoon the game itself draws the scenery at the sides (ADR 0401). Smooth Motion
-  follows every part of a 3D scene by the order the game writes it, so characters and rows of equal objects stay steady (ADR 0400). It
-  needs Vulkan (Windows, Linux) or Metal (macOS); only Windows with an AMD card was tested (ADR 0398).
-* **Saturn mods (experimental):** Luau scripts and native C11 code can read and change a game's memory and controls and, with the hardware renderer, the sprites and polygons it draws: hide or move them, put
-  an image in their place, or keep them at the edges of a widescreen window. Install them on a game's **Mods** tab as on the other consoles. See [Saturn mods](docs/product/saturn-mods.md) (ADR 0403).
-  A package of any console can now also choose the renderer it starts with, and native ABI 2 is at minor 8.
-* **Dither Blending now works in Genesis games whose package draws sprites of its own** in the widescreen columns. It was silently left out there, even when the package turned it on by itself (ADR 0377).
+  every game for backgrounds, and in NiGHTS and Panzer Dragoon the game itself draws the scenery at the sides (ADR 0401). It needs Vulkan (Windows, Linux) or Metal (macOS); only Windows with an AMD card was tested.
+* **Continue where you left off.** Leaving a game from the launcher now saves where you were; **Resume** (on the Library's *Continue playing* card, the game's page or its menu) goes
+  back to it. All four consoles. Plain **Play** still starts from power-on.
 * **A clearer launcher** (ADR 0404):
   * **Mods** has its own page, with pictures, one sentence for each mod, and the exact game file each one needs. *Check a game file* tells you what a file is and which mods work with it.
   * **Drop a `.segapatch` anywhere** to add it. A mod you add is turned on; there is no second step. Executable code still needs your approval.
   * **New versions and new mods are announced.** Once a day the launcher looks for a newer release and for new mods. Both checks can be switched off in Settings, and neither installs anything.
   * **Saturn BIOS:** a sheet explains which file is needed and why, and takes it by drag and drop.
-  * **Covers download again** when Libretro's server has lost its files: the mirror is used for them. When it fails, the reason is shown.
   * Fewer words everywhere: games are *installed* and *updated* instead of prepared and rebuilt, and Settings and the game pages are shorter. The library offers your last game first, and a first start is one large area to drop games on.
+* **Genesis sound is closer to the console** (ADR 0409): it is louder, the PSG voices and noise are no longer buried under the FM music, high notes and drum samples have much less
+  distortion, and a constant offset in the signal is gone. This also changes the Genesis part of the Sega CD mix. Existing save states still load.
+
+### Also new
+* **Updating a mod keeps your progress** (ADR 0414). Adding a newer version of a mod you already have offers to copy your game save, save states and options from the older one. The box is ticked; the older version
+  keeps its own copy. A save state that does not fit the new version stays usable in the old one. On Saturn only the game save is copied.
+* **New recompilation maps reach games you already have** (ADR 0413). The launcher looks for newer official maps when it looks for new mods, once a day and with **Refresh**, and says *Update available*
+  on the game. Every install or update takes the newest one. A map you supplied as a file is left alone.
+* **A game that stops on missing code now asks what to do** instead of restarting by itself: retry Optimized without the recompilation map, retry in Compatibility, or report it on GitHub.
+  The retry continues from a moment just before the stop, taken from the rewind history (Genesis, Master System, Sega CD).
+* **Sega CD discs can be added as CHD.** The launcher unpacks a `.chd` once into its library; the command line takes it wherever it takes a `.cue`
+  (`SEGARECOMP_DISC_CACHE` chooses where it is unpacked). The unpacked disc is the dump the CHD was made from, so mods match it when the CHD keeps the
+  dump's file name. Zstandard-compressed and parent CHDs are refused.
+* **Sega CD recompilation maps.** `sega-cd build --recompilation-map` compiles only the parts of a disc's files that hold code, for a smaller and faster build
+  ([Sega CD recompilation maps](docs/product/sega-cd-recompilation-map.md), ADR 0407). The launcher uses a map beside the CUE or from the official catalog for File-first builds.
+* **Dither Blending is sharper and leaves fewer dots** (ADR 0377): light beams and clouds are blended up to their slanted edges and over textured backgrounds, and what shows through them and through
+  striped waterfalls is much less smeared. It also works in games whose package draws sprites of its own in the widescreen columns, and in Sega CD games (ADR 0406).
+* **F12 saves what you see**, widescreen and picture effects included, without the menu or notices. **Shift+F12** saves the console's own picture, as F12 did before.
+* **Report how this game runs** (the game's menu, and beside a failure) opens a filled-in form on GitHub in your browser. Nothing is sent until you submit it.
+* **Add folder** on the Add game page, or drop a folder on the window: the games inside it go to the usual review.
+* **Play time** for each game, and **What works?** on the Add game page lists games that have been run.
+
+### Fixes
+* **Genesis:** games that copy a very short interrupt routine to work RAM no longer stop at their first frame, and games whose line interrupt goes through an address in work RAM no longer lose it (ADR 0411).
+* **Sega CD sound drivers that move their own routines into place no longer lose sound or freeze** (seen as a black screen in one game): a block copy with
+  statically known operands is compiled from its source.
+* **Sega CD, NTSC discs:** the line counter, the blank status bits and the sound processor's frame interrupt now follow the Sega CD machine's own vertical
+  blank, not the cartridge console's; a game that waits for a late line no longer freezes. Writes to the controller ports' serial registers are accepted and ignored.
+* **More Sega CD games get further under the built-in firmware**: modules that patch themselves, the font generator, reads of write-only sound registers, and routines
+  with a built-in assertion are handled.
+* **Saturn, for every title:** sprites and polygons are drawn, and layers mixed, as the reference emulator does, in 24-bit colour; rotating layers are exact; discs may
+  have movie tracks; an analog stick works as Sega's 3D Control Pad where the game reads it; a third or more less time a frame. SH-2 code
+  is now compiled in blocks (ADR 0396), which makes loading and movies twice as fast and play a little faster; building a game takes about half as long again. The picture no longer holds the
+  game up when it changes colours or tiles in the middle of a frame (ADR 0397).
+* **Saturn:** sprites no longer go missing in busy scenes; the second processor no longer misses work the first hands it, which could
+  stop Cotton 2; the distance haze some games paint on the horizon is drawn; leaving a game with A+B+C+Start reaches the console's own menu
+  where the map covers it (ADR 0402). Sound keeps its speed while the main processors are busy, and pads are found by games that check for the first packet of pad data (ADR 0412).
+* **No more "Presentation: current game state not verified" over the game.** That message and the others of its kind were for mod authors. The reason is still on the Video page and in the diagnostics.
+* **macOS: an install no longer fails now and then with "Bad file descriptor".** The launcher tries the start again when one of its own files closed at that moment.
+* **Covers download again** when Libretro's server has lost its files: the mirror is used for them. When it fails, the reason is shown.
+
+### For mod authors
+* **Saturn mods (experimental):** Luau scripts and native C11 code can read and change a game's memory and controls and, with the hardware renderer, the sprites and polygons it draws: hide or move them, put
+  an image in their place, or keep them at the edges of a widescreen window. Install them on a game's **Mods** tab as on the other consoles. See [Saturn mods](docs/product/saturn-mods.md) (ADR 0403).
+* **Native ABI 2 minor 8.** Sega CD widescreen mods can read level data the second processor holds (`frame.sub_ram`, ADR 0405). A package of any console can now also choose the renderer it starts with.
+* **Sega CD mods** can rumble the gamepad and change second-processor memory (`output.rumble`, `memory.write.sub.prg_ram`, ADR 0406), and patch second-processor game code in place, for games that build their picture there.
+
+### Official mods and maps (distributed separately)
+Mods and recompilation maps are published through [segarecomp-patches](https://github.com/marinocg/segarecomp-patches) and are not part of this download.
+
+### Known limitations
+* **Saturn:** four titles, NTSC only. Its behaviour follows public documentation and emulator references, not tests on a console. Full speed was measured on a Ryzen 7 5800X; a slower computer may not reach it. The launcher's online catalog does not list Saturn mods yet.
+* A program built from a map stops with a message if the game reaches code the map does not list.
+* Closing the window of a generated Genesis program can make it exit 1, and the launcher then reports "stopped unexpectedly", when the build recorded an unsupported form. This is not new in this release.
+* Widescreen presentation is validated per package and per scene with a conservative classification. No physical-controller, real-display or HiDPI validation is claimed.
+* Linux builds need glibc 2.35+. This release does not declare a public beta or general availability.
 
 ## v0.13.0 (2026-12-23)
 
