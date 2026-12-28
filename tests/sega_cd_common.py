@@ -212,7 +212,8 @@ def run_reference(exe, disc_dir, out_dir):
 def stage_launcher_package(package, segarecomp, cc, sdl3_prefix):
     """SEG-078-T003: a launcher installation (SEGARECOMP_HOME) assembled from the source tree for a test: the product CLI, a `zig` stand-in that forwards
     `zig cc -target T <args>` to the host C compiler, the runtime sources (the tree mirrors the repository, as the release package does) and SDL3.
-    Symlinks only; nothing is copied and no game content is involved."""
+    Symlinks only; nothing is copied and no game content is involved. While the file `toolchain/hold` exists every compile waits: a test creates it to look
+    at a running build, however fast the compiler is."""
     package = pathlib.Path(package)
     (package / "bin").mkdir(parents=True)
     (package / "toolchain").mkdir()
@@ -222,8 +223,8 @@ def stage_launcher_package(package, segarecomp, cc, sdl3_prefix):
     driver = pathlib.Path(cc)   # `zig c++` is the C++ driver (a mod program links the C++ runtime with it): clang -> clang++, gcc -> g++, cc -> c++
     name = driver.name.replace("clang", "clang++") if "clang" in driver.name else driver.name.replace("gcc", "g++") if "gcc" in driver.name else driver.name.replace("cc", "c++")
     cxx = driver.with_name(name) if driver.parent != pathlib.Path(".") else name
-    zig.write_text('#!/bin/sh\nif [ "$1" = "--version" ]; then exec %s --version; fi\nif [ "$1" = "c++" ]; then shift 3; exec %s "$@"; fi\nshift 3\nexec %s "$@"\n'
-                   % (shlex_quote(cc), shlex_quote(cxx), shlex_quote(cc)))
+    zig.write_text('#!/bin/sh\nif [ "$1" = "--version" ]; then exec %s --version; fi\nwhile [ -e %s ]; do sleep 0.05; done\nif [ "$1" = "c++" ]; then shift 3; exec %s "$@"; fi\nshift 3\nexec %s "$@"\n'
+                   % (shlex_quote(cc), shlex_quote(package / "toolchain" / "hold"), shlex_quote(cxx), shlex_quote(cc)))
     zig.chmod(0o755)
     (package / "runtime" / "platforms").symlink_to(ROOT / "platforms")
     (package / "runtime" / "libs").symlink_to(ROOT / "libs")
