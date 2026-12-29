@@ -574,7 +574,8 @@ jobs:
           if-no-files-found: ignore
 
   result:
-    # One verdict for the whole run. A job that never got a runner is reported by GitHub as cancelled and is not a pass.
+    # One verdict for the whole run. Only `success` and `skipped` (not part of this tier) are a pass: GitHub reports
+    # a job that never got a runner as `abandoned`, and may add other words.
     # A complete green run records the tree it tested, so that the push of the same files to main is not tested again (job `scope`).
     needs: [scope, python-checks, linux-dev-build, linux-test, quick-test, build-test, sdl3-viewer, luau-sanitizers, determinism-tests, determinism, fuzz]
     if: ${{ !cancelled() && needs.scope.result != 'skipped' }}
@@ -584,11 +585,10 @@ jobs:
     steps:
       - name: Require every job that ran to pass
         env:
-          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
           RESULTS: ${{ toJSON(needs) }}
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$RESULTS"
-          test "$FAILED" = false
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$RESULTS"
       - name: Record the tested tree
         if: needs.scope.outputs.coverage == 'full'
         run: echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > validated.txt

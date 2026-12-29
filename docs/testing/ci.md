@@ -36,8 +36,8 @@ Most of the test time is spent compiling the same generated programs and runtime
 GCC behind ccache (`.github/scripts/test-compiler.sh`). A compile is reused only when the compiler, the options and the preprocessed
 content are the same; linking and running always happen. Only `main` writes the cache, and pull requests read it.
 
-The `full` tier compiles everything again (`CCACHE_RECACHE`), so a wrong cache entry cannot stay hidden for longer than a day, and the nightly
-run leaves a fresh cache for the next day.
+The `full` tier starts with an empty cache, so a wrong cache entry cannot stay hidden for longer than a day, and the nightly run leaves a fresh
+cache for the next day. Within the run a repeated compile is still reused: without that, the longest tests exceed their time limits.
 
 **A run that is red without a failed test.** "The job was not acquired by Runner" means that GitHub had no machine for the job (almost always macOS): re-run the failed jobs.
 Every test job has a time limit well above its normal duration, so a machine that hangs ends the job instead of holding it for six hours. Ubuntu packages are installed
