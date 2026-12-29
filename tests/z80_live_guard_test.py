@@ -284,13 +284,14 @@ def main():
                 if p.suffix in (".c", ".h", ".units"):
                     h.update(p.name.encode() + p.read_bytes())
             digests.append(h.hexdigest()[:16])
-        check(digests == GOLDEN, "immutable emission is byte-identical to the pre-SEG-032 emitter (%s)" % ",".join(digests))
+        check(digests == GOLDEN, "immutable emission is byte-identical to the recorded one (%s)" % ",".join(digests))
     print("z80 live guard: %s" % ("FAILED (%d)" % len(failures) if failures else "ok"))
     return 1 if failures else 0
 
 
-# Digests of the pre-SEG-032 emitter (measured with the main-branch emitter binary before the guard existed).
-GOLDEN = ["c081e8ba8881d2f9", "275bed5dd4de0df4", "3fc4a12a9e52beba"]
+# Digests of the emission without guards. Measured with the pre-SEG-032 emitter, before the guard existed, and again for ADR 0417, whose only change to it
+# is the entry lookup (the runs table of compiled_entry_table.hpp).
+GOLDEN = ["ff247b5908ebfdb0", "d94125a0c7056f6e", "fe7682c7c2ff27e2"]
 
 if __name__ == "__main__":
     sys.exit(main())

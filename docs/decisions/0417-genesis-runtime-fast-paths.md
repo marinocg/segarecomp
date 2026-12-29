@@ -24,7 +24,7 @@ Each short cut answers only where it can prove that the full path would do nothi
 - **Entry lookup.** The 68000 table has an index with one bit for each even address. The Z80 tables list runs of consecutive addresses. The exact address table still decides.
 - **Picture.** Rows are composed eight pixels at a time in portable C; planes and sprites are mixed by a loop without branches. Colours are kept from row to row and decoded again only where CRAM changed. Frame textures are 32-bit.
 - **Mod code.** The build of a game compiles native providers with the program's optimization level, with `-fwrapv -fno-strict-aliasing`, so that code which relied on the unoptimized build keeps its meaning. `mod check` and `mod build` keep their strict, unoptimized compile.
-- **Rewind.** A snapshot in the history has no digest. It is sealed when the player goes back to it, and is then the same container byte for byte. Saved states on disk are sealed when written, as before.
+- **Rewind.** A snapshot in the history has no digest. It is sealed when the player goes back to it or when it is written to a slot, and is then the same container byte for byte. Saved states on disk are sealed when written, as before.
 - **Sound.** The Z80's synchronization points are noted, and the chips are run once 20,000 master ticks (about 0.4 ms of guest time) are due. `genesis_audio_catch_up` runs them first wherever something reads or changes them. Steady PSG output is delivered as one run.
 
 ## 3. Consequences

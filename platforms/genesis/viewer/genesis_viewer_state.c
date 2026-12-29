@@ -366,10 +366,11 @@ static int p_save_slot(void *ctx, int slot, char *error, size_t cap) {
 static int p_save_newest(void *ctx, int slot) {
   GenesisViewerState *s = (GenesisViewerState *)ctx;
   char name[SLOT_FILE_MAX];
-  const RewindEntry *e;
+  RewindEntry *e;
   GenesisPersistStatus written;
   if (!slot_valid(slot) || !states_ready(s, NULL, 0U) || s->history_count == 0U) return -1;
   e = &s->history[s->history_count - 1U];
+  genesis_snapshot_seal(&e->snapshot);   /* ADR 0417: the history holds unsealed snapshots; a file is always sealed */
   slot_file_name(slot, name, sizeof name);
   written = genesis_persist_ensure_dir(s->state_dir);
   if (written == GENESIS_PERSIST_OK) written = genesis_persist_replace_file(s->state_dir, name, e->snapshot.data, e->snapshot.size, 0);
