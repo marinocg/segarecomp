@@ -233,7 +233,7 @@ static int renderer(const char *folder) {
   frame([](const auto &c) { scene(c, 0, false); const auto dome = at(50, 90, 0, 2, 2, 2, 0.80F, 0.35F, 0.15F); c.draw(1, 0, SEGA_MOD_CANVAS_SKY | SEGA_MOD_CANVAS_DOUBLE_SIDED, &dome, 1); });
   { const Picture own = shoot("own-sky");
     const std::uint8_t *sky = own.at(0.5F, 0.12F);
-    check(std::abs(sky[0] - 204) < 14 && std::abs(sky[1] - 89) < 14 && std::abs(sky[2] - 38) < 18, "a sky of the mod's has the colour it was given, wherever it is put");
+    check(std::abs(sky[0] - 204) < 8 && std::abs(sky[1] - 89) < 8 && std::abs(sky[2] - 38) < 8, "a sky of the mod's has the colour it was given, wherever it is put");
     check(difference(first, own) > 5 && std::abs(own.at(0.33F, 0.52F)[0] - first.at(0.33F, 0.52F)[0]) < 12, "and stands behind everything"); }
   frame([](const auto &c) { scene(c, 0, false); });
   look.shadows = 0;

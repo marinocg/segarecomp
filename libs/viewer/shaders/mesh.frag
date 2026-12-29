@@ -40,10 +40,15 @@ float sunlight(vec3 p, vec3 n) {
 }
 
 // What the last step's tone curve (final.frag) turns into this colour, short of white
-vec3 before_film(vec3 y) {
-  y = min(y, vec3(0.97));
+vec3 unfilmed(vec3 y) {
+  y = clamp(y, vec3(0.0), vec3(0.97));
   vec3 a = 2.51 - 2.43 * y, b = 0.03 - 0.59 * y;
   return (sqrt(b * b + 4.0 * a * 0.14 * y) - b) / (2.0 * a) / 0.72;
+}
+vec3 before_film(vec3 y) {   // and before the touch of grey that final.frag adds
+  float l = dot(unfilmed(y), vec3(0.25, 0.62, 0.13)) * 0.72;
+  l = l * (2.51 * l + 0.03) / (l * (2.43 * l + 0.59) + 0.14);
+  return unfilmed((y - 0.04 * l) / 0.96);
 }
 
 void main() {

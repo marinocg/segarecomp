@@ -33,6 +33,6 @@ void main() {
     c = floor(clamp(c, 0.0, 1.0) * 7.0 + (float(m) + 0.5) / 16.0) / 7.0;
   } else c += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
   vec2 v = place - 0.5;
-  if (with.z != 2.0) c *= 1.0 - 0.28 * dot(v, v);
+  if (with.z != 2.0) c *= 1.0 - 0.14 * dot(v, v);
   target = vec4(c, 1.0);
 }
