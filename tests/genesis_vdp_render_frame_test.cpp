@@ -402,6 +402,53 @@ void test_rejects_null_arguments() {
         "produce_frame rejects NULL frame_out");
 }
 
+// ADR 0416: a sprite at raw X 0 hides the sprites after it on its lines, when a sprite with another X came before it on the
+// line or the line above used up its cells.
+void solid_sprite(Fixture &f, unsigned entry, int y, uint8_t size, uint8_t link, uint16_t raw_x) {
+  write_sprite_entry(f.vram, 0x5000U + entry * 8U, (uint16_t)(y + GENESIS_VDP_SPRITE_COORD_BIAS), size, link,
+                     sprite_tile_word(1, 2, 0x20), raw_x);
+}
+uint8_t pixel(const Fixture &f, unsigned x, unsigned y) {
+  static GenesisFrameArtifact frame;
+  if (genesis_vdp_produce_frame(f.vram, f.vsram, f.cram, f.regs, &frame) != 0) return 0xFF;
+  return frame.pixels[y * frame.width + x];
+}
+void make_solid(Fixture &f) { std::memset(&f.vram[0x20 * 32], 0x99, 16 * 32); }
+
+void test_sprite_mask() {
+  constexpr uint8_t sprite = 41;
+  constexpr uint16_t left = 128 + 32, right = 128 + 200;
+  Fixture f;
+  make_solid(f);
+  // 0 visible (lines 100-115), 1 mask (lines 104-111), 2 hidden where the mask is
+  solid_sprite(f, 0, 100, 0x01, 1, left);
+  solid_sprite(f, 1, 104, 0x00, 2, 0);
+  solid_sprite(f, 2, 100, 0x01, 0, right);
+  check(pixel(f, 32, 105) == sprite, "mask: the sprite before it stays");
+  check(pixel(f, 200, 103) == sprite && pixel(f, 200, 112) == sprite, "mask: a sprite after it shows on the lines above and below");
+  check(pixel(f, 200, 104) != sprite && pixel(f, 200, 111) != sprite, "mask: a sprite after it is hidden on every line it covers");
+  solid_sprite(f, 1, 104, 0x00, 2, 1);
+  check(pixel(f, 200, 105) == sprite, "mask: raw X 1 is no mask");
+  solid_sprite(f, 1, 104, 0x00, 2, 0x200);  // only nine bits count
+  check(pixel(f, 200, 105) != sprite, "mask: raw X is nine bits");
+
+  // the mask is the first sprite of the line: no effect; a second one after it neither
+  solid_sprite(f, 0, 104, 0x00, 1, 0);
+  solid_sprite(f, 1, 104, 0x00, 2, 0);
+  check(pixel(f, 200, 105) == sprite, "mask: without a sprite before it on the line it hides nothing");
+
+  // the line above (103) uses `wide` * 4 cells; on line 104 the mask is the first sprite
+  for (unsigned wide = 9; wide <= 10; ++wide) {
+    Fixture g;
+    make_solid(g);
+    solid_sprite(g, 0, 104, 0x00, 1, 0);
+    for (unsigned i = 1; i <= wide; ++i) solid_sprite(g, i, 96, 0x0C, (uint8_t)(i + 1U), left);
+    solid_sprite(g, wide + 1U, 100, 0x01, 0, right);
+    check((pixel(g, 200, 104) == sprite) == (wide == 9U), "mask: as first sprite it hides only below a line that used up its cells");
+    check(pixel(g, 200, 105) == sprite, "mask: and only on the line right below");
+  }
+}
+
 } // namespace
 
 int main() {
@@ -412,6 +459,7 @@ int main() {
   test_one_vram_byte_mutation_changes_output_deterministically();
   test_fails_closed_outside_bound_display_mode_leaves_sentinel_untouched();
   test_rejects_null_arguments();
+  test_sprite_mask();
 
   if (failures != 0) {
     std::printf("%d check(s) failed\n", failures);

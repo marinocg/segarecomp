@@ -229,6 +229,8 @@ static void put_vdp(Writer *w, const GenesisVdpState *v) {
   w_bytes(w, v->vram, GENESIS_VDP_VRAM_BYTES);
   w_bytes(w, v->cram, GENESIS_VDP_CRAM_BYTES);
   w_bytes(w, v->vsram, GENESIS_VDP_VSRAM_BYTES);
+  /* ADR 0416: written only while the HV counter is latched, so every other state keeps its bytes and older states still load. */
+  if (v->hv_latch_valid != 0U) w_u16(w, v->hv_latch);
 }
 
 static int get_vdp(Reader *r, GenesisVdpState *v) {
@@ -252,6 +254,13 @@ static int get_vdp(Reader *r, GenesisVdpState *v) {
   r_bytes(r, v->vram, GENESIS_VDP_VRAM_BYTES);
   r_bytes(r, v->cram, GENESIS_VDP_CRAM_BYTES);
   r_bytes(r, v->vsram, GENESIS_VDP_VSRAM_BYTES);
+  v->hv_latch = 0U;
+  v->hv_latch_valid = 0U;
+  if (!r->error && r->off != r->size) {
+    v->hv_latch = r_u16(r);
+    v->hv_latch_valid = 1U;
+    if ((v->registers[0] & 0x0002U) == 0U) return 0; /* a latched value without the latch bit */
+  }
   if (!r_done(r)) return 0;
   if (phase > (uint8_t)GENESIS_VDP_DMA_BUSY || kind > (uint8_t)GENESIS_VDP_DMA_VRAM_FILL) return 0;
   v->dma.phase = (GenesisVdpDmaPhase)phase;

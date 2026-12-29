@@ -65,7 +65,8 @@ Frozen against GPGX `memz80.c` and ARES `apu/bus.cpp` (two independent codings t
 | `$8000-$FFFF` | banked 68K view: 68K address `bank << 15 \| (address & $7FFF)` |
 
 Banked targets (68K address, 24-bit): cartridge ROM (`$000000-$3FFFFF`; read-only, served from the already embedded owned
-cartridge region) and work RAM (`$E00000-$FFFFFF`, 64 KiB mirrored). **Supported: ROM reads and work-RAM writes.** Every other
+cartridge region) and work RAM (`$E00000-$FFFFFF`, 64 KiB mirrored). **Supported: ROM reads, work-RAM writes and, since
+[ADR 0416](../decisions/0416-genesis-sprite-mask-hv-latch-ram-mirrors-and-psg-bank.md), writes to the PSG port (`$C00011/13/15/17`).** Every other
 target is the typed stop `z80_bank_target_unsupported`: a work-RAM *read* (GPGX serves it, ARES states "the APU can write to CPU RAM,
 but it cannot read from CPU RAM": the two references disagree, so it is open fact U3), any Z80 access to its own RAM through the
 window (`$A00000-$A0FFFF`), reads past the end of the embedded image, and everything else (hardware: open bus / contention).

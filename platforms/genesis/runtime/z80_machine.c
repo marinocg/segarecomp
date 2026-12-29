@@ -110,6 +110,11 @@ static void z80_view_write(void *context, uint16_t address, uint8_t value, uint6
     } else if (target >= BANK_WORK_RAM) {
       machine->runtime->work_ram[target & 0xFFFFU] = value;
       return;
+    } else if (segarecomp_genesis_psg_port_contains(target)) {  /* ADR 0416: the 68000's PSG port through the bank window */
+      if (genesis_psg_port_write(machine->runtime, value, access_master_ticks(machine))) {
+        ++machine->count_psg_writes;
+        return;
+      }
     }
   }
   latch_stop(machine, GENESIS_DIAG_Z80_BANK_TARGET_UNSUPPORTED);
