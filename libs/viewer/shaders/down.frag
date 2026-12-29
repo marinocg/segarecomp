@@ -7,8 +7,9 @@ IMAGE(0) sampler2D image;
 UNIFORMS(0) Step { vec4 way; };   // source texel; z: 1 = the first step
 layout(location = 0) out vec4 target;
 vec3 take(vec2 o) {
-  vec3 c = min(texture(image, at + o * way.xy).rgb, vec3(24.0));
-  if (way.z > 0.0) { float l = max(c.r, max(c.g, c.b)); c *= max(l - 0.95, 0.0) / max(l, 1e-4); c /= 1.0 + 0.12 * l; }
+  vec4 s = texture(image, at + o * way.xy);
+  vec3 c = min(s.rgb, vec3(24.0));
+  if (way.z > 0.0) { float l = max(c.r, max(c.g, c.b)); c *= max(l - 0.95, 0.0) / max(l, 1e-4); c *= clamp(2.0 - s.a, 0.0, 1.0) / (1.0 + 0.12 * l); }
   return c;
 }
 void main() {

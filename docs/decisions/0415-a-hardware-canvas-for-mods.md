@@ -31,7 +31,9 @@ trial drew such a picture in software into an overlay. It worked at a low resolu
 10. **A bundled renderer with one style**: one sun with a shadow map in cascades, 16 lamps, ambient light from sky and ground, fog, a flat mirror, bloom, a tone curve. The shaders are compiled ahead
     to SPIR-V and Metal text by `tools/canvas_shaders.py` and checked in; a build needs no shader compiler.
 11. **No graphics processor, no fault.** The program shows the game's own picture and the menu says why. A software Vulkan is not used by itself, because it would be too slow to play.
-12. **In a mod set one member draws.** The first member with the capability has the canvas; it is the one that leads the presentation.
+12. **A mod can bring its own sky.** What it draws with `SKY` goes with the camera, stands behind everything and is shown in the very colours it was given: no sun, fog, bloom or tone curve. Painted skies
+    and backdrops need that; the built-in sky is a gradient with clouds.
+13. **In a mod set one member draws.** The first member with the capability has the canvas; it is the one that leads the presentation.
 
 ## Consequences
 

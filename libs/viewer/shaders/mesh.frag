@@ -39,7 +39,20 @@ float sunlight(vec3 p, vec3 n) {
   return mix(s, 1.0, fade);
 }
 
+// What the last step's tone curve (final.frag) turns into this colour, short of white
+vec3 before_film(vec3 y) {
+  y = min(y, vec3(0.97));
+  vec3 a = 2.51 - 2.43 * y, b = 0.03 - 0.59 * y;
+  return (sqrt(b * b + 4.0 * a * 0.14 * y) - b) / (2.0 * a) / 0.72;
+}
+
 void main() {
+  if ((draw.x & F_SKY) != 0u) {   // shown as it was given; 2 keeps it out of the bloom
+    vec4 c = vec4(color.rgb * (1.0 + max(looks.x, 0.0)), color.a) * vec4(pow(texture(image, uv).rgb, vec3(2.2)), texture(image, uv).a);
+    if ((draw.x & F_CUTOUT) != 0u && c.a < 0.5) discard;
+    target = vec4(before_film(c.rgb), (draw.x & F_BLEND) != 0u ? c.a : 2.0);
+    return;
+  }
   if (shade.w > 0.0 && place.y < up.w) discard;
   vec4 texel = texture(image, uv);
   vec4 base = vec4(color.rgb * pow(texel.rgb, vec3(2.2)), color.a * texel.a);

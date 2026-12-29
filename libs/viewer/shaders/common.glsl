@@ -14,6 +14,7 @@
 #define F_CUTOUT 64u
 #define F_BILLBOARD 128u
 #define F_MIRROR 256u
+#define F_SKY 512u
 
 // Scene in sv_canvas.c. Colours are linear here.
 #define SCENE \

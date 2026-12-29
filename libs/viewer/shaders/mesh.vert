@@ -28,11 +28,13 @@ void main() {
     place = vec3(row_x.w, row_y.w, row_z.w) + right.xyz * position.x * across + up.xyz * position.y * tall;
     n = -forward.xyz;
   }
+  if ((draw.x & F_SKY) != 0u) place = eye.xyz + vec3(dot(a, position), dot(b, position), dot(c, position));   // around the camera, wherever it is
   out_place = place;
   out_normal = n;
   out_uv = uv;
   out_color = vec4(pow(color.rgb * max(tint.rgb, 0.0), vec3(2.2)), color.a * tint.a);
   out_looks = looks.xy;
   gl_Position = (draw.y == 0u ? view_projection : shadow[draw.y - 1u]) * vec4(place, 1.0);
+  if ((draw.x & F_SKY) != 0u) gl_Position.z = gl_Position.w * 0.999995;   // behind everything
   if (draw.y != 0u) gl_Position.z = max(gl_Position.z, 0.0);   // what stands before the light's box still throws a shadow into it
 }

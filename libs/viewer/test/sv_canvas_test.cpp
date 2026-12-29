@@ -153,7 +153,7 @@ static void recorder() {
       {"an option with nine choices", "range", [&](const auto &c) { c.option(2, "Nine", "1\n2\n3\n4\n5\n6\n7\n8\n9", 0); }},
       {"an option with an unprintable name", "range", [&](const auto &c) { c.option(2, "Bad\x01", "a\nb", 0); }},
       {"an anchor there is not", "range", [&](const auto &c) { c.text(0, 0, 8, 3, 0, "x", 1); }},
-      {"unknown draw flags", "range", [&](const auto &c) { const auto i = at(0, 0, 0, 1, 1, 1, 1, 1, 1); c.draw(1, 0, 512, &i, 1); }},
+      {"unknown draw flags", "range", [&](const auto &c) { const auto i = at(0, 0, 0, 1, 1, 1, 1, 1, 1); c.draw(1, 0, 1024, &i, 1); }},
   };
   for (const Bad &b : bad) {
     fresh();
@@ -230,6 +230,12 @@ static int renderer(const char *folder) {
     check(sky[2] > sky[0] && sky[2] > 120, "the sky is blue");
     check(red[0] > red[1] * 2 && red[0] > 80, "the red box is red, where the camera sees it");
     check(game_px[0] > 200 && game_px[2] < 60, "the game's own picture is on its quad"); }
+  frame([](const auto &c) { scene(c, 0, false); const auto dome = at(50, 90, 0, 2, 2, 2, 0.80F, 0.35F, 0.15F); c.draw(1, 0, SEGA_MOD_CANVAS_SKY | SEGA_MOD_CANVAS_DOUBLE_SIDED, &dome, 1); });
+  { const Picture own = shoot("own-sky");
+    const std::uint8_t *sky = own.at(0.5F, 0.12F);
+    check(std::abs(sky[0] - 204) < 14 && std::abs(sky[1] - 89) < 14 && std::abs(sky[2] - 38) < 18, "a sky of the mod's has the colour it was given, wherever it is put");
+    check(difference(first, own) > 5 && std::abs(own.at(0.33F, 0.52F)[0] - first.at(0.33F, 0.52F)[0]) < 12, "and stands behind everything"); }
+  frame([](const auto &c) { scene(c, 0, false); });
   look.shadows = 0;
   check(difference(first, shoot("no-shadows")) > 0.05, "shadows show");
   look.shadows = 2; look.reflections = 0;

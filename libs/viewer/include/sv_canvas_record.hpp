@@ -198,7 +198,7 @@ inline int api_draw(std::uint32_t mesh, std::uint32_t texture, std::uint32_t fla
   if (const int g = gate(); g != SEGA_MOD_OK) return g;
   State &s = state();
   const bool textured = texture == 0U || texture == SEGA_MOD_CANVAS_GAME || (texture <= SEGA_MOD_CANVAS_TEXTURES && s.store.texture[texture].revision != 0U);
-  if (mesh == 0U || mesh > SEGA_MOD_CANVAS_MESHES || s.store.mesh[mesh].revision == 0U || !textured || (flags & ~511U) != 0U || (n != 0U && in == nullptr)) return range();
+  if (mesh == 0U || mesh > SEGA_MOD_CANVAS_MESHES || s.store.mesh[mesh].revision == 0U || !textured || (flags & ~1023U) != 0U || (n != 0U && in == nullptr)) return range();
   if (n == 0U) return SEGA_MOD_OK;
   if (s.staged.draws.size() >= SEGA_MOD_CANVAS_DRAWS || n > SEGA_MOD_CANVAS_INSTANCES - s.staged.instances.size()) return budget();
   static_assert(sizeof(SegaModCanvasInstance) == 80U && sizeof(SegaModCanvasVertex) == 36U);

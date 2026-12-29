@@ -456,7 +456,7 @@ static int gather(SvCanvas *c, const SvCanvasStore *store, const SvCanvasLook *l
       const uint32_t first = c->chosen_count;
       uint32_t i;
       if (clear != turn || !sv_canvas_applies(draw->when, look) || c->held[draw->mesh].indices.buffer == NULL) continue;
-      if (pass <= WIDE && (clear || (draw->flags & SEGA_MOD_CANVAS_NO_SHADOW) != 0U)) continue;
+      if (pass <= WIDE && (clear || (draw->flags & (SEGA_MOD_CANVAS_NO_SHADOW | SEGA_MOD_CANVAS_SKY)) != 0U)) continue;
       if (pass == BOUNCE && (draw->flags & SEGA_MOD_CANVAS_MIRROR) != 0U) continue;
       if (!room((void **)&c->chosen, &c->chosen_room, first + draw->count, sizeof *c->chosen)) return 0;
       for (i = draw->first; i < draw->first + draw->count; ++i) {
@@ -466,12 +466,13 @@ static int gather(SvCanvas *c, const SvCanvasStore *store, const SvCanvasLook *l
         const Vec at = {t[0] * m.x + t[1] * m.y + t[2] * m.z + t[3], t[4] * m.x + t[5] * m.y + t[6] * m.z + t[7], t[8] * m.x + t[9] * m.y + t[10] * m.z + t[11]};
         const float sx = t[0] * t[0] + t[4] * t[4] + t[8] * t[8], sy = t[1] * t[1] + t[5] * t[5] + t[9] * t[9], sz = t[2] * t[2] + t[6] * t[6] + t[10] * t[10];
         const float reach = mesh->radius * sqrtf(fmaxf(sx, fmaxf(sy, sz))) + ((draw->flags & SEGA_MOD_CANVAS_BILLBOARD) != 0U ? sqrtf(dot(m, m) * fmaxf(sx, sy)) * 2.0f : 0.0f);
+        const int above = (draw->flags & SEGA_MOD_CANVAS_SKY) != 0U;
         int seen = in->color[3] > 0.0f || !clear;
-        for (k = 0; k < 6 && seen; ++k) {
+        for (k = 0; k < 6 && seen && !above; ++k) {
           if (pass <= WIDE && k == 4) continue;   /* what stands before the light's box still throws a shadow into it */
           seen = side[k][0] * at.x + side[k][1] * at.y + side[k][2] * at.z + side[k][3] >= -reach;
         }
-        if (pass == BOUNCE && at.y + reach < mirror) seen = 0;
+        if (pass == BOUNCE && !above && at.y + reach < mirror) seen = 0;
         if (seen) c->chosen[c->chosen_count++] = *in;
       }
       if (c->chosen_count == first) continue;

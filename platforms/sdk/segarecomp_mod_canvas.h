@@ -58,6 +58,7 @@ typedef struct SegaModCanvasInstance {
 #define SEGA_MOD_CANVAS_CUTOUT 64U        /* texels less than half opaque are holes */
 #define SEGA_MOD_CANVAS_BILLBOARD 128U    /* always faces the camera (the transform gives place and size) */
 #define SEGA_MOD_CANVAS_MIRROR 256U       /* a flat reflecting surface at the environment's mirror_height (wet road, water) */
+#define SEGA_MOD_CANVAS_SKY 512U          /* the mod's own sky: goes with the camera, stands behind everything (a radius of 1 is enough), knows no sun, fog, shadow or bloom, and is shown in the very colours given */
 
 typedef struct SegaModCanvasCamera {
   float eye[3], target[3], up[3];
