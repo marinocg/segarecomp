@@ -8,7 +8,7 @@ namespace segarecomp::mod {
 
 namespace {
 constexpr std::uint64_t kGenesisWorkRamBytes = 65536;
-constexpr std::uint64_t kRomBudgetBytes = 4096;   // ADR 0321: sum of one revision's m68k.rom read ranges
+constexpr std::uint64_t kRomBudgetBytes = 32768;  // ADR 0321 (raised, see its amendment): sum of one revision's m68k.rom read ranges
 constexpr std::uint64_t kSmsWorkRamBytes = 8192, kSmsCartRamBytes = 32768;
 constexpr std::uint64_t kSmsRomBudgetBytes = 32768;   // ADR 0357: sum of one revision's z80.rom read ranges (a generic bound: two 16 KiB banks)
 // ADR 0329: the Sega CD spaces a mod may declare (mod-platform-adapters.md section 3.3); only main work RAM is writable.

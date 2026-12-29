@@ -134,7 +134,7 @@ and textures are not part of a saved state: `revision_of` is 0 for what the host
 
 `memory.read.m68k.rom` (capability id 7, the existing memory-read id; no header, struct, enum or minor change) lets a native provider read bytes of the machine's EFFECTIVE cartridge image through `host->read(SEGA_GEN_SPACE_M68K_ROM, offset, width, &value)`.
 `offset` is a byte offset into the effective image of the declared revision (never a CPU address, never bank-dependent). Only `[[memory]]` ranges with `space = "m68k.rom"`, `access = "read"` and a named `revision` exist (`E_MEMORY_ACCESS`,
-`E_MEMORY_REVISION`, empty `E_MEMORY_RANGE`); the ranges of one revision total at most 4096 bytes (`E_MEMORY_ROM_BUDGET`) and, with the work-RAM ranges, at most 16. The build materialises exactly those bytes from the effective image into the
+`E_MEMORY_REVISION`, empty `E_MEMORY_RANGE`); the ranges of one revision total at most 32768 bytes (`E_MEMORY_ROM_BUDGET`) and, with the work-RAM ranges, at most 16. The build materialises exactly those bytes from the effective image into the
 locally generated program (a range past the image is `E_MEMORY_RANGE` at build); the runtime never holds the image. Reads are legal in `render` only, width 1/2/4 big-endian, even offsets for width 2/4, inside ONE declared range, at most 4096
 reads and 8192 bytes per callback. Check order: capability, phase, width, alignment, range, budget (`E_CAPABILITY`, `E_PHASE`, `E_RANGE`, `E_ALIGNMENT`, `E_RANGE`, `E_BUDGET`); every violation faults the callback. `host->write` to the ROM space stays
 `E_READONLY`. A host that does not list the capability refuses the package at the reader (`E_CAPABILITY_UNKNOWN`/`E_CAPABILITY_UNSUPPORTED`).

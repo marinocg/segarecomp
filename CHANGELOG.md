@@ -10,6 +10,7 @@ Releases are published on the [Releases](../../releases) page. This file records
   mode. **Video & Display > Mod Picture Options** has the mod's own options, presets, resolution, anti-aliasing, shadows, reflections, detail, glow, field of view and colours, saved for each game. Smooth
   Motion works on it. It needs Vulkan or Metal; without, the game's own picture is shown. Only a software Vulkan was tested so far. Guide: [canvas mods](docs/product/canvas-mods.md).
 * **Native ABI 2 minor 9** adds the header `segarecomp_mod_canvas.h`. Older mods build and run unchanged.
+* A Genesis mod may declare up to 32768 bytes of cartridge data to read (`m68k.rom`), as on the Master System; it was 4096 (ADR 0321).
 
 ## v0.14.0 (2026-12-28)
 
