@@ -65,6 +65,7 @@ static inline int genesis_function_hook_step(GenesisRuntime *runtime, const Gene
       const GenesisHookFrame done = *frame;
       --hooks->depth;
       if (hooks->leave != 0) hooks->leave(hooks->ctx, runtime, done.site, done.entry_sp);
+      genesis_runtime_unquiet(runtime); /* ADR 0417 */
       continue;
     }
     if (runtime->a[7] > frame->entry_sp + 4U) {   /* unwound without returning through the original address */
@@ -94,6 +95,7 @@ static inline int genesis_function_hook_step(GenesisRuntime *runtime, const Gene
       if (hooks->skipped != 0) hooks->skipped(hooks->ctx, runtime, stale, 1U);
     }
     if ((site->mode & GENESIS_HOOK_MODE_AFTER) != 0U && hooks->depth >= GENESIS_HOOK_FRAMES_MAX) { ++hooks->overflowed; if (hooks->skipped != 0) hooks->skipped(hooks->ctx, runtime, site, 3U); return 0; }   /* skipped as a whole: no entry callback without its exit */
+    genesis_runtime_unquiet(runtime); /* ADR 0417: a callback may change anything */
     if ((site->mode & GENESIS_HOOK_MODE_BEFORE) != 0U && hooks->enter != 0) (void)hooks->enter(hooks->ctx, runtime, site, runtime->a[7]);
     if ((site->mode & GENESIS_HOOK_MODE_REPLACE) != 0U && hooks->enter != 0) {
       const uint32_t entry_sp = runtime->a[7];

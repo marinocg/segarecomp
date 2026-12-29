@@ -2395,9 +2395,11 @@ std::string emit_immutable_rom_aot_core(const FrontendAnalysis::ImmutableRomAotE
   }
   // SEG-127-T005: the terminal retirement of an entry returns the retired transfer on every path, so the former
   // `if (retired...) return retired; return retired;` scaffolding was a no-op: return the call directly (smaller C, no struct copy).
-  out << "  return " << retire_call_open(address, entry.decoded.provenance.length.value, entry.operation.kind);
-  out << *cycle_expression;
-  out << ", runtime->pc);\n";
+  if (g_execution_history_hooks)
+    out << "  return " << retire_call_open(address, entry.decoded.provenance.length.value, entry.operation.kind) << *cycle_expression
+        << ", runtime->pc);\n";
+  else  // ADR 0417: the same retirement, answered without the call when nothing can happen at this boundary
+    out << "  return genesis_runtime_retire_and_continue(runtime, " << *cycle_expression << ");\n";
   return out.str();
 }
 
@@ -6246,7 +6248,8 @@ std::string emit_m68k_general_startup_runtime_c_to(std::ostream &out, std::strin
       default:
         return "/* translation rejected: C4 prefix lacks retained resolver fact */\n";
       }
-      out << "    { const uint32_t m68k_retirement_pc = runtime->pc; GenesisControlTransfer retired = "
+      out << "    " << (g_execution_history_hooks ? std::string() : "if (!genesis_runtime_retire_quiet(runtime, " + *retirement_cycles + ")) ")
+          << "{ const uint32_t m68k_retirement_pc = runtime->pc; GenesisControlTransfer retired = "
           << retire_call_open(provenance.source.address.value, provenance.length.value, found->second->kind);
       out << *retirement_cycles;
       out << ", runtime->pc); if (retired.kind != GENESIS_CONTINUE_AT_PC || retired.next_pc != m68k_retirement_pc) return retired; }\n  }\n";
@@ -6255,13 +6258,10 @@ std::string emit_m68k_general_startup_runtime_c_to(std::ostream &out, std::strin
       out << "}\n";
       continue;
     }
-    out << "  GenesisControlTransfer transfer = {0};\n";
     for (const auto reached_address : reached_frontier_addresses)
       out << "  if (runtime->pc == UINT32_C(" << hex(reached_address, 8) << ")) return genesis_frontier_stop_"
           << frontier_stop_names.at(reached_address) << "(runtime);\n";
-    out << "  transfer.kind = GENESIS_CONTINUE_AT_PC;\n"
-        << "  transfer.next_pc = runtime->pc;\n"
-        << "  return transfer;\n}\n";
+    out << "  return genesis_continue_at_pc(runtime);\n}\n";
   }
   // SEG-007-T246: supply the SAME already-computed whole-program
   // `runtime_return_target_set` (built above, ADR-0011 Decision §1) that
@@ -6824,7 +6824,7 @@ std::string emit_m68k_function_hook_wrapper(const M68kFunctionHookPlan &plan, co
       << "static const uint32_t genesis_hook_continuations[] = { " << continuations.str() << " };\n"
       << "static const GenesisHookSiteInfo genesis_hook_sites[] = {\n" << table.str() << "};\n"
       << "static GenesisControlTransfer genesis_dispatch(GenesisRuntime *runtime) {\n"
-      << "  GenesisControlTransfer hooked = {0};\n"
+      << "  GenesisControlTransfer hooked; /* written by the hook step when it returns nonzero */\n"
       << "  if (genesis_function_hook_step(runtime, genesis_hook_sites, sizeof genesis_hook_sites / sizeof genesis_hook_sites[0], genesis_hook_continuations, &hooked) != 0) return hooked;\n"
       << "  return genesis_dispatch_unhooked(runtime);\n}\n\n"
       // SEG-138-T012: the one exported view of the const site table; the scheduled-mod seam of the built program reads it to cross-check its bindings and to save/restore call frames by site index.

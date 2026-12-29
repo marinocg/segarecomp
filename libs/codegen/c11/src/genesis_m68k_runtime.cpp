@@ -1,7 +1,6 @@
 // Genesis runtime-routed C11 protocol text used by the generic M68k lowering seam
 // (M68kRuntimeCEmitter). The lowering owns MC68000 semantics; this wrapper owns the Genesis
-// routed-access / stop / provenance ABI spelling. Output is byte-identical to the text the
-// lowering emitted before SEG-018-T004 moved ownership.
+// routed-access / stop / provenance ABI spelling (ADR 0417: with the inline answer for plain memory in front of it).
 #include "segarecomp/codegen/c11/genesis_frontend.hpp"
 
 #include <iomanip>
@@ -14,6 +13,16 @@ namespace {
 std::string stack_route_open(const M68kMemoryEmissionContext &ctx, const char *bus_kind) {
   if (!ctx.execution_history_hooks) return "genesis_route_access(" + std::string(ctx.runtime_object) + ", ";
   return "genesis_route_access_bus(" + std::string(ctx.runtime_object) + ", " + bus_kind + ", ";
+}
+
+// ADR 0417: plain work RAM and cartridge reads are answered inline (genesis_direct_read / genesis_direct_write in runtime.h);
+// only what they leave alone declares a stop record and makes the routed call. A build that records its execution history
+// keeps the one routed call, so every access is still recorded there.
+std::string direct_access_open(const M68kMemoryEmissionContext &ctx, bool write, std::string_view address, unsigned bytes,
+                               std::string_view value) {
+  if (ctx.execution_history_hooks) return "{ ";
+  return "if (!" + std::string(write ? "genesis_direct_write(" : "genesis_direct_read(") + std::string(ctx.runtime_object) + ", " +
+         std::string(address) + ", " + std::to_string(bytes) + "U, " + (write ? "" : "&") + std::string(value) + ")) { ";
 }
 }  // namespace
 
@@ -75,13 +84,14 @@ class GenesisM68kRuntimeCEmitter final : public M68kRuntimeCEmitter {
                                          std::string_view routed_addr, std::string_view value, std::string_view stop,
                                          M68kMemoryAccessWidth size) {
     std::ostringstream out;
-    out << "uint32_t " << value << " = UINT32_C(0); GenesisRuntimeStop " << stop << " = {0}; if "
+    out << "uint32_t " << value << " = UINT32_C(0); " << direct_access_open(ctx, false, routed_addr, static_cast<unsigned>(size), value)
+        << "GenesisRuntimeStop " << stop << " = {0}; if "
         << "(" << entry << "(" << ctx.runtime_object << ", " << routed_addr << ", "
         << m68k_genesis_access_width(size) << ", GENESIS_ACCESS_READ, &" << value << ", &" << stop
         << ") != GENESIS_ACCESS_OK) ";
     if (const auto factored = factored_route_failure(ctx, stop, routed_addr, m68k_genesis_access_width(size),
                                                      "GENESIS_ACCESS_READ"); !factored.empty()) {
-      out << factored << "\n";
+      out << factored << " }\n";
       return out.str();
     }
     out << "{ " << stop << ".provenance.has_instruction_provenance = 1U; "
@@ -91,20 +101,22 @@ class GenesisM68kRuntimeCEmitter final : public M68kRuntimeCEmitter {
          << "; " << stop << ".provenance.access_direction = GENESIS_ACCESS_READ; "
          << ctx.runtime_provenance_helper << "(&" << stop << ", " << ctx.runtime_source
          << "); { GenesisControlTransfer transfer = {0}; "
-        << "transfer.kind = GENESIS_STOP; transfer.stop = " << stop << "; return transfer; } }\n";
+        << "transfer.kind = GENESIS_STOP; transfer.stop = " << stop << "; return transfer; } } }\n";
     return out.str();
   }
 
   std::string routed_write(const M68kMemoryEmissionContext &ctx, std::string_view routed_addr, std::string_view stop,
                            M68kMemoryAccessWidth size, std::string_view value) const override {
     std::ostringstream out;
-    out << "uint32_t m68k_routed_value = (" << value << "); GenesisRuntimeStop " << stop << " = {0}; if "
+    out << "uint32_t m68k_routed_value = (" << value << "); "
+        << direct_access_open(ctx, true, routed_addr, static_cast<unsigned>(size), "m68k_routed_value") << "GenesisRuntimeStop " << stop
+        << " = {0}; if "
         << "(genesis_route_access(" << ctx.runtime_object << ", " << routed_addr << ", "
         << m68k_genesis_access_width(size) << ", GENESIS_ACCESS_WRITE, &m68k_routed_value, &" << stop
         << ") != GENESIS_ACCESS_OK) ";
     if (const auto factored = factored_route_failure(ctx, stop, routed_addr, m68k_genesis_access_width(size),
                                                      "GENESIS_ACCESS_WRITE"); !factored.empty()) {
-      out << factored;
+      out << factored << " }";
       return out.str();
     }
     out << "{ " << stop << ".provenance.has_instruction_provenance = 1U; "
@@ -114,13 +126,13 @@ class GenesisM68kRuntimeCEmitter final : public M68kRuntimeCEmitter {
          << "; " << stop << ".provenance.access_direction = GENESIS_ACCESS_WRITE; "
          << ctx.runtime_provenance_helper << "(&" << stop << ", " << ctx.runtime_source
          << "); { GenesisControlTransfer transfer = {0}; "
-        << "transfer.kind = GENESIS_STOP; transfer.stop = " << stop << "; return transfer; } }";
+        << "transfer.kind = GENESIS_STOP; transfer.stop = " << stop << "; return transfer; } } }";
     return out.str();
   }
 
   std::string return_pop_guard(const M68kMemoryEmissionContext &ctx, std::string_view a7) const override {
     std::ostringstream out;
-          out << "{ uint32_t m68k_observed_return = UINT32_C(0); GenesisRuntimeStop m68k_route_stop = {0}; "
+          out << "{ uint32_t m68k_observed_return = UINT32_C(0); "
                  << "if ((" << a7 << " & 1U) != 0U) return genesis_static_stop(GENESIS_STOP_UNSUPPORTED_MEMORY_REGION, GENESIS_DIAG_INVALID_STACK_ALIGNMENT, "
                    << ctx.runtime_source << ", 1U, " << a7 << ", GENESIS_ACCESS_LONG, GENESIS_ACCESS_READ); "
                   << "const uint32_t m68k_stack_bus = " << a7 << " & UINT32_C(0x00FFFFFF); "
@@ -128,18 +140,19 @@ class GenesisM68kRuntimeCEmitter final : public M68kRuntimeCEmitter {
                   << ") || m68k_stack_bus > UINT32_C(0x" << hex(ctx.linear_memory_end - 4U, 8)
                   << ")) return genesis_static_stop(GENESIS_STOP_UNSUPPORTED_MEMORY_REGION, GENESIS_DIAG_INVALID_STACK_RANGE, "
                   << ctx.runtime_source << ", 1U, m68k_stack_bus, GENESIS_ACCESS_LONG, GENESIS_ACCESS_READ); "
+                  << direct_access_open(ctx, false, "m68k_stack_bus", 4U, "m68k_observed_return") << "GenesisRuntimeStop m68k_route_stop = {0}; "
                   << "if (" << stack_route_open(ctx, "GENESIS_BUS_STACK_READ") << "m68k_stack_bus"
                  << ", GENESIS_ACCESS_LONG, GENESIS_ACCESS_READ, &m68k_observed_return, &m68k_route_stop) != GENESIS_ACCESS_OK) ";
            if (const auto factored = factored_route_failure(ctx, "m68k_route_stop", "m68k_stack_bus", "GENESIS_ACCESS_LONG",
                                                            "GENESIS_ACCESS_READ"); !factored.empty())
-            out << factored << " if (";
+            out << factored << " } if (";
           else
             out << "{ "
                  << "m68k_route_stop.provenance.has_instruction_provenance = 1U; m68k_route_stop.provenance.instruction = *"
                  << ctx.runtime_source << "; m68k_route_stop.provenance.has_access = 1U; m68k_route_stop.provenance.access_address = "
                   << "m68k_stack_bus; m68k_route_stop.provenance.access_width = GENESIS_ACCESS_LONG; m68k_route_stop.provenance.access_direction = GENESIS_ACCESS_READ; "
                  << ctx.runtime_provenance_helper << "(&m68k_route_stop, " << ctx.runtime_source
-                 << "); { GenesisControlTransfer transfer = {0}; transfer.kind = GENESIS_STOP; transfer.stop = m68k_route_stop; return transfer; } } if (";
+                 << "); { GenesisControlTransfer transfer = {0}; transfer.kind = GENESIS_STOP; transfer.stop = m68k_route_stop; return transfer; } } } if (";
           if (ctx.return_target_is_computed_jump && !ctx.compiled_entry_lookup_symbol.empty()) {
             // ADR 0048: push-then-RTS computed jump; the popped value must be a final compiled identity.
             out << ctx.compiled_entry_lookup_symbol << "(m68k_observed_return) == NULL";
@@ -168,7 +181,7 @@ class GenesisM68kRuntimeCEmitter final : public M68kRuntimeCEmitter {
     std::ostringstream out;
     if (expanded) {
           out << "  { uint32_t m68k_continuation = UINT32_C(0x" << hex(ctx.continuation, 8)
-                 << "); GenesisRuntimeStop m68k_route_stop = {0};\n"
+                 << ");\n"
                  << "    if ((" << a7 << " & 1U) != 0U) return genesis_static_stop(GENESIS_STOP_UNSUPPORTED_MEMORY_REGION, GENESIS_DIAG_INVALID_STACK_ALIGNMENT, "
                  << ctx.runtime_source << ", 0U, UINT32_C(0), GENESIS_ACCESS_LONG, GENESIS_ACCESS_WRITE);\n"
                   // The 32-bit A7 register wraps (SP=0 pushes to 0xFFFFFFFC, whose 24-bit bus address is the top of work RAM:
@@ -180,11 +193,12 @@ class GenesisM68kRuntimeCEmitter final : public M68kRuntimeCEmitter {
                   << ") || m68k_stack_bus > UINT32_C(0x" << hex(ctx.linear_memory_end - 4U, 8)
                   << ")) return genesis_static_stop(GENESIS_STOP_UNSUPPORTED_MEMORY_REGION, GENESIS_DIAG_INVALID_STACK_RANGE, "
                   << ctx.runtime_source << ", 0U, UINT32_C(0), GENESIS_ACCESS_LONG, GENESIS_ACCESS_WRITE);\n"
-                  << "      if (" << stack_route_open(ctx, "GENESIS_BUS_STACK_WRITE")
+                  << "      " << direct_access_open(ctx, true, "m68k_stack_bus", 4U, "m68k_continuation") << "GenesisRuntimeStop m68k_route_stop = {0}; if ("
+                  << stack_route_open(ctx, "GENESIS_BUS_STACK_WRITE")
                   << "m68k_stack_bus, GENESIS_ACCESS_LONG, GENESIS_ACCESS_WRITE, &m68k_continuation, &m68k_route_stop) != GENESIS_ACCESS_OK) ";
        if (const auto factored = factored_route_failure(ctx, "m68k_route_stop", "m68k_stack_bus", "GENESIS_ACCESS_LONG",
                                                        "GENESIS_ACCESS_WRITE"); !factored.empty()) {
-        out << factored << "\n";
+        out << factored << " }\n";
         return out.str();
       }
       out << "{\n"
@@ -193,10 +207,10 @@ class GenesisM68kRuntimeCEmitter final : public M68kRuntimeCEmitter {
                   << "; m68k_route_stop.provenance.has_access = 1U; m68k_route_stop.provenance.access_address = m68k_stack_bus; m68k_route_stop.provenance.access_width = GENESIS_ACCESS_LONG; m68k_route_stop.provenance.access_direction = GENESIS_ACCESS_WRITE;\n"
                  << "        " << ctx.runtime_provenance_helper << "(&m68k_route_stop, " << ctx.runtime_source << ");\n"
                  << "        { GenesisControlTransfer transfer = {0}; transfer.kind = GENESIS_STOP; transfer.stop = m68k_route_stop; return transfer; }\n"
-                 << "      }\n";
+                 << "      } }\n";
     } else {
                 out << "{ uint32_t m68k_continuation = UINT32_C(0x"
-                       << hex(ctx.continuation, 8) << "); GenesisRuntimeStop m68k_route_stop = {0}; "
+                       << hex(ctx.continuation, 8) << "); "
                        << "if ((" << a7 << " & 1U) != 0U) return genesis_static_stop(GENESIS_STOP_UNSUPPORTED_MEMORY_REGION, GENESIS_DIAG_INVALID_STACK_ALIGNMENT, "
                        << ctx.runtime_source << ", 0U, UINT32_C(0), GENESIS_ACCESS_LONG, GENESIS_ACCESS_WRITE); "
                         << "{ const uint32_t m68k_new_a7 = " << a7 << " - UINT32_C(4); "
@@ -205,17 +219,18 @@ class GenesisM68kRuntimeCEmitter final : public M68kRuntimeCEmitter {
                         << ") || m68k_stack_bus > UINT32_C(0x" << hex(ctx.linear_memory_end - 4U, 8)
                         << ")) return genesis_static_stop(GENESIS_STOP_UNSUPPORTED_MEMORY_REGION, GENESIS_DIAG_INVALID_STACK_RANGE, "
                         << ctx.runtime_source << ", 0U, UINT32_C(0), GENESIS_ACCESS_LONG, GENESIS_ACCESS_WRITE); "
+                        << direct_access_open(ctx, true, "m68k_stack_bus", 4U, "m68k_continuation") << "GenesisRuntimeStop m68k_route_stop = {0}; "
                         << "if (" << stack_route_open(ctx, "GENESIS_BUS_STACK_WRITE") << "m68k_stack_bus, GENESIS_ACCESS_LONG, GENESIS_ACCESS_WRITE, &m68k_continuation, &m68k_route_stop) != GENESIS_ACCESS_OK) ";
        if (const auto factored = factored_route_failure(ctx, "m68k_route_stop", "m68k_stack_bus", "GENESIS_ACCESS_LONG",
                                                        "GENESIS_ACCESS_WRITE"); !factored.empty()) {
-        out << factored << " ";
+        out << factored << " } ";
         return out.str();
       }
       out << "{ "
                        << "m68k_route_stop.provenance.has_instruction_provenance = 1U; m68k_route_stop.provenance.instruction = *"
                         << ctx.runtime_source << "; m68k_route_stop.provenance.has_access = 1U; m68k_route_stop.provenance.access_address = m68k_stack_bus; m68k_route_stop.provenance.access_width = GENESIS_ACCESS_LONG; m68k_route_stop.provenance.access_direction = GENESIS_ACCESS_WRITE; "
                        << ctx.runtime_provenance_helper << "(&m68k_route_stop, " << ctx.runtime_source
-                       << "); { GenesisControlTransfer transfer = {0}; transfer.kind = GENESIS_STOP; transfer.stop = m68k_route_stop; return transfer; } } ";
+                       << "); { GenesisControlTransfer transfer = {0}; transfer.kind = GENESIS_STOP; transfer.stop = m68k_route_stop; return transfer; } } } ";
     }
     return out.str();
   }

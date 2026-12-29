@@ -141,6 +141,13 @@ uint16_t genesis_snapshot_machine_flags(const GenesisSnapshotMachine *machine);
 GenesisSnapshotStatus genesis_snapshot_capture(const GenesisSnapshotMachine *machine, const GenesisSnapshotIdentity *identity,
                                                const GenesisSnapshotThumbnail *thumbnail, GenesisSnapshotBuffer *out);
 
+/* ADR 0417: the same snapshot in two steps, for a history that stays in memory and is mostly never read again: hashing a snapshot costs more than taking it. `capture_unsealed` leaves the
+ * digest zero (nothing accepts the bytes then), `inspect_unsealed` reads the header of such a buffer, and `seal` writes the digest: the result is what genesis_snapshot_capture returns. */
+GenesisSnapshotStatus genesis_snapshot_capture_unsealed(const GenesisSnapshotMachine *machine, const GenesisSnapshotIdentity *identity,
+                                                        const GenesisSnapshotThumbnail *thumbnail, GenesisSnapshotBuffer *out);
+GenesisSnapshotStatus genesis_snapshot_inspect_unsealed(const uint8_t *data, size_t size, GenesisSnapshotInfo *info);
+void genesis_snapshot_seal(GenesisSnapshotBuffer *buffer);
+
 /* Validates the container structure, bounds and SHA-256 and reports its header. Needs no machine; used to list slots and history. */
 GenesisSnapshotStatus genesis_snapshot_inspect(const uint8_t *data, size_t size, GenesisSnapshotInfo *info);
 

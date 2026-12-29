@@ -8,6 +8,11 @@
 #include "sv_internal.h"
 #include "sv_state_service.h"
 
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#define SV_HOST_SSE2 1
+#endif
+
 /* The settings store scancodes and buttons as plain ints (so sv_settings.c needs no SDL): pin them to the SDL3 values. */
 #define SV_PIN(a, b) typedef char sv_pin_##a[((int)(a) == (int)(b)) ? 1 : -1]
 SV_PIN(SV_KEY_A, SDL_SCANCODE_A); SV_PIN(SV_KEY_C, SDL_SCANCODE_C); SV_PIN(SV_KEY_I, SDL_SCANCODE_I); SV_PIN(SV_KEY_J, SDL_SCANCODE_J);
@@ -440,7 +445,7 @@ static void capture_parse(SvHost *h);
 static void ensure_texture(SvHost *h, int w, int hgt) {
   if (h->frame_tex != NULL && h->tex_w == w && h->tex_h == hgt) return;
   if (h->frame_tex != NULL) SDL_DestroyTexture(h->frame_tex);
-  h->frame_tex = SDL_CreateTexture(h->renderer, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STREAMING, w, hgt);
+  h->frame_tex = SDL_CreateTexture(h->renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, hgt);   /* the format of every renderer; pictures stay RGB24 and tex_row converts them */
   if (h->tex_creations != UINT32_MAX) h->tex_creations++;
   h->tex_w = w;
   h->tex_h = hgt;
@@ -516,9 +521,30 @@ static void volume_mirror(SvHost *h, const SDL_Rect *r, const void *px, int pitc
   if (!h->volume.have || h->volume.rgb == NULL) return;
   for (j = 0; j < hh; ++j) memcpy(h->volume.rgb + ((size_t)(y + j) * (size_t)h->tex_w + (size_t)x) * 3u, (const uint8_t *)px + (size_t)j * (size_t)pitch, (size_t)w * 3u);
 }
+/* `w` RGB24 pixels as ARGB8888 (ADR 0417): what SDL_UpdateTexture did, pixel by pixel, for an RGB24 texture, which no GPU renderer has. */
+static void tex_row(uint32_t *restrict out, const uint8_t *restrict rgb, int w) {
+  int x = 0;
+#ifdef SV_HOST_SSE2
+  const __m128i alpha = _mm_set1_epi32((int)0xFF000000u), green = _mm_set1_epi32(0xFF00), low = _mm_set1_epi32(0xFF);
+  for (; x + 6 <= w; x += 4) {   /* a load is 16 bytes: these four pixels and four bytes after them */
+    const __m128i in = _mm_loadu_si128((const __m128i *)(const void *)(rgb + (size_t)x * 3u));
+    const __m128i first = _mm_unpacklo_epi32(in, _mm_srli_si128(in, 3)), second = _mm_unpacklo_epi32(_mm_srli_si128(in, 6), _mm_srli_si128(in, 9));
+    const __m128i bgr = _mm_unpacklo_epi64(first, second);   /* four 32-bit words, blue in bits 23-16 */
+    const __m128i red = _mm_slli_epi32(_mm_and_si128(bgr, low), 16), blue = _mm_and_si128(_mm_srli_epi32(bgr, 16), low);
+    _mm_storeu_si128((__m128i *)(void *)(out + x), _mm_or_si128(_mm_or_si128(alpha, red), _mm_or_si128(_mm_and_si128(bgr, green), blue)));
+  }
+#endif
+  for (; x < w; ++x) out[x] = 0xFF000000u | (uint32_t)rgb[(size_t)x * 3u] << 16 | (uint32_t)rgb[(size_t)x * 3u + 1u] << 8 | rgb[(size_t)x * 3u + 2u];
+}
 static int tex_put(SvHost *h, const SDL_Rect *r, const void *px, int pitch) {
+  const int w = r != NULL ? r->w : h->tex_w, rows = r != NULL ? r->h : h->tex_h;
+  void *to = NULL;
+  int to_pitch = 0, j;
   volume_mirror(h, r, px, pitch);
-  return SDL_UpdateTexture(h->frame_tex, r, px, pitch) ? 1 : 0;
+  if (!SDL_LockTexture(h->frame_tex, r, &to, &to_pitch)) return 0;
+  for (j = 0; j < rows; ++j) tex_row((uint32_t *)(void *)((uint8_t *)to + (size_t)j * (size_t)to_pitch), (const uint8_t *)px + (size_t)j * (size_t)pitch, w);
+  SDL_UnlockTexture(h->frame_tex);
+  return 1;
 }
 
 /* The texture to show, and in `scaled` the crop `src` (NULL = everything) in its coordinates. */
@@ -1321,16 +1347,22 @@ static int apply_native_band(SvHost *h, const ExtView *v, int y0, int rows) {
   const int w = h->last_w;
   SDL_Rect r;
   void *px = NULL;
-  int pitch = 0, j;
+  int pitch = 0, j, x;
   r.x = v->left - v->vl; r.y = y0; r.w = v->vl + w + v->vr; r.h = rows;
   if (h->ext_side < r.x || h->ext_side + w > r.x + r.w) return 1;   /* unreachable for validated geometry: the centre lies inside the visible columns */
   if (!SDL_LockTexture(h->frame_tex, &r, &px, &pitch)) return 0;
   for (j = 0; j < rows; ++j) {
-    uint8_t *row = (uint8_t *)px + (size_t)j * (size_t)pitch;
-    memset(row, 0, (size_t)r.w * 3u);
-    memcpy(row + (size_t)(h->ext_side - r.x) * 3u, h->last_rgb + (size_t)(y0 + j) * (size_t)w * 3u, (size_t)w * 3u);
+    uint32_t *row = (uint32_t *)(void *)((uint8_t *)px + (size_t)j * (size_t)pitch);
+    const uint8_t *from = h->last_rgb + (size_t)(y0 + j) * (size_t)w * 3u;
+    const int at = h->ext_side - r.x;
+    for (x = 0; x < r.w; ++x) row[x] = 0xFF000000u;
+    tex_row(row + at, from, w);
+    if (h->volume.have && h->volume.rgb != NULL) {   /* what volume_mirror does for a picture that is one block */
+      uint8_t *kept = h->volume.rgb + ((size_t)(y0 + j) * (size_t)h->tex_w + (size_t)r.x) * 3u;
+      memset(kept, 0, (size_t)r.w * 3u);
+      memcpy(kept + (size_t)at * 3u, from, (size_t)w * 3u);
+    }
   }
-  volume_mirror(h, &r, px, pitch);
   SDL_UnlockTexture(h->frame_tex);
   return 1;
 }

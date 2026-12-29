@@ -157,7 +157,7 @@ static void deliver(GenesisMixer *mixer, GenesisMixerSource *s, int is_psg, uint
   while (mixer->fault == GENESIS_MIXER_FAULT_NONE && start >= s->window_end) close_window(mixer, s, is_psg);
   s->watermark = start + period;
   while (mixer->fault == GENESIS_MIXER_FAULT_NONE) {
-    /* the part of [start, start + period) inside the current window (a period is shorter than a window, so there are at most two) */
+    /* the part of [start, start + period) inside the current window (a single sample is shorter than a window; a PSG run may cover many) */
     const uint64_t end = s->watermark < s->window_end ? s->watermark : s->window_end;
     const uint32_t ticks = (uint32_t)(end - start);
     s->sum[0] += (int64_t)a * ticks;
@@ -166,6 +166,7 @@ static void deliver(GenesisMixer *mixer, GenesisMixerSource *s, int is_psg, uint
     if (s->window_end > s->watermark) break;
     start = s->window_end;
     close_window(mixer, s, is_psg); /* every window ending at or before the watermark has all of its natives */
+    if (mixer->fault == GENESIS_MIXER_FAULT_NONE) pump(mixer); /* a run may close many windows: each is mixed as soon as it is complete, as for single samples */
     if (start == s->watermark) break;
   }
   pump(mixer);
@@ -178,6 +179,11 @@ void genesis_mixer_push_ym(GenesisMixer *mixer, uint64_t start_master_ticks, int
 
 void genesis_mixer_push_psg(GenesisMixer *mixer, uint64_t start_master_ticks, uint32_t level) {
   deliver(mixer, &mixer->psg, 1, start_master_ticks, GENESIS_MIXER_PSG_TICK_MASTER, (int32_t)level, (int32_t)level);
+}
+
+void genesis_mixer_push_psg_run(GenesisMixer *mixer, uint64_t start_master_ticks, uint64_t ticks, uint32_t level) {
+  if (ticks == 0U) return;
+  deliver(mixer, &mixer->psg, 1, start_master_ticks, ticks * GENESIS_MIXER_PSG_TICK_MASTER, (int32_t)level, (int32_t)level);
 }
 
 static void finish_digest(const GenesisSha256 *state, uint64_t frames, uint8_t out[32]) {

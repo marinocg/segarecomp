@@ -139,6 +139,8 @@ int genesis_virtual_sprites_compose_wide(const GenesisVirtualSpriteSet *set, uns
       }
     }
   }
+  if (side > 0U) memcpy(rgb_out, surface->rgb, (size_t)height * (width + 2U * side) * 3U);   /* the produced columns are the base of the extension */
+  if (genesis_vdp_frame_rgb888(native, rgb_out + (size_t)left * 3U, (size_t)(width + 2U * side) * 3U) != 0) return 1;   /* the picture is always the native picture itself */
   for (unsigned row = 0U; row < height; ++row) {
     uint8_t *out = rgb_out + (size_t)row * (width + 2U * side) * 3U;   /* a surface row: the picture only when there is no extension */
     VsActive active[GENESIS_VSPRITE_MAX];
@@ -149,8 +151,6 @@ int genesis_virtual_sprites_compose_wide(const GenesisVirtualSpriteSet *set, uns
     unsigned cells_left = aux->row_hw_cells[row] >= aux->cell_budget ? 0U : (unsigned)aux->cell_budget - aux->row_hw_cells[row];
     unsigned sprite_demand = aux->row_hw_sprites[row];
     const uint8_t *row_cram;
-    if (side > 0U) memcpy(out, surface->rgb + (size_t)row * (width + 2U * side) * 3U, (size_t)(width + 2U * side) * 3U);   /* the produced columns are the base of the extension */
-    if (genesis_vdp_frame_row_rgb888(native, row, out + (size_t)left * 3U) != 0) return 1;   /* the picture is always the native picture itself */
     row_cram = genesis_vdp_frame_row_cram(native, row);
     if (row_cram == NULL) return 1;
     if (compose) {

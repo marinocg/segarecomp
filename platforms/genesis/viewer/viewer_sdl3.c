@@ -368,9 +368,7 @@ static int sdl_present(void *ctx, const GenesisFrameArtifact *frame) {
   if (width == 0U || width > GENESIS_FRAME_MAX_WIDTH || height == 0U || height > GENESIS_FRAME_MAX_HEIGHT) return -1;
   {
     const uint64_t t_rgb = sv_perf_span_begin(v->perf);
-    for (unsigned row = 0; row < height; ++row) {
-      if (genesis_vdp_frame_row_rgb888(frame, row, &rgb[(size_t)row * width * 3U]) != 0) return -1;
-    }
+    if (genesis_vdp_frame_rgb888(frame, rgb, (size_t)width * 3U) != 0) return -1;
     sv_perf_span_end(v->perf, SV_SPAN_RGB_CONVERT, t_rgb);
   }
   if (v->ext_attached && v->frame_sequence != NULL) {
@@ -409,9 +407,7 @@ static int sdl_present(void *ctx, const GenesisFrameArtifact *frame) {
         if (r->compat_accepted != 0U && (r->compat_reason == 0U || r->compat_reason == (uint8_t)GENESIS_COMPAT_FAULT)) {
           if (r->sprites_suppressed != 0U) {   /* SEG-148-T015: the native area without the game sprites the provider's HUD replaces; a composed virtual-sprite picture (below) replaces this one */
             const GenesisFrameArtifact *presented = genesis_vdp_sprite_suppressed_native();
-            int built = presented != NULL;
-            for (unsigned y = 0U; built && y < r->native_h; ++y) built = genesis_vdp_frame_row_rgb888(presented, y, g_presented_native + (size_t)y * r->native_w * 3U) == 0;
-            if (built) surface.native_picture = g_presented_native;
+            if (presented != NULL && genesis_vdp_frame_rgb888(presented, g_presented_native, (size_t)r->native_w * 3U) == 0) surface.native_picture = g_presented_native;
           }
           if (r->authored) { surface.source = SV_EXTSRC_AUTHORED; v->compat_stats.authored += 1U; }
           else if (r->authored_row_count > 0U) { surface.authored_rows = r->authored_rows; surface.authored_row_count = (int)r->authored_row_count; }   /* W04: row provenance of a partial frame */

@@ -3,6 +3,12 @@
 Releases are published on the [Releases](../../releases) page. This file records what changed between them. Per-game and per-feature status is in the
 [compatibility ledger](docs/product/compatibility-ledger.md); the operator checklist for cutting the next release is [docs/product/release-readiness.md](docs/product/release-readiness.md).
 
+## Unreleased
+
+* **Genesis games need much less processor time** (ADR 0417): between 2.5 and 4 times less per frame in the games measured, with and without mods, in widescreen and with Smooth Motion. The slowest frames, the ones a weak computer
+  drops, gain the most. Picture, sound, saved states and recordings are the same as before. Choose **Update** once on an installed game to get it. Numbers: [performance-genesis-fast-paths.md](docs/testing/performance-genesis-fast-paths.md).
+* **Smooth Motion at high rates** costs a half to a third of what it did: 480 pictures a second in widescreen now also fits the heaviest case measured.
+
 ## v0.14.0 (2026-12-28)
 
 A **developer-preview** release on top of v0.13.0 (29 merged pull requests since). Experimental consumer build: run the Windows installer or the Linux AppImage, or extract the archive for your platform, open Segarecomp and drop in a game you legally own. **No ROMs, BIOS images, discs or game assets are included.** Verify downloads against `SHA256SUMS.txt`. The macOS and Windows packages are unsigned and not notarized. The automatic "Source code" archives are not consumer packages.
