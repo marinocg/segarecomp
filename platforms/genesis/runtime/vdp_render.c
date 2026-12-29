@@ -983,6 +983,35 @@ static int genesis_vdp_select_row_sprites(const GenesisVdpRenderContext *ctx, co
   return 0;
 }
 
+/* ADR 0416: the sprite mask. A sprite whose raw X is 0 hides every sprite after it on the lines it covers, itself included (it lies left of the
+ * picture). It does so only when a sprite with another X came before it on the same line, or when the line above used up its whole cell budget
+ * (Genesis Plus GX `render_obj_m5`, `spr_ovr`; the "sprite masking" tests of Nemesis' VDP sprite test program). Hidden sprites still use their place in the line's
+ * limits. The raw X is read from the table, because a presentation shift moves `entry.x`. Returns the number of selected sprites that are shown. */
+static unsigned genesis_vdp_unmasked_sprites(const GenesisVdpRenderContext *ctx, const GenesisRasterLine *line, unsigned row,
+                                             const uint8_t entry_of[20], unsigned count) {
+  uint32_t sat_base = 0U;
+  int armed = -1; /* -1: not known yet; else whether a sprite at raw X 0 hides those after it */
+  if (genesis_vdp_sat_base_address(line->registers, &sat_base) != 0) return count;
+  for (unsigned s = 0U; s < count; ++s) {
+    const uint32_t addr = sat_base + (uint32_t)entry_of[s] * GENESIS_VDP_SPRITE_ENTRY_BYTES;
+    const unsigned step = ctx->geometry.im2 ? 2U : 1U; /* the line above in the same field */
+    GenesisVdpSpriteEntry above[20];
+    unsigned above_count = 0U;
+    unsigned cells = 0U;
+    if ((genesis_vdp_be16(ctx->vram, addr + 6U) & GENESIS_VDP_SPRITE_X_MASK) != 0U) {
+      armed = 1;
+      continue;
+    }
+    if (armed < 0) { /* the first sprite of the line: look at the line above */
+      if (row >= step && genesis_vdp_select_row_sprites(ctx, line, row - step, above, NULL, &above_count) != 0) above_count = 0U;
+      for (unsigned i = 0U; i < above_count; ++i) cells += above[i].width_cells;
+      armed = cells >= (ctx->geometry.h40 ? 40U : 32U);
+    }
+    if (armed != 0) return s;
+  }
+  return count;
+}
+
 static int genesis_vdp_build_sprite_row(const GenesisVdpRenderContext *ctx, const GenesisRasterLine *line,
                                         unsigned row, int x_origin, unsigned span, GenesisVdpCandidatePixel *out) {
   const unsigned cell_budget_start = ctx->geometry.h40 ? 40U : 32U;
@@ -992,6 +1021,7 @@ static int genesis_vdp_build_sprite_row(const GenesisVdpRenderContext *ctx, cons
   uint8_t entry_of[20];
   memset(out, 0, (size_t)span * sizeof(out[0]));
   if (genesis_vdp_select_row_sprites(ctx, line, row, selected, entry_of, &selected_count) != 0) return -1;
+  selected_count = genesis_vdp_unmasked_sprites(ctx, line, row, entry_of, selected_count);
   for (unsigned s = 0U; s < selected_count && cell_budget != 0U; ++s) {
     const GenesisVdpSpriteEntry *sprite = &selected[s];
     const unsigned width_px = sprite->width_cells * GENESIS_VDP_TILE_WIDTH;

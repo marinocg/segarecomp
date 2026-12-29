@@ -329,6 +329,8 @@ typedef struct GenesisVdpState {
                                  policy). VSRAM DATA-port reads and VSRAM DMA
                                  remain out of scope. Zero-initialized (SS8). */
   GenesisVdpDmaState dma;
+  uint16_t hv_latch;      /* ADR 0416: the HV counter held while register #0 bit 1 is set; meaningful only while hv_latch_valid == 1. */
+  uint8_t hv_latch_valid;
 } GenesisVdpState;
 
 /*

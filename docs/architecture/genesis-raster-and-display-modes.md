@@ -33,9 +33,11 @@ opcode decoding, and no second graphics engine: one renderer owns all compositio
 Shadow/highlight (register #12 bit 3, read per line) is applied by the shared compositor since SEG-153-T057 ([ADR 0347](../decisions/0347-genesis-vdp-shadow-highlight.md));
 the intensity travels in bits 7-6 of the frame pixel byte.
 
-Still unsupported (fail closed or documented as ignored): the sprite X = 0 mask, display-disable, sprite collision/overflow
+The sprite X = 0 mask is applied, and a latched HV counter answers the value it holds, since [ADR 0416](../decisions/0416-genesis-sprite-mask-hv-latch-ram-mirrors-and-psg-bank.md).
+
+Still unsupported (fail closed or documented as ignored): display-disable, sprite collision/overflow
 status flags, sub-line timing of VRAM/CRAM writes (a change is visible from the next line), 30-cell (V30) height, interlace mode 1,
-the reserved `RS0/RS1` and `LSM` combinations, horizontal-scroll mode `01`, 50 Hz/PAL timing, the HV counter. (The VDP status register's HBlank flag, bit 2, and the interlace odd-field flag, bit 4, are modelled
+the reserved `RS0/RS1` and `LSM` combinations, horizontal-scroll mode `01`, 50 Hz/PAL timing, the HV counter's external latch (the TH line of a light gun). (The VDP status register's HBlank flag, bit 2, and the interlace odd-field flag, bit 4, are modelled
 as pure functions of guest time: HBlank = master ticks 228-872 (H40) / 280-860 (H32) into the line, odd field alternates per frame while `LSM0` is set.)
 
 ## 2. Raster model

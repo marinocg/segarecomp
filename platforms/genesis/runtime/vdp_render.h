@@ -1121,7 +1121,7 @@ int genesis_vdp_produce_frame(const uint8_t vram[GENESIS_VDP_VRAM_BYTES],
  *   horizontal-interrupt handler); line L is displayed with the state present when scanline L began. Source: GTO1
  *   H-interrupt chapter; Genesis Plus GX `system_frame_gen` (`render_line(line)` before the line's CPU slice).
  *
- * Out of scope here (still ignored, unchanged from earlier checkpoints): the sprite X = 0 mask,
+ * The sprite X = 0 mask is applied (ADR 0416). Out of scope here (still ignored, unchanged from earlier checkpoints):
  * the display-disable bit, sprite collision/overflow status flags, mid-frame VRAM changes (VRAM is sampled at the
  * frame boundary), 30-cell (V30) height and the single-field interlace mode. Shadow/highlight: see SEG-153-T057 below.
  */

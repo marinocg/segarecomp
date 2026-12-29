@@ -2074,6 +2074,63 @@ int main(void) {
   assert(runtime.devices.vdp.control_port_awaiting_second_word == 0U);
   assert(runtime.devices.vdp.control_port_first_word == 0U);
   assert(runtime.devices.vdp.status_register == 0U);
+  /* ADR 0416: the latched HV counter. Setting register #0 bit 1 holds the value of that moment for every read until the bit is
+     cleared; setting it again keeps the first value; where the counter is not modelled nothing is latched. */
+  {
+    static GenesisRuntime hv;
+    uint32_t before, after;
+    const uint32_t line = UINT32_C(3420);
+#define HV_READ(address_, width_, out_) (out_ = UINT32_C(0xFFFFFFFF), genesis_route_access(&hv, UINT32_C(address_), width_, GENESIS_ACCESS_READ, &out_, &stop))
+#define HV_REG(word_) (value = UINT32_C(word_), genesis_route_access(&hv, UINT32_C(0x00C00004), GENESIS_ACCESS_WORD, GENESIS_ACCESS_WRITE, &value, &stop))
+    memset(&hv, 0, sizeof(hv));
+    assert(HV_REG(0x8104) == GENESIS_ACCESS_OK && HV_REG(0x8C81) == GENESIS_ACCESS_OK);
+    hv.scheduler.master_ticks = 100U * line + 400U;
+    assert(HV_READ(0x00C00008, GENESIS_ACCESS_WORD, before) == GENESIS_ACCESS_OK);
+    assert(HV_REG(0x8002) == GENESIS_ACCESS_OK);
+    hv.scheduler.master_ticks = 150U * line + 1000U;
+    assert(HV_READ(0x00C00008, GENESIS_ACCESS_WORD, after) == GENESIS_ACCESS_OK && after == before);
+    assert(HV_READ(0x00C00008, GENESIS_ACCESS_BYTE, after) == GENESIS_ACCESS_OK && after == before >> 8);
+    assert(HV_READ(0x00C00009, GENESIS_ACCESS_BYTE, after) == GENESIS_ACCESS_OK && after == (before & 0xFFU));
+    assert(HV_REG(0x8016) == GENESIS_ACCESS_OK); /* still set: the first value stays */
+    assert(HV_READ(0x00C00008, GENESIS_ACCESS_WORD, after) == GENESIS_ACCESS_OK && after == before);
+    assert(HV_REG(0x8014) == GENESIS_ACCESS_OK); /* cleared: the counter runs again */
+    assert(HV_READ(0x00C00008, GENESIS_ACCESS_WORD, after) == GENESIS_ACCESS_OK && after != before && (after >> 8) == (before >> 8) + 50U);
+    /* a LONG control-port write latches the same way */
+    value = UINT32_C(0x80028F02);
+    assert(genesis_route_access(&hv, UINT32_C(0x00C00004), GENESIS_ACCESS_LONG, GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_OK);
+    hv.scheduler.master_ticks += line;
+    assert(HV_READ(0x00C00008, GENESIS_ACCESS_WORD, before) == GENESIS_ACCESS_OK && before == after);
+    /* a mode without a modelled counter: nothing is latched */
+    assert(HV_REG(0x8000) == GENESIS_ACCESS_OK && HV_REG(0x8C01) == GENESIS_ACCESS_OK && HV_REG(0x8002) == GENESIS_ACCESS_OK);
+    assert(HV_REG(0x8C81) == GENESIS_ACCESS_OK);
+    assert(HV_READ(0x00C00008, GENESIS_ACCESS_WORD, after) == GENESIS_ACCESS_FAIL && stop.diagnostic_category == GENESIS_DIAG_UNSUPPORTED_DEVICE_REGION_VDP);
+#undef HV_READ
+#undef HV_REG
+  }
+
+  /* ADR 0416: work RAM is repeated from $E00000 on, for the program's own accesses and for a memory-to-VRAM DMA. */
+  {
+    static GenesisRuntime ram;
+    static const uint16_t dma[] = {0x8114, 0x8F02, 0x9302, 0x9400, 0x9500, 0x9608, 0x977F, 0x4000, 0x0080};
+    unsigned i;
+    memset(&ram, 0, sizeof(ram));
+    value = UINT32_C(0x12345678);
+    assert(genesis_route_access(&ram, UINT32_C(0x00FE1000), GENESIS_ACCESS_LONG, GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_OK);
+    assert(ram.work_ram[0x1000] == 0x12U && ram.work_ram[0x1003] == 0x78U);
+    value = 0U;
+    assert(genesis_route_access(&ram, UINT32_C(0x00E01002), GENESIS_ACCESS_WORD, GENESIS_ACCESS_READ, &value, &stop) == GENESIS_ACCESS_OK && value == UINT32_C(0x5678));
+    /* below the first image, and across the end of one: unchanged typed stops */
+    assert(genesis_route_access(&ram, UINT32_C(0x00DFFFFE), GENESIS_ACCESS_WORD, GENESIS_ACCESS_READ, &value, &stop) == GENESIS_ACCESS_FAIL);
+    assert(genesis_route_access(&ram, UINT32_C(0x00FEFFFE), GENESIS_ACCESS_LONG, GENESIS_ACCESS_READ, &value, &stop) == GENESIS_ACCESS_FAIL);
+    /* two words from $FE1000: source registers hold $7F0800 */
+    for (i = 0U; i < sizeof(dma) / sizeof(dma[0]); ++i) {
+      value = dma[i];
+      assert(genesis_route_access(&ram, UINT32_C(0x00C00004), GENESIS_ACCESS_WORD, GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_OK);
+    }
+    assert(ram.devices.vdp.dma.phase == GENESIS_VDP_DMA_IDLE);
+    assert(memcmp(ram.devices.vdp.vram, &ram.work_ram[0x1000], 4U) == 0 && ram.devices.vdp.vram[0] == 0x12U);
+  }
+
   return 0;
 }
 '''
