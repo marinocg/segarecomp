@@ -118,6 +118,11 @@ static void test_boundaries(int z80) {
       b = genesis_runtime_retire_m68k_instruction(fast, cycles, fast->pc);
     }
     CHECK(a.kind == b.kind && a.next_pc == b.next_pc && full->pc == fast->pc && full->sr == fast->sr && full->scheduler.master_ticks == fast->scheduler.master_ticks, "the same boundary");
+    CHECK(a.stop.stop_class == 0 && b.stop.stop_class == 0 && a.stop.diagnostic_category == 0 && b.stop.diagnostic_category == 0 &&
+              a.stop.c4_lowering_dimensions == GENESIS_C4_LOWERING_DIMENSIONS_NONE && b.stop.c4_lowering_dimensions == GENESIS_C4_LOWERING_DIMENSIONS_NONE &&
+              a.runner_dispatch_count == 0U && b.runner_dispatch_count == 0U, "a boundary that continues carries no stop");
+    memset(&a.stop, 0xA5, sizeof a.stop);   /* the next results must not depend on what the stack held */
+    memset(&b.stop, 0xA5, sizeof b.stop);
     if (a.kind != GENESIS_CONTINUE_AT_PC) break;
     full->a[7] = fast->a[7] = 0x00FFFF00U;
   }

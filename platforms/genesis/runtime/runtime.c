@@ -3536,14 +3536,12 @@ static void genesis_runtime_update_quiet(GenesisRuntime *runtime) {
 static void genesis_runtime_retire_m68k_instruction_impl(
     GenesisRuntime *runtime, uint32_t m68k_cycles, uint32_t next_pc,
     const GenesisControlTransfer *pending_stop, GenesisControlTransfer *out) {
-  /* like genesis_continue_at_pc: `stop` is written whole by whatever makes this a stop */
   const int stop_pending = pending_stop != 0;
   if (runtime == 0 || (stop_pending && pending_stop->kind != GENESIS_STOP)) {
     *out = genesis_internal_dispatch_inconsistency_stop(runtime);
     return;
   }
-  out->stop.stop_class = (GenesisStopClass)0;
-  out->runner_dispatch_count = 0U;
+  memset(out, 0, sizeof *out); /* whatever makes this a stop may fill in only part of the record */
   if (runtime->execution_coverage != 0) genesis_execution_coverage_retire(runtime->execution_coverage);
   out->kind = GENESIS_CONTINUE_AT_PC;
   out->next_pc = next_pc;

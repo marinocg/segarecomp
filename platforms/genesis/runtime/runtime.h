@@ -1719,12 +1719,14 @@ static inline int genesis_direct_write(GenesisRuntime *runtime, uint32_t address
   return 1;
 }
 
-/* A block's ordinary exit. `stop` and `runner_dispatch_count` have no meaning for this kind; only the stop class (0 = no stop) is written, not the whole 640-byte record. */
+/* A block's ordinary exit. `stop` and `runner_dispatch_count` have no meaning for this kind; the stop's scalar fields are zero (no stop), its 640-byte provenance is not written. */
 static inline GenesisControlTransfer genesis_continue_at_pc(const GenesisRuntime *runtime) {
   GenesisControlTransfer transfer;
   transfer.kind = GENESIS_CONTINUE_AT_PC;
   transfer.next_pc = runtime->pc;
   transfer.stop.stop_class = (GenesisStopClass)0;
+  transfer.stop.diagnostic_category = (GenesisDiagnosticCategory)0;
+  transfer.stop.c4_lowering_dimensions = GENESIS_C4_LOWERING_DIMENSIONS_NONE;
   transfer.runner_dispatch_count = 0U;
   return transfer;
 }
