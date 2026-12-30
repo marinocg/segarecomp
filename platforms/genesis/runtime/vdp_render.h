@@ -980,17 +980,6 @@ int genesis_vdp_resolve_sprite_pixel(const GenesisVdpSpriteEntry *sprite,
 #define GENESIS_VDP_REG7_BACKDROP_PALETTE_SHIFT 4U /* Register #7 bits 5-4: backdrop palette select. */
 #define GENESIS_VDP_REG7_BACKDROP_MASK 0x3FU       /* Register #7 bits 5-0: palette(2) + index(4). */
 
-/* One resolved, not-yet-composited candidate pixel: whether it is opaque,
- * its priority bit, and its (palette, index) pair (only meaningful when
- * opaque). Used internally by `genesis_vdp_compose_pixel` for each of Plane
- * A, Plane B, and the winning sprite (if any) at one screen coordinate. */
-typedef struct GenesisVdpCandidatePixel {
-  uint8_t opaque;
-  uint8_t priority;
-  uint8_t palette;
-  uint8_t index;
-} GenesisVdpCandidatePixel;
-
 /*
  * Combines a decoded (palette 0-3, index-within-palette 0-15) pair into a
  * single CRAM entry index (0-63) per the documented `palette * 16 + index`
@@ -1121,7 +1110,7 @@ int genesis_vdp_produce_frame(const uint8_t vram[GENESIS_VDP_VRAM_BYTES],
  *   horizontal-interrupt handler); line L is displayed with the state present when scanline L began. Source: GTO1
  *   H-interrupt chapter; Genesis Plus GX `system_frame_gen` (`render_line(line)` before the line's CPU slice).
  *
- * Out of scope here (still ignored, unchanged from earlier checkpoints): the sprite X = 0 mask,
+ * The sprite X = 0 mask is applied (ADR 0416). Out of scope here (still ignored, unchanged from earlier checkpoints):
  * the display-disable bit, sprite collision/overflow status flags, mid-frame VRAM changes (VRAM is sampled at the
  * frame boundary), 30-cell (V30) height and the single-field interlace mode. Shadow/highlight: see SEG-153-T057 below.
  */
@@ -1211,6 +1200,8 @@ void genesis_vdp_frame_digest(const GenesisFrameArtifact *frame, uint8_t digest_
  * The one conversion used by the PPM exporter and the SDL viewer.
  */
 int genesis_vdp_frame_row_rgb888(const GenesisFrameArtifact *frame, unsigned row, uint8_t *rgb_out);
+/* Every row of `frame`, `stride` bytes apart; the same result as a call per row, with one decoded palette for the rows that share it. */
+int genesis_vdp_frame_rgb888(const GenesisFrameArtifact *frame, uint8_t *rgb_out, size_t stride);
 
 /*
  * Renders one frame from the per-scanline state captured by the runtime (`raster->lines[L]` = the registers, CRAM

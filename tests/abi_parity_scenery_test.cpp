@@ -164,7 +164,8 @@ void cost_report() {
       for (const Aspect &asp : kAspects) {
         const Verdict v = run_case(sc.spec, asp.side, asp.side, Timing::Exact);
         std::printf("PARITY cost %s %s centred: abi1 provider calls %u, abi2 window words %u (<= %u), windows %u+%u\n", id, asp.name, v.abi1_calls, v.words, 4U * segarecomp::scenery::kWordsMax, v.windows[0], v.windows[1]);
-        check(v.words <= 4U * segarecomp::scenery::kWordsMax && v.abi1_calls > v.words, std::string("windows are bounded and cheaper than per-pixel provider calls: ") + id + " " + asp.name);
+        // ADR 0417: a trusted adapter is asked once for the up to eight pixels of a cell, so its calls stand for up to eight times as many pixels
+        check(v.words <= 4U * segarecomp::scenery::kWordsMax && v.abi1_calls * 8U > v.words, std::string("windows are bounded and cheaper than per-pixel provider calls: ") + id + " " + asp.name);
       }
     }
 }

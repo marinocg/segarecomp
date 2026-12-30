@@ -11,7 +11,7 @@
 // after that guest frame; the run then continues, so equal final digests with and without it prove the restore lost nothing.
 #include "segarecomp/luau_api.hpp"
 #include "segarecomp/sha256.hpp"
-#include "sv_canvas_record.hpp"   // ADR 0415: render.canvas
+#include "sv_canvas_record.hpp"   // ADR 0418: render.canvas
 #include "mod_render_adapter.hpp"   // SEG-148-T015: the render-output adapter shared with the Sega CD mod host (render API, staging, the compatibility table)
 // SEG-141-T003 (ADR 0327): a program with several mods (SEGARECOMP_MOD_SET) links both provider kinds; a single-mod program links exactly the one it carries.
 #if defined(SEGARECOMP_MOD_NATIVE) || defined(SEGARECOMP_MOD_SET)
@@ -50,6 +50,7 @@ extern "C" {
 #elif defined(__APPLE__)
 #include <mach-o/dyld.h>
 #else
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -329,10 +330,25 @@ std::filesystem::path program_folder() {
   std::string buffer(size, '\0');
   if (size != 0 && _NSGetExecutablePath(buffer.data(), &size) == 0) folder = std::filesystem::weakly_canonical(std::filesystem::path(buffer.c_str()), ec).parent_path();
 #else
-  folder = std::filesystem::read_symlink("/proc/self/exe", ec).parent_path();
+  std::string buffer(32768, '\0');
+  const ssize_t n = readlink("/proc/self/exe", buffer.data(), buffer.size());
+  if (n > 0 && static_cast<std::size_t>(n) < buffer.size()) folder = std::filesystem::path(buffer.substr(0, static_cast<std::size_t>(n))).parent_path();
 #endif
   if (ec) folder.clear();
   return folder;
+}
+
+// ADR 0417: `std::filesystem::file_size` and `read_symlink` need libc++'s file operations, whose 128-bit division pulls the bundled compiler's own runtime into the program; that runtime's
+// memcpy, memset and memcmp then replace the C library's for the whole game. So Linux asks the system directly.
+std::uintmax_t asset_file_size(const std::filesystem::path &file, std::error_code &ec) {
+#if defined(_WIN32) || defined(__APPLE__)
+  return std::filesystem::file_size(file, ec);
+#else
+  struct stat info;
+  if (stat(file.c_str(), &info) == 0 && S_ISREG(info.st_mode)) return static_cast<std::uintmax_t>(info.st_size);
+  ec = std::make_error_code(std::errc::no_such_file_or_directory);
+  return 0;
+#endif
 }
 
 void report_asset(const Member &m, std::uint32_t index, const char *status) {
@@ -348,7 +364,7 @@ int load_asset(void *ctx, std::uint32_t index, const std::uint8_t **data, std::u
     const std::filesystem::path folder = program_folder();
     std::error_code ec;
     const std::filesystem::path file = folder / std::filesystem::path(row.file);
-    const std::uintmax_t on_disk = folder.empty() ? 0 : std::filesystem::file_size(file, ec);
+    const std::uintmax_t on_disk = folder.empty() ? 0 : asset_file_size(file, ec);
     if (folder.empty() || ec) a.status = SEGA_MOD_E_ASSET_MISSING;
     else if (on_disk != row.size || row.size > 0xFFFFFFFFULL) a.status = SEGA_MOD_E_ASSET_CORRUPT;
     else if (g_asset_bytes + row.size > kAssetBytesMax) a.status = SEGA_MOD_E_BUDGET;
@@ -369,7 +385,7 @@ int load_asset(void *ctx, std::uint32_t index, const std::uint8_t **data, std::u
   return SEGA_MOD_OK;
 }
 
-// ADR 0415: the drawing mod's callback with both kinds of output around it: the canvas first, so that a picture it left incomplete faults the callback before the overlays are committed.
+// ADR 0418: the drawing mod's callback with both kinds of output around it: the canvas first, so that a picture it left incomplete faults the callback before the overlays are committed.
 bool wants_canvas(const SegarecompModMemberRow &row) { return (std::string(",") + row.capabilities + ",").find(",render.canvas,") != std::string::npos; }
 void canvas_phase(void *state, const SegaModHost *host) {
   if (host->phase != SEGA_MOD_PHASE_RENDER) { g.native_phase_entry(state, host); return; }
@@ -515,7 +531,7 @@ void segarecomp_mod_set_rumble_target(void (*target)(void *ctx, std::uint32_t po
   g_rumble_target_ctx = ctx;
 }
 
-// ADR 0415: whether the program holds a mod that draws on the canvas (known before it is attached: the window is opened for it), and what it described last.
+// ADR 0418: whether the program holds a mod that draws on the canvas (known before it is attached: the window is opened for it), and what it described last.
 int segarecomp_mod_has_canvas(void) {
   for (const SegarecompModMemberRow &row : artifact_rows()) if (wants_canvas(row)) return 1;
   return 0;

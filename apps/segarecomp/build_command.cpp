@@ -1376,19 +1376,20 @@ int build_genesis_program(Options &options, Log &log, const std::string &sha, co
     build.c_isolated.insert(build.c_isolated.end(), options.cc_args.begin(), options.cc_args.end());
     build.c_isolated.insert(build.c_isolated.end(), {"-std=c11", "-Wall", "-Wextra", "-pedantic", opt, "-I", (options.runtime_dir / "sdk").string()});
   }
+  // ADR 0417: a program compiles its mods at its own optimization level (the last -O wins), as the Master System and Sega CD builds do; signed overflow and aliasing keep the meaning the -O0 check gives them.
   if (options.mod_set) {   // ADR 0327: the same host-owned flags; the ABI minor and the include path are each member's own (per job)
     build.c_native_mod = {options.cc};
     build.c_native_mod.insert(build.c_native_mod.end(), options.cc_args.begin(), options.cc_args.end());
     for (const std::string_view flag : segarecomp::mod::kNativeCompileFlags)
       if (flag != "-c") build.c_native_mod.emplace_back(flag);
-    build.c_native_mod.insert(build.c_native_mod.end(), {"-DSEGA_MOD_TARGET_PLATFORM=1", "-DSEGA_MOD_TARGET_ABI_MAJOR=2U", "-I", (options.runtime_dir / "sdk").string(), "-I", (build.root / "platforms" / "sdk").string()});
+    build.c_native_mod.insert(build.c_native_mod.end(), {opt, "-fwrapv", "-fno-strict-aliasing", "-DSEGA_MOD_TARGET_PLATFORM=1", "-DSEGA_MOD_TARGET_ABI_MAJOR=2U", "-I", (options.runtime_dir / "sdk").string(), "-I", (build.root / "platforms" / "sdk").string()});
   }
   if (options.native_mod) {   // SEG-138-T011: the SAME host-owned flags `mod check` / `mod build` validate with (-c is added per job), the target defines of the package's platform, the SDK headers and the package's own tree
     build.c_native_mod = {options.cc};
     build.c_native_mod.insert(build.c_native_mod.end(), options.cc_args.begin(), options.cc_args.end());
     for (const std::string_view flag : segarecomp::mod::kNativeCompileFlags)
       if (flag != "-c") build.c_native_mod.emplace_back(flag);
-    build.c_native_mod.insert(build.c_native_mod.end(), {"-DSEGA_MOD_TARGET_PLATFORM=1", "-DSEGA_MOD_TARGET_ABI_MAJOR=2U", "-DSEGA_MOD_TARGET_ABI_MINOR=" + std::to_string(options.native_abi_minor) + "U", "-I", (options.runtime_dir / "sdk").string(),
+    build.c_native_mod.insert(build.c_native_mod.end(), {opt, "-fwrapv", "-fno-strict-aliasing", "-DSEGA_MOD_TARGET_PLATFORM=1", "-DSEGA_MOD_TARGET_ABI_MAJOR=2U", "-DSEGA_MOD_TARGET_ABI_MINOR=" + std::to_string(options.native_abi_minor) + "U", "-I", (options.runtime_dir / "sdk").string(),
                                                          "-I", (build.root / "platforms" / "sdk").string(), "-I", (options.native_mod_dir / "src").string()});
   }
   build.cxx_base = {options.cxx};
@@ -1514,7 +1515,7 @@ int build_genesis_program(Options &options, Log &log, const std::string &sha, co
             std::vector<std::string> f;
             if (std::string_view(name) != "viewer_sdl3.c") return f;
             if (!options.geometry_declaration.empty()) f.push_back("-DSEGARECOMP_GEOMETRY_DECLARATION=\"" + options.geometry_declaration + "\"");
-            if (options.mod_set || options.native_mod || (options.luau && options.luau_scheduled)) f.push_back("-DSEGARECOMP_MOD_VIEWER=1");   // ADR 0415: it asks the scheduler's host whether a mod draws on the canvas
+            if (options.mod_set || options.native_mod || (options.luau && options.luau_scheduled)) f.push_back("-DSEGARECOMP_MOD_VIEWER=1");   // ADR 0418: it asks the scheduler's host whether a mod draws on the canvas
             return f;
           }());
     add(final_only, build.runtime / "genesis_persistence.c", "genesis-persistence");  // SEG-131: SRAM / EEPROM persistence (plain C11), loaded and committed by the viewer hook

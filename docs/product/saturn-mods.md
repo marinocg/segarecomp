@@ -6,7 +6,7 @@ Luau scripts and native C11 providers for your own Saturn disc: read and change 
 
 ## Playing one
 
-Add the game to the launcher as usual, open its **Mods** tab and choose the `.segapatch` file. The mod is made for one exact disc and BIOS and is refused for another. It becomes a program of its own:
+Add the game to the launcher as usual and open its **Mods** tab. Press **Install** on an official mod made for your disc (they are also on the **Mods** page), or choose a `.segapatch` file of your own. A mod is made for one exact disc and BIOS and is refused for another. It becomes a program of its own:
 the original stays, and each has its own saves.
 
 A mod that changes the drawing needs the **hardware** renderer. Such a mod normally starts with it, and with the widescreen it was made for. Your own choice in **Video & Display** or with F2 wins; with

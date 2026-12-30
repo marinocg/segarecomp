@@ -1,4 +1,4 @@
-/* ADR 0415: the mod's picture in the window: which of the two pictures is shown, the soft change between them, the split view, and what the player's settings mean to the renderer (sv_canvas.c). */
+/* ADR 0418: the mod's picture in the window: which of the two pictures is shown, the soft change between them, the split view, and what the player's settings mean to the renderer (sv_canvas.c). */
 #include "sv_internal.h"
 
 #include <string.h>

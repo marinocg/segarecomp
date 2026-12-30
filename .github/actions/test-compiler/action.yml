@@ -5,17 +5,15 @@ inputs:
     description: Name of the job that owns the cache
     required: true
   tier:
-    description: The CI tier. The full tier compiles everything again and only refreshes the cache.
+    description: The CI tier. The full tier starts with an empty cache, so nothing from an earlier run is reused.
     required: true
 runs:
   using: composite
   steps:
     - name: Install the compiler wrapper
       shell: bash
-      env:
-        TIER: ${{ inputs.tier }}
       run: |
-        if ! command -v ccache >/dev/null; then sudo apt-get update; sudo apt-get install -y ccache; fi
+        if ! command -v ccache >/dev/null; then bash .github/scripts/apt-install.sh ccache; fi
         bin="$RUNNER_TEMP/test-compiler"
         mkdir -p "$bin"
         install -m 755 .github/scripts/test-compiler.sh "$bin/cc"
@@ -30,7 +28,6 @@ runs:
           echo "CCACHE_COMPILERCHECK=$CCACHE_COMPILERCHECK"
           echo "CCACHE_NOHASHDIR=$CCACHE_NOHASHDIR"
           echo "CCACHE_SLOPPINESS=$CCACHE_SLOPPINESS"
-          if [[ "$TIER" != pr ]]; then echo "CCACHE_RECACHE=1"; fi
         } >> "$GITHUB_ENV"
         echo "$bin" >> "$GITHUB_PATH"   # for the builds that look up `cc` themselves
     # Only main writes the cache (every pull request can read it): the storage is shared and limited, and a pull request's own copy would push it out.

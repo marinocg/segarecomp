@@ -1,4 +1,4 @@
-/* Canvas example (ABI 2 minor 9, strict C11; ADR 0415): four towers whose heights are the digits of the fixture program's score, on a wet floor.
+/* Canvas example (ABI 2 minor 9, strict C11; ADR 0418): four towers whose heights are the digits of the fixture program's score, on a wet floor.
  *
  * It shows the whole shape of a canvas mod: keep meshes and textures (made once), declare the player's options, then describe the picture for EVERY choice of them, each part under `when`. */
 #include <segarecomp_mod_genesis.h>

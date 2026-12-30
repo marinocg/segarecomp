@@ -33,6 +33,7 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     name: CI scope and documentation checks
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read   # looks up the record of an earlier green run (job `result`)
@@ -115,6 +116,7 @@ jobs:
     if: needs.scope.outputs.coverage == 'python'
     name: Standalone Python checks (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -138,6 +140,7 @@ jobs:
     if: needs.scope.outputs.coverage == 'full'
     name: Build Linux headless test binaries
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     outputs:
       artifact: ${{ steps.bundle.outputs.name }}
     steps:
@@ -163,6 +166,7 @@ jobs:
     needs: [scope, linux-dev-build]
     name: Linux (GCC + Ninja) job ${{ matrix.job }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -205,6 +209,7 @@ jobs:
     if: needs.scope.outputs.coverage == 'full' && needs.scope.outputs.tier == 'pr'
     name: Quick tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -237,6 +242,7 @@ jobs:
     # leave the fifth macOS slot for the viewer. See ci_shard_guard_test.py.
     name: ${{ matrix.name }} job ${{ matrix.job }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -288,6 +294,7 @@ jobs:
     # is split the same way (`windows-gui` and its complement); macOS stays one job. See build-test for the macOS slot budget.
     name: SDL3 viewer (${{ matrix.name }}${{ matrix.part && format(', {0}', matrix.part) || '' }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -300,7 +307,7 @@ jobs:
       - name: Install Ninja and SDL3 build prerequisites (Linux)
         if: runner.os == 'Linux'
         run: >
-          sudo apt-get update && sudo apt-get install -y ninja-build pkg-config autoconf autoconf-archive automake libtool libltdl-dev
+          bash .github/scripts/apt-install.sh ninja-build pkg-config autoconf autoconf-archive automake libtool libltdl-dev
           libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev
           libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libdrm-dev libgbm-dev
           libgl1-mesa-dev libegl1-mesa-dev libasound2-dev libpulse-dev libudev-dev
@@ -448,13 +455,14 @@ jobs:
     if: needs.scope.outputs.coverage == 'full'
     name: Luau sanitizers (Linux)
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Install Ninja
-        run: sudo apt-get update && sudo apt-get install -y ninja-build
+        run: bash .github/scripts/apt-install.sh ninja-build
       # Warnings are not errors here: the sanitizer instrumentation changes GCC's diagnostics in unrelated product code; the warning gate is the build-test matrix.
       - name: Configure with ASan + UBSan
         run: cmake -S . -B build/luau-san -G Ninja -DCMAKE_BUILD_TYPE=Debug -DSEGARECOMP_WARNINGS_AS_ERRORS=OFF -DBUILD_TESTING=ON -DSEGARECOMP_SANITIZE=ON
@@ -487,8 +495,7 @@ jobs:
         shell: bash
         run: |
           if ! command -v ccache >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y ccache
+            bash .github/scripts/apt-install.sh ccache
           fi
           drivers="$RUNNER_TEMP/determinism-compilers"
           mkdir -p "$drivers"
@@ -527,6 +534,7 @@ jobs:
     if: ${{ !cancelled() && needs.scope.outputs.coverage == 'full' && needs.scope.outputs.tier == 'full' }}
     name: Mod determinism (Linux)
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - name: Require both determinism groups to pass
         env:
@@ -544,7 +552,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Ninja
-        run: sudo apt-get update && sudo apt-get install -y ninja-build
+        run: bash .github/scripts/apt-install.sh ninja-build
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -566,20 +574,21 @@ jobs:
           if-no-files-found: ignore
 
   result:
-    # One verdict for the whole run. A job that never got a runner is reported by GitHub as cancelled and is not a pass.
+    # One verdict for the whole run. Only `success` and `skipped` (not part of this tier) are a pass: GitHub reports
+    # a job that never got a runner as `abandoned`, and may add other words.
     # A complete green run records the tree it tested, so that the push of the same files to main is not tested again (job `scope`).
     needs: [scope, python-checks, linux-dev-build, linux-test, quick-test, build-test, sdl3-viewer, luau-sanitizers, determinism-tests, determinism, fuzz]
     if: ${{ !cancelled() && needs.scope.result != 'skipped' }}
     name: CI result
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - name: Require every job that ran to pass
         env:
-          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
           RESULTS: ${{ toJSON(needs) }}
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$RESULTS"
-          test "$FAILED" = false
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$RESULTS"
       - name: Record the tested tree
         if: needs.scope.outputs.coverage == 'full'
         run: echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > validated.txt

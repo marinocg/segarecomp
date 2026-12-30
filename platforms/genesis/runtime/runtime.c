@@ -31,6 +31,13 @@ static int genesis_is_work_ram(uint32_t address, uint32_t width) {
   return segarecomp_genesis_work_ram_contains(address, width);
 }
 
+/* ADR 0416: the 64 KiB of work RAM appear again and again from $E00000 to $FFFFFF. An address in one of the lower images
+   names the same byte as the one at $FF0000 + its low 16 bits; every other address is returned as it is. */
+static uint32_t genesis_canonical_address(uint32_t address) {
+  return address >= UINT32_C(0x00E00000) && address < SEGARECOMP_GENESIS_WORK_RAM_BEGIN
+             ? SEGARECOMP_GENESIS_WORK_RAM_BEGIN | (address & UINT32_C(0xFFFF)) : address;
+}
+
 /* The basic MC68000 frame has no vector/origin field. Keep the project-only
  * IRQ6 scheduler provenance out-of-band, keyed by its aligned work-RAM frame
  * address, so nested synchronous frames cannot consume an outer IRQ6 origin. */
@@ -412,7 +419,7 @@ static int genesis_is_vdp_region(uint32_t address) {
    of `devices->vdp` in every path below, so a single call to this helper is
    itself always atomic: on failure it returns 0 having mutated nothing. */
 static int genesis_vdp_dma_source_is_routable(uint32_t address) {
-  return address < UINT32_C(0x00400000) || genesis_is_work_ram(address, 2U);
+  return address < UINT32_C(0x00400000) || genesis_is_work_ram(genesis_canonical_address(address), 2U);
 }
 
 /* SEG-055: VRAM writes made while the active display is in progress are journaled for the scanline-aware renderer (only
@@ -616,7 +623,25 @@ static int genesis_vdp_drain_memory_to_vdp_dma(GenesisRuntime *runtime,
   return 1;
 }
 
-static int genesis_vdp_control_port_write_word(GenesisDeviceState *devices, uint16_t word) {
+static int genesis_vdp_hv_counter_live(const GenesisDeviceState *devices, uint64_t master_ticks, const GenesisVideoTiming *video, uint16_t *hv_out);
+
+/* ADR 0416: register #0 bit 1 (M3) stops the HV counter. The value at the moment the bit is set is what every read returns
+   until it is cleared (Genesis Plus GX `vdp_reg_w` register 0 and `vdp_hvc_r`; MacDonald, "Sega Genesis VDP documentation").
+   Setting it again while it is set keeps the first value. In a display mode whose counter is not modelled nothing is
+   latched, and a read stays fail-closed. The external latch (the TH line of a light gun) is not modelled. */
+static void genesis_vdp_update_hv_latch(GenesisRuntime *runtime, GenesisDeviceState *devices, uint16_t old_mode) {
+  GenesisVdpState *vdp = &devices->vdp;
+  if ((vdp->registers[0] & UINT16_C(0x0002)) == 0U) {
+    vdp->hv_latch = 0U;
+    vdp->hv_latch_valid = 0U;
+  } else if ((old_mode & UINT16_C(0x0002)) == 0U) {
+    uint16_t hv = 0U;
+    vdp->hv_latch_valid = (uint8_t)(genesis_vdp_hv_counter_live(devices, runtime->scheduler.master_ticks, &runtime->video, &hv) != 0 ? 1U : 0U);
+    vdp->hv_latch = hv;
+  }
+}
+
+static int genesis_vdp_control_port_write_word(GenesisRuntime *runtime, GenesisDeviceState *devices, uint16_t word) {
   if (devices->vdp.control_port_awaiting_second_word) {
     /* Second word of a pending two-word address-set command. */
     uint16_t first = devices->vdp.control_port_first_word;
@@ -720,7 +745,11 @@ static int genesis_vdp_control_port_write_word(GenesisDeviceState *devices, uint
     uint8_t reg = (uint8_t)((word >> 8) & 0x1FU);
     uint8_t data = (uint8_t)(word & 0xFFU);
     if (reg >= GENESIS_VDP_REGISTER_COUNT) return 0; /* documented valid range is #0-#23 */
-    devices->vdp.registers[reg] = data;
+    {
+      const uint16_t old_mode = devices->vdp.registers[0];
+      devices->vdp.registers[reg] = data;
+      if (reg == 0U) genesis_vdp_update_hv_latch(runtime, devices, old_mode);
+    }
     if (reg == 15U) devices->vdp.auto_increment_value = data; /* GTO1 p. 28/p. 37; see comment above. */
     /* The command register is one register: a register-set word goes through it like the first word of an address command, so it
        replaces A13-A0 and CD1-CD0 (always 10 here) of the current transfer (Genesis Plus GX `vdp_68k_ctrl_w`: addr and code are
@@ -805,7 +834,7 @@ static int genesis_vdp_control_port_write_word_and_suspend(GenesisRuntime *runti
                                                             int *rejected,
                                                             GenesisRuntimeStop *stop_out) {
   *rejected = 0;
-  if (!genesis_vdp_control_port_write_word(&runtime->devices, word)) {
+  if (!genesis_vdp_control_port_write_word(runtime, &runtime->devices, word)) {
     *rejected = 1;
     return 0;
   }
@@ -1315,11 +1344,11 @@ static uint16_t genesis_vdp_status_read(GenesisDeviceState *devices, uint64_t ma
    the V counter runs $00-$EA then continues $E5-$FF over the 262 lines of the 224-line mode.
 
    Supported (everything else stays fail-closed, the caller reports the unsupported VDP region): Mega Drive display mode
-   (register #1 bit 2 set), 224 lines (register #1 bit 3 clear), no HV latch (register #0 bit 1 clear), no interlace
+   (register #1 bit 2 set), 224 lines (register #1 bit 3 clear), no interlace
    (register #12 bits 1-2 clear), no forced HSYNC (register #12 bit 5 clear: a nonstandard clock configuration the counter
    model does not account for), and a consistent width selection: register #12 bits 7 and 0 both set (H40) or both clear
-   (H32). A mixed selection (one of the two bits), Master System mode 4, the latched counter, interlace and the 240-line
-   mode are not modeled. The Genesis machine always executes the 60 Hz schedule, in every region profile, so the counter
+   (H32). A mixed selection (one of the two bits), Master System mode 4, interlace and the 240-line
+   mode are not modeled. A latched counter (ADR 0416) answers the value held by genesis_vdp_update_hv_latch. The Genesis machine always executes the 60 Hz schedule, in every region profile, so the counter
    follows the schedule actually executed.
 
    SEG-154-T009 (ADR 0371): under a host's 50 Hz schedule (GenesisVideoTiming, 313 lines) the counter is the display's line
@@ -1346,13 +1375,13 @@ static uint32_t genesis_hv_h_counter(uint32_t in_line, int h40) {
   return step <= 17U ? 0xA5U + step : step <= 45U ? 0xE4U + (step - 18U) : step - 46U;
 }
 
-static int genesis_vdp_hv_counter_read(const GenesisDeviceState *devices, uint64_t master_ticks, const GenesisVideoTiming *video, uint16_t *hv_out) {
+static int genesis_vdp_hv_counter_live(const GenesisDeviceState *devices, uint64_t master_ticks, const GenesisVideoTiming *video, uint16_t *hv_out) {
   const uint64_t ntsc = master_ticks + genesis_video_ntsc_shift(video);
   const uint32_t line = (uint32_t)((ntsc % GENESIS_NTSC_MASTER_TICKS_PER_FRAME) / GENESIS_NTSC_MASTER_TICKS_PER_LINE);
   const uint32_t in_line = (uint32_t)(ntsc % GENESIS_NTSC_MASTER_TICKS_PER_LINE);
   const uint16_t width = (uint16_t)(devices->vdp.registers[12] & UINT16_C(0x0081));
   uint32_t v;
-  if ((devices->vdp.registers[0] & UINT16_C(0x0002)) != 0U || (devices->vdp.registers[12] & UINT16_C(0x0026)) != 0U ||
+  if ((devices->vdp.registers[12] & UINT16_C(0x0026)) != 0U ||
       ((devices->vdp.registers[1] & UINT16_C(0x0008)) != 0U && video->lines_per_frame == 0U) || (devices->vdp.registers[1] & UINT16_C(0x0004)) == 0U ||
       (width != UINT16_C(0x0000) && width != UINT16_C(0x0081)))
     return 0;
@@ -1364,6 +1393,13 @@ static int genesis_vdp_hv_counter_read(const GenesisDeviceState *devices, uint64
     v &= 0xFFU;
   }
   *hv_out = (uint16_t)((v << 8) | genesis_hv_h_counter(in_line, width == UINT16_C(0x0081)));
+  return 1;
+}
+
+static int genesis_vdp_hv_counter_read(const GenesisDeviceState *devices, uint64_t master_ticks, const GenesisVideoTiming *video, uint16_t *hv_out) {
+  if ((devices->vdp.registers[0] & UINT16_C(0x0002)) == 0U) return genesis_vdp_hv_counter_live(devices, master_ticks, video, hv_out);
+  if (devices->vdp.hv_latch_valid == 0U) return 0;
+  *hv_out = devices->vdp.hv_latch;
   return 1;
 }
 
@@ -1419,7 +1455,7 @@ static int genesis_vdp_access(GenesisRuntime *runtime, GenesisDeviceState *devic
     return genesis_vdp_data_port_cpu_write(runtime, devices, width, *value);
   }
   if (width == GENESIS_ACCESS_WORD && address == UINT32_C(0x00C00004)) {
-    return genesis_vdp_control_port_write_word(devices, (uint16_t)(*value & 0xFFFFU));
+    return genesis_vdp_control_port_write_word(runtime, devices, (uint16_t)(*value & 0xFFFFU));
   }
   /* SEG-007-T091 (second frontier pass) originally decomposed a LONG
      CONTROL-port write into two sequential WORD writes right here. SEG-007-
@@ -1673,6 +1709,7 @@ static GenesisAccessResultKind genesis_route_access_unrecorded(GenesisRuntime *r
     return GENESIS_ACCESS_FAIL;
   }
   byte_count = (uint32_t)width;
+  address = genesis_canonical_address(address);
   if ((address & UINT32_C(0xFF000000)) != 0U) {
     *stop_out = genesis_access_stop(GENESIS_STOP_UNSUPPORTED_MEMORY_REGION,
                                     GENESIS_DIAG_EFFECTIVE_ADDRESS_NOT_24BIT);
@@ -2173,7 +2210,7 @@ int genesis_m68k_checkpoint_write_detail(FILE *output, const GenesisRuntime *run
 /* Device-visible classification only (work RAM and cartridge ROM are not
    device accesses); same predicate order as the router. 0 = not a device. */
 static uint8_t genesis_history_device_region(uint32_t address) {
-  if (address < UINT32_C(0x00400000) || genesis_is_work_ram(address, 1U)) return 0U;
+  if (address < UINT32_C(0x00400000) || genesis_is_work_ram(genesis_canonical_address(address), 1U)) return 0U;
   if (genesis_is_device(address)) return GENESIS_HISTORY_REGION_CONTROLLER_IO;
   if (genesis_is_psg_region(address)) return GENESIS_HISTORY_REGION_PSG;
   if (genesis_is_ym2612_region(address)) return GENESIS_HISTORY_REGION_YM2612;
@@ -2243,6 +2280,7 @@ static void genesis_device_checkpoint_finalize(GenesisRuntime *runtime) {
   h = genesis_fnv_bytes(h, d->vdp.status_register, 2U);
   h = genesis_fnv_bytes(h, d->vdp.data_port_transfer_code, 1U);
   h = genesis_fnv_bytes(h, d->vdp.data_port_transfer_code_valid, 1U);
+  if (d->vdp.hv_latch_valid != 0U) h = genesis_fnv_bytes(h, d->vdp.hv_latch, 2U); /* only while latched: other digests are unchanged */
   cp->component[0] = h;
   h = basis;
   h = genesis_fnv_bytes(h, (uint64_t)d->vdp.dma.phase, 1U);
@@ -2382,6 +2420,7 @@ static GenesisAccessResultKind genesis_route_access_classified(GenesisRuntime *r
     *value = 0U;
     status = GENESIS_ACCESS_OK;
   } else {
+    if (runtime != 0) genesis_runtime_unquiet(runtime); /* ADR 0417: a device access may change what the next boundary does */
     status = genesis_route_access_unrecorded(runtime, address, width, direction, value, stop_out);
   }
   if (status == GENESIS_ACCESS_OK && runtime != 0 && runtime->m68k_checkpoint.enabled && is_write_kind &&
@@ -2402,6 +2441,20 @@ static GenesisAccessResultKind genesis_route_access_classified(GenesisRuntime *r
                              (uint8_t)bus_kind);
   }
   return status;
+}
+
+/* ADR 0417 (runtime.h). Everything it declines - no such region, the end of the cartridge window, an access that can reach the save RAM - is the routed access's to answer. */
+int genesis_direct_rom_read(const GenesisRuntime *runtime, uint32_t address, uint32_t bytes, uint32_t *value) {
+  const GenesisOwnedCartridgeRegion *region = runtime->owned_regions;
+  const uint8_t *source;
+  if (runtime->owned_region_count == 0U || region->begin != 0U || region->length != region->end || address >= region->end || bytes > region->end - address ||
+      address >= UINT32_C(0x00400000) || (runtime->cartridge_sram != 0 && address + bytes > SEGARECOMP_GENESIS_CARTRIDGE_SRAM_WINDOW_BEGIN))
+    return 0;
+  source = &region->data[address];
+  *value = bytes == 1U ? source[0]
+           : bytes == 2U ? ((uint32_t)source[0] << 8U) | source[1]
+                         : ((uint32_t)source[0] << 24U) | ((uint32_t)source[1] << 16U) | ((uint32_t)source[2] << 8U) | source[3];
+  return 1;
 }
 
 GenesisAccessResultKind genesis_route_access_bus(GenesisRuntime *runtime, GenesisBusKind bus_kind, uint32_t address,
@@ -3312,7 +3365,9 @@ static void genesis_m68k_wait_while_stopped(GenesisRuntime *runtime, GenesisCont
 }
 
 void genesis_m68k_enter_stopped_state(GenesisRuntime *runtime) {
-  if (runtime != 0) runtime->m68k_interrupt.stopped = 1U;
+  if (runtime == 0) return;
+  runtime->m68k_interrupt.stopped = 1U;
+  genesis_runtime_unquiet(runtime);
 }
 
 /* SEG-026-T001: execution-PC coverage (see GenesisExecutionCoverage in runtime.h). Host-side bookkeeping
@@ -3415,10 +3470,7 @@ static void genesis_execution_coverage_successor(GenesisExecutionCoverage *cover
  * `runtime->pc` already advanced (and possibly overridden by an admitted
  * IRQ6 exception's handler entry) after exactly one guest step.
  */
-GenesisControlTransfer genesis_runtime_step(GenesisRuntime *runtime, GenesisDispatchFunction dispatch) {
-  GenesisControlTransfer result = {0};
-  if (runtime == 0 || dispatch == 0)
-    return genesis_internal_dispatch_inconsistency_stop(runtime);
+static inline GenesisControlTransfer genesis_runtime_step_core(GenesisRuntime *runtime, GenesisDispatchFunction dispatch) {
   /* SEG-007-T252 / ADR-0040 correction: record the PC-about-to-dispatch value
      into the bounded diagnostic-only circular history, at this single
      documented boundary, before dispatch() runs. Pure side-channel append --
@@ -3436,8 +3488,12 @@ GenesisControlTransfer genesis_runtime_step(GenesisRuntime *runtime, GenesisDisp
      as a guard against an already-BUSY runtime state, never as the sole
      suspension mechanism. It must still precede the dispatch() call below,
      not follow it. */
-  if (!genesis_vdp_drain_memory_to_vdp_dma(runtime, &result)) return result;
-  result = dispatch(runtime);
+  if (runtime->devices.vdp.dma.phase == GENESIS_VDP_DMA_BUSY) {
+    GenesisControlTransfer refused = {0};
+    if (!genesis_vdp_drain_memory_to_vdp_dma(runtime, &refused)) return refused;
+  }
+  /* Initialized from the call, never assigned: the 640-byte record is then built in the caller's own storage and not copied. */
+  GenesisControlTransfer result = dispatch(runtime);
   if (result.kind != GENESIS_CONTINUE_AT_PC) return result;
   /* T131 deliberately defines only UNKNOWN, so this pure resolved-target
    * classifier is presently a no-op.  Keeping it here makes a later,
@@ -3452,34 +3508,63 @@ GenesisControlTransfer genesis_runtime_step(GenesisRuntime *runtime, GenesisDisp
   return result;
 }
 
-static GenesisControlTransfer genesis_runtime_retire_m68k_instruction_impl(
+GenesisControlTransfer genesis_runtime_step(GenesisRuntime *runtime, GenesisDispatchFunction dispatch) {
+  if (runtime == 0 || dispatch == 0) return genesis_internal_dispatch_inconsistency_stop(runtime);
+  genesis_runtime_unquiet(runtime); /* the host may have changed anything since the last step */
+  return genesis_runtime_step_core(runtime, dispatch);
+}
+
+/* ADR 0417: how long genesis_runtime_retire_quiet may answer for the full retirement. The full path does something other than advance the clock only when a scanline starts (every
+ * VBlank onset is the start of one), when the Z80 is a synchronization quantum behind, when an interrupt level is sampled, or when an observer or a checkpoint counts retirements.
+ * The first two are times; the bound is the earlier one. For the rest there is no quiet time at all. What can change them between two retirements is a routed device access, a
+ * STOP, a function hook or the host, and each of those clears the bound (genesis_runtime_unquiet). */
+static void genesis_runtime_update_quiet(GenesisRuntime *runtime) {
+  uint64_t until = runtime->raster.next_line_tick;
+  runtime->quiet_until_ticks = 0U;
+  if (!runtime->raster.initialized || runtime->m68k_interrupt.sampled_level != 0U || runtime->m68k_interrupt.level7_edge_pending || runtime->m68k_interrupt.stopped ||
+      runtime->execution_coverage != 0 || runtime->m68k_checkpoint.enabled || runtime->execution_history.detail_enabled)
+    return;
+  if (runtime->z80_hooks != 0 && runtime->z80_hooks->run_to != 0) {
+    const uint64_t due = runtime->z80_synced_ticks + (runtime->z80_sync_quantum != 0U ? runtime->z80_sync_quantum : UINT64_C(512));
+    if (due < until) until = due;
+  }
+  runtime->quiet_cycle_ticks = genesis_m68k_cycle_ticks(runtime);
+  runtime->quiet_until_ticks = until;
+}
+
+/* ADR 0417: `out` is the caller's own return storage, so that the 640-byte record is not copied on its way up. */
+static void genesis_runtime_retire_m68k_instruction_impl(
     GenesisRuntime *runtime, uint32_t m68k_cycles, uint32_t next_pc,
-    const GenesisControlTransfer *pending_stop) {
-  GenesisControlTransfer result = {0};
+    const GenesisControlTransfer *pending_stop, GenesisControlTransfer *out) {
   const int stop_pending = pending_stop != 0;
-  if (runtime == 0 || (stop_pending && pending_stop->kind != GENESIS_STOP))
-    return genesis_internal_dispatch_inconsistency_stop(runtime);
+  if (runtime == 0 || (stop_pending && pending_stop->kind != GENESIS_STOP)) {
+    *out = genesis_internal_dispatch_inconsistency_stop(runtime);
+    return;
+  }
+  memset(out, 0, sizeof *out); /* whatever makes this a stop may fill in only part of the record */
   if (runtime->execution_coverage != 0) genesis_execution_coverage_retire(runtime->execution_coverage);
-  result.kind = GENESIS_CONTINUE_AT_PC;
-  result.next_pc = next_pc;
+  out->kind = GENESIS_CONTINUE_AT_PC;
+  out->next_pc = next_pc;
   runtime->pc = next_pc;
-  (void)genesis_irq6_scheduler_and_admit(runtime, m68k_cycles, !stop_pending, &result);
+  (void)genesis_irq6_scheduler_and_admit(runtime, m68k_cycles, !stop_pending, out);
   /* SEG-021-T020: a STOP whose own boundary accepted nothing waits here. */
-  if (!stop_pending && result.kind == GENESIS_CONTINUE_AT_PC && runtime->m68k_interrupt.stopped)
-    genesis_m68k_wait_while_stopped(runtime, &result);
+  if (!stop_pending && out->kind == GENESIS_CONTINUE_AT_PC && runtime->m68k_interrupt.stopped)
+    genesis_m68k_wait_while_stopped(runtime, out);
   if (runtime->m68k_checkpoint.enabled) genesis_m68k_checkpoint_finalize(runtime);
   if (runtime->execution_coverage != 0)
     genesis_execution_coverage_successor(runtime->execution_coverage,
-                                         !stop_pending && result.kind == GENESIS_CONTINUE_AT_PC, result.next_pc,
+                                         !stop_pending && out->kind == GENESIS_CONTINUE_AT_PC, out->next_pc,
                                          next_pc);
-  if (stop_pending && result.kind == GENESIS_CONTINUE_AT_PC) return *pending_stop;
-  return result;
+  genesis_runtime_update_quiet(runtime);
+  if (stop_pending && out->kind == GENESIS_CONTINUE_AT_PC) *out = *pending_stop;
 }
 
 GenesisControlTransfer genesis_runtime_retire_m68k_instruction(GenesisRuntime *runtime,
                                                                 uint32_t m68k_cycles,
                                                                 uint32_t next_pc) {
-  return genesis_runtime_retire_m68k_instruction_impl(runtime, m68k_cycles, next_pc, 0);
+  GenesisControlTransfer result;
+  genesis_runtime_retire_m68k_instruction_impl(runtime, m68k_cycles, next_pc, 0, &result);
+  return result;
 }
 
 GenesisControlTransfer genesis_runtime_retire_m68k_instruction_before_stop(
@@ -3487,7 +3572,11 @@ GenesisControlTransfer genesis_runtime_retire_m68k_instruction_before_stop(
     const GenesisControlTransfer *pending_stop) {
   if (runtime == 0 || pending_stop == 0 || pending_stop->kind != GENESIS_STOP)
     return genesis_internal_dispatch_inconsistency_stop(runtime);
-  return genesis_runtime_retire_m68k_instruction_impl(runtime, m68k_cycles, next_pc, pending_stop);
+  {
+    GenesisControlTransfer result;
+    genesis_runtime_retire_m68k_instruction_impl(runtime, m68k_cycles, next_pc, pending_stop, &result);
+    return result;
+  }
 }
 
 GenesisControlTransfer genesis_runtime_retire_m68k_instruction_at(GenesisRuntime *runtime, uint32_t retired_pc,
@@ -3515,7 +3604,11 @@ GenesisControlTransfer genesis_runtime_retire_m68k_instruction_at_before_stop(
     genesis_history_append(runtime, GENESIS_HISTORY_RETIRED, retired_pc, next_pc, 0U, 0U, 0U, 0U);
     ++runtime->execution_history.retired_count;
   }
-  return genesis_runtime_retire_m68k_instruction_impl(runtime, m68k_cycles, next_pc, pending_stop);
+  {
+    GenesisControlTransfer result;
+    genesis_runtime_retire_m68k_instruction_impl(runtime, m68k_cycles, next_pc, pending_stop, &result);
+    return result;
+  }
 }
 
 /*
@@ -3692,7 +3785,6 @@ int genesis_runtime_configure_run(GenesisRuntime *runtime, GenesisControlTransfe
 
 GenesisControlTransfer genesis_runtime_run(GenesisRuntime *runtime, GenesisDispatchFunction dispatch,
                                            uint32_t dispatch_allowance) {
-  GenesisControlTransfer result = {0};
   uint32_t step;
 #if defined(_WIN32)
   /* SEG-018-T006: report bytes are canonical ("\n" only) and hashed/compared
@@ -3703,7 +3795,11 @@ GenesisControlTransfer genesis_runtime_run(GenesisRuntime *runtime, GenesisDispa
 #endif
   if (runtime == 0 || dispatch == 0 || dispatch_allowance == 0U)
     return genesis_internal_dispatch_inconsistency_stop(runtime);
-  if (genesis_runtime_configure_run(runtime, &result) != 0) return result;
+  {
+    GenesisControlTransfer refusal = {0};
+    if (genesis_runtime_configure_run(runtime, &refusal) != 0) return refusal;
+  }
+  genesis_runtime_unquiet(runtime); /* the host may have changed anything since the last slice */
   if (runtime->frame_hooks != 0 && runtime->frame_hooks->start != 0) runtime->frame_hooks->start(runtime->frame_hooks->ctx, runtime); /* SEG-138-T001: idempotent per machine start */
   if (runtime->host_yield_request != 0U) {   /* SEG-146-T006: yield requested by the `start` hook itself (a replay that ends at power-on) */
     GenesisControlTransfer yielded = {0};
@@ -3713,7 +3809,7 @@ GenesisControlTransfer genesis_runtime_run(GenesisRuntime *runtime, GenesisDispa
     return yielded;
   }
   for (step = 0U; step < dispatch_allowance; ++step) {
-    result = genesis_runtime_step(runtime, dispatch);
+    const GenesisControlTransfer result = genesis_runtime_step_core(runtime, dispatch);
     if (result.kind != GENESIS_CONTINUE_AT_PC) return result;
     if (runtime->host_yield_request != 0U) {   /* SEG-146-T006: a host hook asked to yield on this exact dispatch boundary: a resumable slice end, never a stop */
       GenesisControlTransfer yielded = {0};
@@ -3791,6 +3887,7 @@ static void genesis_sha_device(GenesisSha256 *s, const GenesisDeviceState *d) {
   uint32_t i; genesis_sha_u8(s,d->z80_bus.bus_requested); genesis_sha_u8(s,d->z80_bus.bus_granted); genesis_sha_u8(s,d->z80_bus.reset_released); genesis_sha_u8(s,(uint8_t)(d->z80_bus.bank >> 8)); genesis_sha_u8(s,(uint8_t)d->z80_bus.bank); genesis_sha256_update(s,d->z80_bus.z80_ram,GENESIS_Z80_RAM_BYTES);
   for(i=0U;i<GENESIS_VDP_REGISTER_COUNT;++i) { genesis_sha_u16(s,d->vdp.registers[i]); }
   genesis_sha_u8(s,d->vdp.control_port_awaiting_second_word); genesis_sha_u16(s,d->vdp.control_port_first_word); genesis_sha_u32(s,d->vdp.addressed_pointer); genesis_sha_u16(s,d->vdp.auto_increment_value); genesis_sha_u16(s,d->vdp.status_register); genesis_sha_u8(s,d->vdp.data_port_transfer_code); genesis_sha_u8(s,d->vdp.data_port_transfer_code_valid); genesis_sha256_update(s,d->vdp.vram,GENESIS_VDP_VRAM_BYTES); genesis_sha256_update(s,d->vdp.cram,GENESIS_VDP_CRAM_BYTES); genesis_sha256_update(s,d->vdp.vsram,GENESIS_VDP_VSRAM_BYTES); genesis_sha_u8(s,(uint8_t)d->vdp.dma.phase); genesis_sha_u8(s,(uint8_t)d->vdp.dma.kind); genesis_sha_u32(s,d->vdp.dma.source_address); genesis_sha_u32(s,d->vdp.dma.remaining_length); genesis_sha_u32(s,d->vdp.dma.fill_byte_count); genesis_sha_u32(s,d->vdp.dma.transfer_access_count); genesis_sha_u8(s,d->vdp.dma.write_target_code);
+  if (d->vdp.hv_latch_valid != 0U) genesis_sha_u16(s,d->vdp.hv_latch); /* only while latched: other digests are unchanged */
   genesis_sha_u32(s,d->psg.write_count); genesis_sha_u32(s,d->psg.write_digest); genesis_sha256_update(s,d->controller_io.data,3U); genesis_sha256_update(s,d->controller_io.ctrl,3U); genesis_sha_u8(s,d->interrupt.vblank_pending); genesis_sha_u32(s,d->interrupt.vblank_status_read_count); genesis_sha_u32(s,d->interrupt.vblank_transition_count); genesis_sha_u8(s,d->interrupt.checkpoint_entered); genesis_sha_u32(s,d->interrupt.vblank_transition_count_at_checkpoint_entry);
 }
 

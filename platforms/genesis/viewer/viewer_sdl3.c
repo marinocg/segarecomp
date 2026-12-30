@@ -13,7 +13,7 @@
 #include "vdp_render.h"
 #include "viewer_effects.h"
 #ifdef SEGARECOMP_MOD_VIEWER
-int segarecomp_mod_has_canvas(void);   /* ADR 0415: mod_capture.cpp */
+int segarecomp_mod_has_canvas(void);   /* ADR 0418: mod_capture.cpp */
 #endif
 #include "virtual_sprite.h"
 
@@ -269,7 +269,7 @@ static int fx_present_view(GenesisSdl3Viewer *v, int index) {
   const GenesisFxView *view = &v->fx->view[index];
   SvExtendedSurface s;
   SvOverlayLayer layers[GENESIS_COMPAT_LAYERS_MAX];
-  sv_host_set_canvas_phase(v->host, (float)v->fx->plan.phase[index] / 65536.0f);   /* ADR 0415: a mod's own picture moves with it */
+  sv_host_set_canvas_phase(v->host, (float)v->fx->plan.phase[index] / 65536.0f);   /* ADR 0418: a mod's own picture moves with it */
   if (v->fx->volume != SV_VOLUME_OFF) sv_host_set_ranks(v->host, view->rank_native, v->fx->have_suppressed ? view->rank_suppressed : NULL, v->fx->have_wide ? view->rank_wide : NULL);
   if (!v->fx_extended) return sv_host_present(v->host, view->native, (int)v->fx_w, (int)v->fx_h, (int)(v->fx_w * 3U));
   s = v->fx_surface;
@@ -374,9 +374,7 @@ static int sdl_present(void *ctx, const GenesisFrameArtifact *frame) {
   if (width == 0U || width > GENESIS_FRAME_MAX_WIDTH || height == 0U || height > GENESIS_FRAME_MAX_HEIGHT) return -1;
   {
     const uint64_t t_rgb = sv_perf_span_begin(v->perf);
-    for (unsigned row = 0; row < height; ++row) {
-      if (genesis_vdp_frame_row_rgb888(frame, row, &rgb[(size_t)row * width * 3U]) != 0) return -1;
-    }
+    if (genesis_vdp_frame_rgb888(frame, rgb, (size_t)width * 3U) != 0) return -1;
     sv_perf_span_end(v->perf, SV_SPAN_RGB_CONVERT, t_rgb);
   }
   if (v->ext_attached && v->frame_sequence != NULL) {
@@ -415,9 +413,7 @@ static int sdl_present(void *ctx, const GenesisFrameArtifact *frame) {
         if (r->compat_accepted != 0U && (r->compat_reason == 0U || r->compat_reason == (uint8_t)GENESIS_COMPAT_FAULT)) {
           if (r->sprites_suppressed != 0U) {   /* SEG-148-T015: the native area without the game sprites the provider's HUD replaces; a composed virtual-sprite picture (below) replaces this one */
             const GenesisFrameArtifact *presented = genesis_vdp_sprite_suppressed_native();
-            int built = presented != NULL;
-            for (unsigned y = 0U; built && y < r->native_h; ++y) built = genesis_vdp_frame_row_rgb888(presented, y, g_presented_native + (size_t)y * r->native_w * 3U) == 0;
-            if (built) surface.native_picture = g_presented_native;
+            if (presented != NULL && genesis_vdp_frame_rgb888(presented, g_presented_native, (size_t)r->native_w * 3U) == 0) surface.native_picture = g_presented_native;
           }
           if (r->authored) { surface.source = SV_EXTSRC_AUTHORED; v->compat_stats.authored += 1U; }
           else if (r->authored_row_count > 0U) { surface.authored_rows = r->authored_rows; surface.authored_row_count = (int)r->authored_row_count; }   /* W04: row provenance of a partial frame */
@@ -653,7 +649,7 @@ GenesisSdl3Viewer *genesis_sdl3_viewer_open_platform(const char *title, int scal
   cfg.widescreen_caps = sdl_widescreen_caps;
   cfg.widescreen_ctx = v;
 #ifdef SEGARECOMP_MOD_VIEWER
-  cfg.want_canvas = segarecomp_mod_has_canvas();   /* ADR 0415 */
+  cfg.want_canvas = segarecomp_mod_has_canvas();   /* ADR 0418 */
 #endif
   load_pad_script(v);
   v->host = sv_host_open(&cfg);

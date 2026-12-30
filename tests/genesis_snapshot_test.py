@@ -365,6 +365,28 @@ def main():
         fh = full(out)
         check(statuses(out, "SNAP") == [0] and statuses(out, "RESTORE") == [0] and len(fh) == 4 and fh[0] == fh[2] and fh[1] == fh[3], "a program with an empty Z80 registry links and round-trips (no image hash table needed)")
 
+        # ================= a latched HV counter (ADR 0416) =================
+        def latch_script(first, second):
+            s = Script()
+            s.vdp_setup()
+            for word in (0x8164, 0x8C81, first):
+                s.w16(VDP_CTRL, word)
+            s.advance(3000)
+            s.raw("snap 1")
+            s.raw("layout 1")
+            s.raw("fullhash")
+            s.w16(VDP_CTRL, second)
+            s.raw("fullhash")
+            s.raw("restore 1")
+            s.raw("fullhash")
+            out = run(exes["none"], s, "sram")
+            return sections(out)[0], full(out), statuses(out, "RESTORE")
+        held, fh, st = latch_script(0x8002, 0x8000)
+        check(st == [0] and len(fh) == 3 and fh[0] == fh[2] != fh[1], "a latched HV counter survives capture and restore")
+        free_running, fh, st = latch_script(0x8000, 0x8002)
+        check(st == [0] and len(fh) == 3 and fh[0] == fh[2] != fh[1], "a state without a latched counter releases the machine's latch")
+        check(held[SECTION["VDP"]][1] == free_running[SECTION["VDP"]][1] + 2, "the held value takes two bytes, and only while it is held")
+
         # ================= sound-disabled build =================
         s = Script()
         scenario_prefix(s, False)

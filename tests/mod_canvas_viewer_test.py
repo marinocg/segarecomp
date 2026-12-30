@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ADR 0415: the SDK's canvas example (platforms/genesis/sdk/examples/canvas-native, ABI 2 minor 9, render.canvas) in BUILT programs. FABRICATED gameplay fixture only (no commercial image).
+"""ADR 0418: the SDK's canvas example (platforms/genesis/sdk/examples/canvas-native, ABI 2 minor 9, render.canvas) in BUILT programs. FABRICATED gameplay fixture only (no commercial image).
 
 Proves: (1) a mod describes a picture in a headless program and a played one alike, twice the same, and the guest ends exactly as in Vanilla; (2) without a graphics processor the played program shows the
 game's own picture and says so, never a fault; (3) with one (a software Vulkan counts) the mod's picture is drawn, F2's setting shows the original's exact pixels, and no choice of the player changes the

@@ -402,6 +402,96 @@ void test_rejects_null_arguments() {
         "produce_frame rejects NULL frame_out");
 }
 
+// ADR 0416: a sprite at raw X 0 hides the sprites after it on its lines, when a sprite with another X came before it on the
+// line or the line above used up its cells.
+void solid_sprite(Fixture &f, unsigned entry, int y, uint8_t size, uint8_t link, uint16_t raw_x) {
+  write_sprite_entry(f.vram, 0x5000U + entry * 8U, (uint16_t)(y + GENESIS_VDP_SPRITE_COORD_BIAS), size, link,
+                     sprite_tile_word(1, 2, 0x20), raw_x);
+}
+uint8_t pixel(const Fixture &f, unsigned x, unsigned y) {
+  static GenesisFrameArtifact frame;
+  if (genesis_vdp_produce_frame(f.vram, f.vsram, f.cram, f.regs, &frame) != 0) return 0xFF;
+  return frame.pixels[y * frame.width + x];
+}
+void make_solid(Fixture &f) { std::memset(&f.vram[0x20 * 32], 0x99, 16 * 32); }
+
+void test_sprite_mask() {
+  constexpr uint8_t sprite = 41;
+  constexpr uint16_t left = 128 + 32, right = 128 + 200;
+  Fixture f;
+  make_solid(f);
+  // 0 visible (lines 100-115), 1 mask (lines 104-111), 2 hidden where the mask is
+  solid_sprite(f, 0, 100, 0x01, 1, left);
+  solid_sprite(f, 1, 104, 0x00, 2, 0);
+  solid_sprite(f, 2, 100, 0x01, 0, right);
+  check(pixel(f, 32, 105) == sprite, "mask: the sprite before it stays");
+  check(pixel(f, 200, 103) == sprite && pixel(f, 200, 112) == sprite, "mask: a sprite after it shows on the lines above and below");
+  check(pixel(f, 200, 104) != sprite && pixel(f, 200, 111) != sprite, "mask: a sprite after it is hidden on every line it covers");
+  solid_sprite(f, 1, 104, 0x00, 2, 1);
+  check(pixel(f, 200, 105) == sprite, "mask: raw X 1 is no mask");
+  solid_sprite(f, 1, 104, 0x00, 2, 0x200);  // only nine bits count
+  check(pixel(f, 200, 105) != sprite, "mask: raw X is nine bits");
+
+  // the mask is the first sprite of the line: no effect; a second one after it neither
+  solid_sprite(f, 0, 104, 0x00, 1, 0);
+  solid_sprite(f, 1, 104, 0x00, 2, 0);
+  check(pixel(f, 200, 105) == sprite, "mask: without a sprite before it on the line it hides nothing");
+
+  // the line above (103) uses `wide` * 4 cells; on line 104 the mask is the first sprite
+  for (unsigned wide = 9; wide <= 10; ++wide) {
+    Fixture g;
+    make_solid(g);
+    solid_sprite(g, 0, 104, 0x00, 1, 0);
+    for (unsigned i = 1; i <= wide; ++i) solid_sprite(g, i, 96, 0x0C, (uint8_t)(i + 1U), left);
+    solid_sprite(g, wide + 1U, 100, 0x01, 0, right);
+    check((pixel(g, 200, 104) == sprite) == (wide == 9U), "mask: as first sprite it hides only below a line that used up its cells");
+    check(pixel(g, 200, 105) == sprite, "mask: and only on the line right below");
+  }
+}
+
+// ADR 0417: the whole-picture conversion keeps its colours from row to row. Every row, with a palette of its own, still
+// has the colours the pixel decoder gives for that row's CRAM, shadowed and highlighted ones included.
+void test_whole_frame_rgb() {
+  static GenesisFrameArtifact frame;
+  static uint8_t rgb[GENESIS_FRAME_MAX_HEIGHT][GENESIS_FRAME_MAX_WIDTH * 3U + 5U];
+  uint32_t seed = 7U;
+  const auto rnd = [&seed](uint32_t below) {
+    seed = seed * 1664525U + 1013904223U;
+    return static_cast<uint32_t>((static_cast<uint64_t>(seed) * below) >> 32);
+  };
+  bool same = true, kept = true;
+  for (int round = 0; round < 6; ++round) {
+    std::memset(&frame, 0, sizeof frame);
+    std::memset(rgb, 0xA5, sizeof rgb);
+    frame.width = round % 2 == 0 ? 320U : 256U;
+    frame.height = round % 3 == 0 ? 240U : 224U;
+    frame.palette_count = 20U;
+    for (uint8_t &b : frame.palette_snapshot) b = static_cast<uint8_t>(rnd(256U));
+    for (unsigned k = 0; k + 1U < frame.palette_count; ++k) {
+      std::memcpy(frame.extra_palettes[k], k == 0U ? frame.palette_snapshot : frame.extra_palettes[k - 1U], sizeof frame.palette_snapshot);
+      for (uint32_t n = rnd(9U); n != 0U; --n) frame.extra_palettes[k][rnd(GENESIS_VDP_CRAM_BYTES)] = static_cast<uint8_t>(rnd(256U));
+    }
+    for (uint8_t &slot : frame.row_palette) slot = static_cast<uint8_t>(rnd(frame.palette_count));
+    for (uint8_t &p : frame.pixels) p = static_cast<uint8_t>(rnd(3U) << 6 | rnd(64U));
+    check(genesis_vdp_frame_rgb888(&frame, rgb[0], sizeof rgb[0]) == 0, "whole-picture RGB: accepted");
+    for (unsigned y = 0; y < frame.height; ++y) {
+      const unsigned slot = frame.row_palette[y];
+      const uint8_t *cram = slot == 0U ? frame.palette_snapshot : frame.extra_palettes[slot - 1U];
+      for (unsigned x = 0; x < frame.width; ++x) {
+        const uint8_t *have = &rgb[y][x * 3U];
+        GenesisRgb888 want{};
+        same = genesis_vdp_decode_pixel(cram, frame.pixels[static_cast<size_t>(y) * frame.width + x], &want) == 0 && want.r == have[0] &&
+               want.g == have[1] && want.b == have[2] && same;
+      }
+      kept = rgb[y][frame.width * 3U] == 0xA5U && kept;
+    }
+  }
+  check(same, "whole-picture RGB: every pixel has its row's colour");
+  check(kept, "whole-picture RGB: nothing is written past a row");
+  frame.row_palette[3] = static_cast<uint8_t>(frame.palette_count);
+  check(genesis_vdp_frame_rgb888(&frame, rgb[0], sizeof rgb[0]) != 0, "whole-picture RGB: a palette the picture does not have is refused");
+}
+
 } // namespace
 
 int main() {
@@ -412,6 +502,8 @@ int main() {
   test_one_vram_byte_mutation_changes_output_deterministically();
   test_fails_closed_outside_bound_display_mode_leaves_sentinel_untouched();
   test_rejects_null_arguments();
+  test_sprite_mask();
+  test_whole_frame_rgb();
 
   if (failures != 0) {
     std::printf("%d check(s) failed\n", failures);

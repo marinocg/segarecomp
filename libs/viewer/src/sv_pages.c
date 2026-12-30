@@ -112,7 +112,7 @@ static void build_hardware(SvHost *h, SvPage *p) {
   if (v->fps_target != SV_FPS_CONSOLE) add_toggle(p, I_FADES, "Smooth Fades", v->smooth_fades, "Colour fades move with Smooth Motion instead of stepping with the game.");
   add_note(p, sv_host_profile_active(h) ? "Saved for this game. F2 switches the renderer in the game." : "F2 switches the renderer in the game.");
 }
-/* ADR 0415: the mod's own picture: the switch, and everything about how it is drawn. The panel stands beside the picture, which changes at once. */
+/* ADR 0418: the mod's own picture: the switch, and everything about how it is drawn. The panel stands beside the picture, which changes at once. */
 static void build_canvas_rows(SvHost *h, SvPage *p) {
   static const char *const which[] = {"Original game", "Mod"};
   const int state = sv_host_canvas_state(h);
@@ -198,7 +198,7 @@ static void build_video_core(SvHost *h, SvPage *p, int full) {
   const char *ws_status;
   SvWidescreenCaps caps;
   int k;
-  build_canvas_rows(h, p);   /* ADR 0415 */
+  build_canvas_rows(h, p);   /* ADR 0418 */
   /* the picture and the window first, the CRT effect and its strengths after (a section of their own on the full page) */
   add_toggle(p, I_FULLSCREEN, "Fullscreen", v->fullscreen, "Borderless desktop fullscreen; no display mode change. F11 also toggles.");
   add_choice(p, I_SCALE, "Scaling", (int)v->scale, 2, scale, "Fit uses any size; Integer keeps whole-number pixel multiples when they fit.");
@@ -956,7 +956,7 @@ void sv_pages_apply(SvHost *h, SvMenuEvent ev) {
     return;
   }
   /* SV_EVENT_CHANGED */
-  if (ev.item_id > I_CANVAS_OPTION && ev.item_id <= I_CANVAS_OPTION + SV_CANVAS_OPTIONS) {   /* ADR 0415: the mod's own option */
+  if (ev.item_id > I_CANVAS_OPTION && ev.item_id <= I_CANVAS_OPTION + SV_CANVAS_OPTIONS) {   /* ADR 0418: the mod's own option */
     sv_canvas_choose(v, ev.item_id - I_CANVAS_OPTION, ev.value);
     sv_host_mark_dirty(h);
     sv_pages_rebuild(h);
@@ -1016,7 +1016,7 @@ void sv_pages_apply(SvHost *h, SvMenuEvent ev) {
     case I_VSYNC: v->vsync = ev.value; sv_host_apply_video(h); break;
     case I_FPS: v->show_fps = ev.value; break;
     case I_PERF: v->perf_overlay = ev.value; break;
-    case I_CANVAS: v->canvas = ev.value; h->canvas_broken = 0; sv_pages_rebuild(h); break;   /* ADR 0415 */
+    case I_CANVAS: v->canvas = ev.value; h->canvas_broken = 0; sv_pages_rebuild(h); break;   /* ADR 0418 */
     case I_CANVAS_PRESET: sv_canvas_preset_apply(v, (SvCanvasPreset)ev.value); h->canvas_broken = 0; sv_pages_rebuild(h); break;
     case I_CANVAS_SHADOWS: v->canvas_shadows = ev.value; sv_pages_rebuild(h); break;
     case I_CANVAS_REFLECTIONS: v->canvas_reflections = ev.value; sv_pages_rebuild(h); break;

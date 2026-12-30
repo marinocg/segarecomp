@@ -1,7 +1,7 @@
 #ifndef SEGARECOMP_VIEWER_SV_CANVAS_H
 #define SEGARECOMP_VIEWER_SV_CANVAS_H
 
-/* ADR 0415: draws what a mod described (sv_canvas_store.h) with SDL_GPU. It knows no console, no menu and no window: a store, a device and a Look give one finished picture. */
+/* ADR 0418: draws what a mod described (sv_canvas_store.h) with SDL_GPU. It knows no console, no menu and no window: a store, a device and a Look give one finished picture. */
 #include <SDL3/SDL.h>
 
 #include "sv_canvas_store.h"

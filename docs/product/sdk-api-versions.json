@@ -166,7 +166,7 @@
      "tier": "stable-additive",
      "sha256": "9147ee64899b8206dcaae9aab97755b19dd78cfe1ce9b8ce6e04d9717dd91937",
      "change": "additive",
-     "note": "ADR 0415: ABI minor 9 appends SegaGenesisFeatures::canvas and the header segarecomp_mod_canvas.h (meshes, textures, cameras, lights, instances, flat elements and player options of a picture the host draws on the graphics processor) and capability id 23 (render.canvas). Nothing changes for providers of an older minor."
+     "note": "ADR 0418: ABI minor 9 appends SegaGenesisFeatures::canvas and the header segarecomp_mod_canvas.h (meshes, textures, cameras, lights, instances, flat elements and player options of a picture the host draws on the graphics processor) and capability id 23 (render.canvas). Nothing changes for providers of an older minor."
     }
    ]
   },
@@ -301,7 +301,7 @@
      "tier": "beta",
      "sha256": "c2c0976f99aab7563896936f73c04db394c2b046da0a0928682b90442e3a8bf4",
      "change": "additive",
-     "note": "ADR 0415: render.canvas (id 23), Genesis experimental, native only: a picture of the mod's own, drawn on the graphics processor."
+     "note": "ADR 0418: render.canvas (id 23), Genesis experimental, native only: a picture of the mod's own, drawn on the graphics processor."
     }
    ]
   },

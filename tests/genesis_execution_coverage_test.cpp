@@ -100,6 +100,12 @@ void run_steps(GenesisRuntime &r, unsigned steps) {
   }
 }
 
+// ADR 0417: when the short retirement may answer is derived again at every full one; a coverage run never uses it.
+void forget_quiet_time(GenesisRuntime &r) {
+  r.quiet_until_ticks = 0U;
+  r.quiet_cycle_ticks = 0U;
+}
+
 const GenesisExecutionCoverageWitness *witness_for(const Recorded &rec, std::uint32_t pc) {
   for (std::uint64_t i = 0; i < rec.coverage.witness_count; ++i)
     if (rec.witnesses[i].pc == pc) return &rec.witnesses[i];
@@ -116,6 +122,8 @@ void exact_set_and_zero_effect() {
   run_steps(plain, 40U);
   run_steps(observed, 40U);
   observed.execution_coverage = nullptr;
+  forget_quiet_time(plain);
+  forget_quiet_time(observed);
   check(std::memcmp(&plain, &observed, sizeof(GenesisRuntime)) == 0, "coverage has zero semantic effect");
   const std::set<std::uint32_t> expected{0x200U, 0x202U, 0x204U, 0x210U, 0x220U};
   std::set<std::uint32_t> got;
@@ -157,6 +165,8 @@ void interrupt_redirect_and_resumption() {
   run_steps(plain, 12U);
   run_steps(observed, 12U);
   observed.execution_coverage = nullptr;
+  forget_quiet_time(plain);
+  forget_quiet_time(observed);
   check(std::memcmp(&plain, &observed, sizeof(GenesisRuntime)) == 0, "zero semantic effect with interrupts");
   check(rec.coverage.interrupt_redirects >= 1U, "the VBlank interrupt redirected a successor");
   check(rec.coverage.interrupt_resumptions >= 1U, "the handler resumed the interrupted successor");

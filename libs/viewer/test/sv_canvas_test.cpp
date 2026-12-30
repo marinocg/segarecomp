@@ -1,4 +1,4 @@
-// ADR 0415: the canvas without any console: what the recorder accepts, keeps and refuses, and (where SDL finds a Vulkan or Metal device, a software one included) what the renderer makes of a small synthetic scene.
+// ADR 0418: the canvas without any console: what the recorder accepts, keeps and refuses, and (where SDL finds a Vulkan or Metal device, a software one included) what the renderer makes of a small synthetic scene.
 // usage: sv_canvas_test [folder for the pictures as PPM]
 #include "sv_canvas_record.hpp"
 

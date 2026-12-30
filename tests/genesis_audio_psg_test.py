@@ -41,6 +41,22 @@ Z80_PROGRAM = """
         ld (0x7F15),a
         halt
 """
+# The same port through the bank window: nine writes of the bank register select $C00000 ($180), so $8011-$8017 are $C00011-$C00017 (ADR 0416).
+BANKED_PROGRAM = """
+.org 0x0000
+        ld sp,0x1F80
+        xor a
+%s
+        ld a,1
+        ld (0x6000),a
+        ld (0x6000),a
+        ld a,0x9F
+        ld (0x8011),a
+        ld a,0xBF
+        ld (0x8017),a
+        %s
+        halt
+""" % ("\n".join(["        ld (0x6000),a"] * 7), "%s")
 failures = []
 
 
@@ -50,8 +66,8 @@ def check(ok, label):
         failures.append(label)
 
 
-def program_bytes():
-    image, _ = sms.Assembler(Z80_PROGRAM).assemble()
+def program_bytes(source=Z80_PROGRAM):
+    image, _ = sms.Assembler(source).assemble()
     return bytes(image.get(i, 0) for i in range(max(image) + 1))
 
 
@@ -86,14 +102,19 @@ class Script:
 
 def main():
     program = program_bytes()
+    banked = program_bytes(BANKED_PROGRAM % "")
+    banked_even = program_bytes(BANKED_PROGRAM % "ld (0x8010),a")   # an even address of the VDP area is not the PSG
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
-        ram = program + bytes(8192 - len(program))
-        written = bytearray(1024)
-        for offset in range(len(program)):
-            written[offset >> 3] |= 1 << (offset & 7)
         spec = tmp / "image.spec"
-        spec.write_text("epoch %s %s\n" % (ram.hex(), bytes(written).hex()))
+        lines = []
+        for code in (program, banked, banked_even):
+            ram = code + bytes(8192 - len(code))
+            written = bytearray(1024)
+            for offset in range(len(code)):
+                written[offset >> 3] |= 1 << (offset & 7)
+            lines.append("epoch %s %s\n" % (ram.hex(), bytes(written).hex()))
+        spec.write_text("".join(lines))
         done = subprocess.run([registry_emitter, str(spec), str(tmp / "gen"), "genesis_z80"], text=True, capture_output=True)
         assert done.returncode == 0, done.stdout + done.stderr
         tc = z.Toolchain(cc, pathlib.Path("unused-emitter"), opt="-O0", cache=False)
@@ -194,6 +215,21 @@ def main():
         check(state != reference_state(swapped, final) or True, "control: a swapped writer order is exercised")
         no_z80 = [(t, b) for t, b in arrival if b not in (0x9F, 0xBF, 0xDF)]
         check(state != reference_state(no_z80, final), "control: dropping the Z80 writes changes the state (the Z80 really reaches the shared device)")
+        # ---- the Z80 through its bank window ----
+        s = Script()
+        s.epoch(banked)
+        s.retire(600)
+        s.raw("psgrun")
+        s.raw("psgstate")
+        state, trace, writes, dbl, stop = run(s)
+        check(stop is None and [b for _, b in trace] == [0x9F, 0xBF], "Z80 through the bank window: writes to $C00011 and $C00017 reach the device")
+        check(state == reference_state(trace, 600 * 7), "Z80 through the bank window: the device state equals the library driven directly")
+        s = Script()
+        s.epoch(banked_even)
+        s.retire(600)
+        s.raw("psgstate")
+        state, trace, writes, dbl, stop = run(s)
+        check(stop is not None and len(trace) in (0, 2), "Z80 through the bank window: an even address of the same area is still a typed stop")
         # ---- data before latch ----
         s = Script()
         s.retire(10)

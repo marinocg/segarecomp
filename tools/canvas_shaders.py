@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds libs/viewer/src/sv_canvas_shaders.h from libs/viewer/shaders (ADR 0415).
+"""Builds libs/viewer/src/sv_canvas_shaders.h from libs/viewer/shaders (ADR 0418).
 
 The compiled shaders are committed, so that neither a build nor a program needs a shader compiler. `--check`
 compares the digest of the sources only and needs no tools; building needs glslangValidator and spirv-cross.

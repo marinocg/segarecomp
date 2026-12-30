@@ -460,6 +460,38 @@ int main(int argc, char **argv) {
     first = rc::Fetch::unavailable;
     CHECK(!rc::refresh_catalog(work / "fallback-2", official, two_documents, progress).catalog.ok && asked.size() == 1U);
   }
+  // ---- ADR 0415: a Luau package, here one of a Saturn disc, is listed from format 4 on ----
+  {
+    Value luau = mod_entry(native, official);
+    luau.set("platform", S("saturn")); luau.set("source_identity_kind", S("disc-image-identity")); luau.set("bios_requirement", S("required"));
+    luau.set("trust", S("trusted-luau-source")); luau.set("capabilities", list({"drawing.edit", "drawing.read"})); erase(luau, "native_abi");
+    const rc::Catalog c = rc::parse_catalog(document({luau}, 4));
+    CHECK(c.ok && c.entries.size() == 1U && c.skipped == 0);
+    CHECK(refused(document({luau}, 3)) && refused(document({luau}, 2)));   // the older formats never carry one
+    const auto left_out = [&](const Value &e) { const rc::Catalog r = rc::parse_catalog(document({e}, 4)); return r.entries.empty() && r.skipped == 1; };
+    Value bad = luau; bad.set("native_abi", I(2)); CHECK(left_out(bad));             // no fabricated ABI
+    bad = luau; bad.set("executable_code", B(false)); CHECK(left_out(bad));          // scripts are code, and the player is told so
+    bad = luau; bad.set("trust", S("trusted-native-source")); CHECK(left_out(bad));
+    bad = luau; bad.set("schema_version", I(2)); CHECK(left_out(bad));
+    if (c.entries.size() == 1U) {
+      const rc::Entry e = c.entries.front();
+      CHECK(e.executable_code && e.native_abi == 0U && rc::unsupported_format_reason(e).empty() && rc::unconfirmed_capabilities(e).empty());
+      LibraryEntry disc_game = game;
+      disc_game.platform_id = "saturn";
+      CHECK(rc::match_entry(e, rc::local_image(disc_game)) == rc::Match::compatible);
+      disc_game.sha256 = std::string(64, 'd');
+      CHECK(rc::match_entry(e, rc::local_image(disc_game)) == rc::Match::other_image);   // another revision of the disc
+      CHECK(rc::match_entry(e, rc::local_image(game)) == rc::Match::other_image);        // the same digest as a cartridge
+      // what the entry says about the code must be what the package holds
+      Value lie = mod_entry(native, official);
+      lie.set("trust", S("trusted-luau-source")); erase(lie, "native_abi");
+      const rc::Catalog lied = rc::parse_catalog(document({lie}, 4));
+      CHECK(lied.entries.size() == 1U);
+      served = native;
+      if (!lied.entries.empty()) { const rc::Download got = rc::download_package(lied.entries.front(), downloads, fake, progress); CHECK(!got.ok && got.error.find("trust class") != std::string::npos); }
+      rc::clear_quarantine(downloads);
+    }
+  }
   // the version gate: SemVer precedence on the running version, numeric ordering, a pre-release below its release, build metadata ignored, unknown never newer
   CHECK(rc::product_meets("", "dev") && rc::product_meets("", "0.1.0"));
   CHECK(!rc::product_meets("0.11.0", "0.10.0") && rc::product_meets("0.11.0", "0.11.0") && rc::product_meets("0.11.0", "0.12.0") && rc::product_meets("0.11.0", "1.0.0"));

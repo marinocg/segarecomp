@@ -211,7 +211,7 @@ def check_structure(source):
         order = [text.find("genesis_raise_privilege_violation(runtime, UINT32_C(0x%s)" % address),
                  text.find("UINT32_C(0x%s)) & UINT32_C(0xA71F)" % immediate), text.find("pc += UINT32_C(4);"),
                  text.find("genesis_m68k_enter_stopped_state(runtime);"),
-                 text.find("genesis_runtime_retire_m68k_instruction(runtime, UINT32_C(4), runtime->pc)")]
+                 text.find("genesis_runtime_retire_and_continue(runtime, UINT32_C(4))")]
         assert all(i >= 0 for i in order) and order == sorted(order), (address, order, text[:600])
         assert "while" not in text and "for (" not in text, address
 

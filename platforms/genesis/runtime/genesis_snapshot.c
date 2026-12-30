@@ -229,6 +229,8 @@ static void put_vdp(Writer *w, const GenesisVdpState *v) {
   w_bytes(w, v->vram, GENESIS_VDP_VRAM_BYTES);
   w_bytes(w, v->cram, GENESIS_VDP_CRAM_BYTES);
   w_bytes(w, v->vsram, GENESIS_VDP_VSRAM_BYTES);
+  /* ADR 0416: written only while the HV counter is latched, so every other state keeps its bytes and older states still load. */
+  if (v->hv_latch_valid != 0U) w_u16(w, v->hv_latch);
 }
 
 static int get_vdp(Reader *r, GenesisVdpState *v) {
@@ -252,6 +254,13 @@ static int get_vdp(Reader *r, GenesisVdpState *v) {
   r_bytes(r, v->vram, GENESIS_VDP_VRAM_BYTES);
   r_bytes(r, v->cram, GENESIS_VDP_CRAM_BYTES);
   r_bytes(r, v->vsram, GENESIS_VDP_VSRAM_BYTES);
+  v->hv_latch = 0U;
+  v->hv_latch_valid = 0U;
+  if (!r->error && r->off != r->size) {
+    v->hv_latch = r_u16(r);
+    v->hv_latch_valid = 1U;
+    if ((v->registers[0] & 0x0002U) == 0U) return 0; /* a latched value without the latch bit */
+  }
   if (!r_done(r)) return 0;
   if (phase > (uint8_t)GENESIS_VDP_DMA_BUSY || kind > (uint8_t)GENESIS_VDP_DMA_VRAM_FILL) return 0;
   v->dma.phase = (GenesisVdpDmaPhase)phase;
@@ -603,6 +612,8 @@ static int get_audio_counters(Reader *r, GenesisAudio *a) {
   /* the bounded diagnostic traces are not guest state: the restored session starts them empty */
   a->trace_count = 0U;
   a->ym_trace_count = 0U;
+  a->due_ticks = 0U;   /* ADR 0417: the restored devices stand at the restored clock */
+  a->caught_up_ticks = 0U;
   return r_done(r);
 }
 
@@ -749,8 +760,8 @@ static GenesisSnapshotStatus put_mod(Writer *w, const GenesisSnapshotModState *m
 
 static void section_begin(Writer *w, uint32_t *start) { *start = w->size; }
 
-GenesisSnapshotStatus genesis_snapshot_capture(const GenesisSnapshotMachine *machine, const GenesisSnapshotIdentity *identity,
-                                               const GenesisSnapshotThumbnail *thumbnail, GenesisSnapshotBuffer *out) {
+GenesisSnapshotStatus genesis_snapshot_capture_unsealed(const GenesisSnapshotMachine *machine, const GenesisSnapshotIdentity *identity,
+                                                        const GenesisSnapshotThumbnail *thumbnail, GenesisSnapshotBuffer *out) {
   Writer w;
   uint16_t flags;
   uint32_t i, table_at, sections = 0U, starts[SEC_LAST + 2U], ids[SEC_LAST + 1U];
@@ -758,8 +769,6 @@ GenesisSnapshotStatus genesis_snapshot_capture(const GenesisSnapshotMachine *mac
   uint8_t fp[32];
   GenesisSnapshotStatus status = GENESIS_SNAPSHOT_OK;
   const GenesisRuntime *rt;
-  GenesisSha256 sha;
-  uint8_t digest[32];
 
   if (out != NULL) { out->data = NULL; out->size = 0U; }
   if (machine == NULL || machine->runtime == NULL || identity == NULL || out == NULL) return GENESIS_SNAPSHOT_BAD_ARGUMENT;
@@ -774,6 +783,9 @@ GenesisSnapshotStatus genesis_snapshot_capture(const GenesisSnapshotMachine *mac
       return GENESIS_SNAPSHOT_BAD_ARGUMENT;
     thumb_bytes = (uint32_t)thumbnail->width * (uint32_t)thumbnail->height * 2U;
   }
+#ifdef SEGARECOMP_GENESIS_SOUND
+  if (machine->audio != NULL) genesis_audio_catch_up(machine->audio);
+#endif
   rt = machine->runtime;
   flags = genesis_snapshot_machine_flags(machine);
   exec_fingerprint(flags, machine->mod, fp);
@@ -851,10 +863,7 @@ GenesisSnapshotStatus genesis_snapshot_capture(const GenesisSnapshotMachine *mac
   if (w.error) { free(w.data); return GENESIS_SNAPSHOT_TOO_LARGE; }
   put_le32(w.data + 24U, w.size + DIGEST_BYTES);
   put_le32(w.data + 28U, sections);
-  genesis_sha256_init(&sha);
-  genesis_sha256_update(&sha, w.data, w.size);
-  genesis_sha256_final(&sha, digest);
-  memcpy(w.data + w.size, digest, DIGEST_BYTES);
+  memset(w.data + w.size, 0, DIGEST_BYTES);
   w.size += DIGEST_BYTES;
   {  /* exactly sized */
     uint8_t *fit = (uint8_t *)realloc(w.data, w.size);
@@ -863,6 +872,21 @@ GenesisSnapshotStatus genesis_snapshot_capture(const GenesisSnapshotMachine *mac
   out->data = w.data;
   out->size = w.size;
   return GENESIS_SNAPSHOT_OK;
+}
+
+void genesis_snapshot_seal(GenesisSnapshotBuffer *buffer) {
+  GenesisSha256 sha;
+  if (buffer == NULL || buffer->data == NULL || buffer->size < DIGEST_BYTES) return;
+  genesis_sha256_init(&sha);
+  genesis_sha256_update(&sha, buffer->data, (uint32_t)(buffer->size - DIGEST_BYTES));
+  genesis_sha256_final(&sha, buffer->data + buffer->size - DIGEST_BYTES);
+}
+
+GenesisSnapshotStatus genesis_snapshot_capture(const GenesisSnapshotMachine *machine, const GenesisSnapshotIdentity *identity,
+                                               const GenesisSnapshotThumbnail *thumbnail, GenesisSnapshotBuffer *out) {
+  const GenesisSnapshotStatus status = genesis_snapshot_capture_unsealed(machine, identity, thumbnail, out);
+  if (status == GENESIS_SNAPSHOT_OK) genesis_snapshot_seal(out);
+  return status;
 }
 
 /* ---------------------------------------------------------------------------------------------------------------------------------- */
@@ -874,7 +898,7 @@ typedef struct SectionView {
   int present;
 } SectionView;
 
-static GenesisSnapshotStatus parse_container(const uint8_t *data, size_t size, GenesisSnapshotInfo *info, SectionView views[SEC_LAST + 1U]) {
+static GenesisSnapshotStatus parse_container(const uint8_t *data, size_t size, GenesisSnapshotInfo *info, SectionView views[SEC_LAST + 1U], int sealed) {
   uint32_t header_bytes, total, count, i, thumb_bytes, cursor;
   uint16_t flags, platform;
   GenesisSha256 sha;
@@ -914,10 +938,12 @@ static GenesisSnapshotStatus parse_container(const uint8_t *data, size_t size, G
                              thumb_bytes != (uint32_t)info->thumb_width * (uint32_t)info->thumb_height * 2U)))
     return GENESIS_SNAPSHOT_BAD_LAYOUT;
   /* the digest first: nothing below trusts a byte of a file that is not intact */
-  genesis_sha256_init(&sha);
-  genesis_sha256_update(&sha, data, (uint32_t)(size - DIGEST_BYTES));
-  genesis_sha256_final(&sha, digest);
-  if (memcmp(digest, data + size - DIGEST_BYTES, DIGEST_BYTES) != 0) return GENESIS_SNAPSHOT_INTEGRITY;
+  if (sealed) {
+    genesis_sha256_init(&sha);
+    genesis_sha256_update(&sha, data, (uint32_t)(size - DIGEST_BYTES));
+    genesis_sha256_final(&sha, digest);
+    if (memcmp(digest, data + size - DIGEST_BYTES, DIGEST_BYTES) != 0) return GENESIS_SNAPSHOT_INTEGRITY;
+  }
 
   if (HEADER_FIXED_BYTES + count * SECTION_ENTRY_BYTES + thumb_bytes + DIGEST_BYTES > size) return GENESIS_SNAPSHOT_TRUNCATED;
   cursor = HEADER_FIXED_BYTES + count * SECTION_ENTRY_BYTES + thumb_bytes;
@@ -945,7 +971,12 @@ static GenesisSnapshotStatus parse_container(const uint8_t *data, size_t size, G
 
 GenesisSnapshotStatus genesis_snapshot_inspect(const uint8_t *data, size_t size, GenesisSnapshotInfo *info) {
   SectionView views[SEC_LAST + 1U];
-  return parse_container(data, size, info, views);
+  return parse_container(data, size, info, views, 1);
+}
+
+GenesisSnapshotStatus genesis_snapshot_inspect_unsealed(const uint8_t *data, size_t size, GenesisSnapshotInfo *info) {
+  SectionView views[SEC_LAST + 1U];
+  return parse_container(data, size, info, views, 0);
 }
 
 /* ---------------------------------------------------------------------------------------------------------------------------------- */
@@ -965,7 +996,7 @@ static GenesisSnapshotStatus precheck(const GenesisSnapshotMachine *machine, con
 #ifndef SEGARECOMP_GENESIS_SOUND
   if (machine->z80 != NULL) return GENESIS_SNAPSHOT_BAD_ARGUMENT;
 #endif
-  status = parse_container(data, size, info, views);
+  status = parse_container(data, size, info, views, 1);
   if (status != GENESIS_SNAPSHOT_OK) return status;
   if (memcmp(info->source_sha256, identity->source_sha256, 32U) != 0 || memcmp(info->variant_sha256, identity->variant_sha256, 32U) != 0)
     return GENESIS_SNAPSHOT_WRONG_CARTRIDGE;
@@ -996,7 +1027,7 @@ GenesisSnapshotStatus genesis_snapshot_adopt(const GenesisSnapshotMachine *machi
   if (machine == NULL || machine->runtime == NULL || identity == NULL || data == NULL || out == NULL || (from == NULL && from_count != 0U)) return GENESIS_SNAPSHOT_BAD_ARGUMENT;
   out->data = NULL;
   out->size = 0U;
-  if (parse_container(data, size, &info, views) != GENESIS_SNAPSHOT_OK) return GENESIS_SNAPSHOT_OK;   /* the ordinary path names what is wrong with the file */
+  if (parse_container(data, size, &info, views, 1) != GENESIS_SNAPSHOT_OK) return GENESIS_SNAPSHOT_OK;   /* the ordinary path names what is wrong with the file */
   for (i = 0U; i < from_count && memcmp(info.variant_sha256, from[i], 32U) != 0; ++i) {}
   if (i == from_count || memcmp(info.variant_sha256, identity->variant_sha256, 32U) == 0) return GENESIS_SNAPSHOT_OK;
   mod = machine->mod;
@@ -1173,6 +1204,7 @@ static GenesisSnapshotStatus restore_impl(const GenesisSnapshotMachine *machine,
   if (!commit) { status = GENESIS_SNAPSHOT_OK; goto done; }   /* validation only: the staged copies are dropped, the machine is never touched */
   /* ---- commit: everything above passed; the copies below cannot fail ---- */
   if (mod_staged != NULL && machine->mod->apply(machine->mod->ctx, mod_staged) != 0) { status = GENESIS_SNAPSHOT_MOD_REJECTED; goto done; }   /* the one fallible step runs first: nothing of the guest was replaced */
+  genesis_runtime_unquiet(stage_rt);   /* ADR 0417: a bound computed for the replaced state says nothing about this one */
   memcpy(machine->runtime, stage_rt, sizeof *stage_rt);
   if (mod_staged != NULL) { machine->mod->commit(machine->mod->ctx, mod_staged, machine->runtime); mod_staged = NULL; }
   if (stage_storage != NULL) memcpy(machine->runtime->cartridge_sram_storage, stage_storage, machine->runtime->cartridge_sram->storage_bytes);

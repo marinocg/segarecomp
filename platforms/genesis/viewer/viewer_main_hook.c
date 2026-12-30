@@ -38,7 +38,7 @@
 #include "genesis_snapshot.h"
 /* SEG-138-T010 (ADR 0305): a scheduled mod in the played program. mod_capture.cpp (compiled with -DSEGARECOMP_MOD_VIEWER) owns the ONE scheduler adapter shared with the headless capture. */
 int segarecomp_capture_mod_begin(GenesisRuntime *runtime);
-const struct SvCanvasStore *segarecomp_mod_canvas(void);   /* ADR 0415 */
+const struct SvCanvasStore *segarecomp_mod_canvas(void);   /* ADR 0418 */
 void segarecomp_capture_mod_end(GenesisRuntime *runtime);
 const GenesisSnapshotModState *segarecomp_scheduled_mod_snapshot(void);
 void segarecomp_mod_set_rumble_target(void (*target)(void *ctx, uint32_t port, uint32_t low, uint32_t high, uint32_t duration_ms), void *ctx);
@@ -559,7 +559,7 @@ GenesisControlTransfer genesis_viewer_hook_run(GenesisRuntime *runtime, GenesisD
     if (g_session.message[0] != '\0') fprintf(stderr, "session: %s\n", g_session.message);
   }
 #ifdef SEGARECOMP_MOD_VIEWER
-  {   /* ADR 0415: only a program with a mod that draws on the canvas says what became of it */
+  {   /* ADR 0418: only a program with a mod that draws on the canvas says what became of it */
     static const char *const states[] = {"none", "no-graphics-processor", "failed", "ready"};
     const SvHost *host = genesis_sdl3_viewer_sv_host(sdl);
     const int canvas = sv_host_canvas_state(host);

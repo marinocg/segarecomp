@@ -55,7 +55,7 @@ install(FILES ${_src}/libs/media/include/segarecomp/sha256.hpp DESTINATION ${_rt
 
 # SEG-058 (ADR 0120): the shared SDL3 viewer foundation is compiled into every game by the bundled compiler, next to the console adapter.
 install(DIRECTORY ${_src}/libs/viewer/src/ DESTINATION ${_rt}/libs/viewer/src FILES_MATCHING PATTERN "*.c" PATTERN "*.h")
-install(DIRECTORY ${_src}/libs/viewer/include/ DESTINATION ${_rt}/libs/viewer/include FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp")   # sv_canvas_record.hpp: ADR 0415
+install(DIRECTORY ${_src}/libs/viewer/include/ DESTINATION ${_rt}/libs/viewer/include FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp")   # sv_canvas_record.hpp: ADR 0418
 
 # Master System (SEG-009-T010): the tree mirrors the repository, `segarecomp build --runtime-dir <...>/platforms/master-system`
 # derives the shared library sources (PSG device, Z80 runtime ABI header) from the same root. No machine/codegen C++ ships here.

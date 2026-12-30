@@ -79,7 +79,7 @@ if((SEGARECOMP_ENABLE_SDL3_VIEWER OR SEGARECOMP_BUILD_LAUNCHER) AND BUILD_TESTIN
 endif()
 
 if(BUILD_TESTING)
-  # ADR 0415: the canvas recorder without a console; with the SDL3 viewer also the renderer, on whatever graphics device there is (a software Vulkan included; none = the recorder alone).
+  # ADR 0418: the canvas recorder without a console; with the SDL3 viewer also the renderer, on whatever graphics device there is (a software Vulkan included; none = the recorder alone).
   add_executable(sv_canvas_test test/sv_canvas_test.cpp)
   target_include_directories(sv_canvas_test PRIVATE ${PROJECT_SOURCE_DIR}/platforms/sdk)
   target_link_libraries(sv_canvas_test PRIVATE segarecomp::viewer_core)

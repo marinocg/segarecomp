@@ -411,6 +411,14 @@ segarecomp_enable_warnings(genesis_m68k_clock_test)
 add_test(NAME genesis_m68k_clock_test COMMAND genesis_m68k_clock_test)
 set_property(TEST genesis_m68k_clock_test APPEND PROPERTY LABELS full fast)
 
+# ADR 0417: the runtime's short cuts against the full paths they stand for.
+add_executable(genesis_fast_path_test genesis_fast_path_test.c)
+target_link_libraries(genesis_fast_path_test PRIVATE segarecomp::runtime_genesis segarecomp::runtime_genesis_audio segarecomp::device_psg segarecomp::device_ym2612 segarecomp::runtime_genesis)
+set_target_properties(genesis_fast_path_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO LINKER_LANGUAGE CXX)
+segarecomp_enable_warnings(genesis_fast_path_test)
+add_test(NAME genesis_fast_path_test COMMAND genesis_fast_path_test)
+set_property(TEST genesis_fast_path_test APPEND PROPERTY LABELS full fast)
+
 # SEG-124 (ADR 0267): the generic native-compatibility hook (mock provider), the work-RAM snapshot timing, and the Sonic 1 provider on a synthetic RAM image.
 add_executable(genesis_native_compat_tests genesis_native_compat_test.cpp)
 target_link_libraries(genesis_native_compat_tests PRIVATE segarecomp::runtime_genesis segarecomp::media)
@@ -1716,7 +1724,7 @@ if(SEGARECOMP_ENABLE_SDL3_VIEWER)
   set_property(TEST mod_native_viewer_test APPEND PROPERTY LABELS full)   # multi-minute generated-native viewer test: CI full tier and --focus, not the local fast preset
   set_property(TEST mod_native_viewer_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
   set_property(TEST mod_native_viewer_test PROPERTY TIMEOUT 1500)
-  # ADR 0415: render.canvas in built programs, headless and played: the SDK's canvas example on the synthetic fixture; the drawn part runs where there is a graphics device (a software Vulkan counts).
+  # ADR 0418: render.canvas in built programs, headless and played: the SDK's canvas example on the synthetic fixture; the drawn part runs where there is a graphics device (a software Vulkan counts).
   add_test(NAME mod_canvas_viewer_test COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/mod_canvas_viewer_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR} ${_scd_sdl_prefix})
   set_property(TEST mod_canvas_viewer_test APPEND PROPERTY LABELS full)   # generated-native builds: CI full tier and --focus, not the local fast preset

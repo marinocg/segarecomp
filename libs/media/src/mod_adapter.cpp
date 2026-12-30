@@ -63,7 +63,7 @@ constexpr std::array<CapabilityInfo, 38> kCapabilities = {{
     {"drawing.read", 19, {U, U, U, E}, true},   // ADR 0403: the Saturn's drawing list, `render` only
     {"drawing.edit", 20, {U, U, U, E}, true},
     {"memory.write.sub.prg_ram", 22, {U, U, E}, true},   // ADR 0406: Sega CD writes (and live reads) of declared sub PRG RAM (native providers)
-    {"render.canvas", 23, {E, U, U}, true},   // ADR 0415: a picture of the mod's own on the graphics processor (native providers)
+    {"render.canvas", 23, {E, U, U}, true},   // ADR 0418: a picture of the mod's own on the graphics processor (native providers)
     {"frame.sub_ram", 21, {U, U, E}, true},   // ADR 0405: Sega CD `render` reads of declared sub-CPU memory from a frame-coherent host copy (native providers)
 }};
 

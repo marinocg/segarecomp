@@ -33,7 +33,7 @@ typedef enum SvSmoothing { SV_SMOOTH_OFF = 0, SV_SMOOTH_SHARP, SV_SMOOTH_FULL, S
 typedef enum SvHardwarePreset { SV_HW_ORIGINAL = 0, SV_HW_CLEAN, SV_HW_MODERN, SV_HW_CUSTOM } SvHardwarePreset;
 #define SV_CPU_SPEED_MAX 4    /* ADR 0378: SvSettings.cpu_speed */
 
-/* ADR 0415: the options of a mod's own picture. */
+/* ADR 0418: the options of a mod's own picture. */
 typedef enum SvCanvasQuality { SV_CANVAS_OFF = 0, SV_CANVAS_LOW, SV_CANVAS_MEDIUM, SV_CANVAS_HIGH, SV_CANVAS_QUALITIES } SvCanvasQuality;   /* shadows and reflections; detail has no "off" */
 typedef enum SvCanvasStyle { SV_CANVAS_NATURAL = 0, SV_CANVAS_VIVID, SV_CANVAS_CONSOLE, SV_CANVAS_STYLES } SvCanvasStyle;
 typedef enum SvCanvasPreset { SV_CANVAS_PRESET_RETRO = 0, SV_CANVAS_PRESET_LIGHT, SV_CANVAS_PRESET_BALANCED, SV_CANVAS_PRESET_ULTRA, SV_CANVAS_PRESET_CUSTOM } SvCanvasPreset;

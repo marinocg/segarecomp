@@ -78,7 +78,7 @@ struct SvHost {
   SDL_Texture *fine_tex;       /* the same for the renderer */
   int fine_side;               /* ADR 0401: dots of it beside the picture, left and right */
   unsigned profile_options;    /* ADR 0399: patch_options and those of the hardware renderer: saved for the game, not in the global file */
-  /* ADR 0415 */
+  /* ADR 0418 */
   const struct SvCanvasStore *canvas_store;   /* the adapter's; NULL = no mod draws a picture */
   struct SvCanvas *canvas;     /* the renderer, made with the first picture */
   struct SDL_GPUTexture *canvas_gpu_tex;
@@ -261,7 +261,7 @@ void sv_draw_rewind(SvHost *host, int out_w, int out_h);   /* sv_draw.c: the rew
 int sv_draw_rewind_hint(SvHost *host, int out_w, int out_h); /* sv_draw.c: how to rewind, at the lower centre when a game starts; 1 while it is on screen */
 void sv_draw_stop_screen(SvHost *host, int out_w, int out_h, const char *title, const char *detail);
 
-/* sv_canvas_view.c (ADR 0415) */
+/* sv_canvas_view.c (ADR 0418) */
 int sv_canvas_view_prepare(SvHost *host, int out_w, int out_h);   /* 1: the game's own picture is to be drawn first */
 void sv_canvas_view_show(SvHost *host, int out_w, int out_h);
 void sv_canvas_view_cost(const SvHost *host, char *text, size_t cap);

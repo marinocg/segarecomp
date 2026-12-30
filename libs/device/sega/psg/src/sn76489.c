@@ -83,6 +83,43 @@ uint32_t sn76489_tick(Sn76489 *chip, Sn76489Pcm *pcm) {
   return level;
 }
 
+uint64_t sn76489_steady_ticks(const Sn76489 *chip, uint64_t limit) {
+  unsigned i;
+  /* A counter at n > 0 reaches 0, and flips its output, on the n-th tick from now; a counter at 0 on the next one. A channel at a silent level may flip: nobody hears it. */
+  for (i = 0; i < SN76489_TONE_CHANNELS; ++i) {
+    const uint32_t free_ticks = chip->tone_counter[i] == 0u ? 0u : (uint32_t)chip->tone_counter[i] - 1u;
+    if (free_ticks < limit && chip->config.levels[chip->attenuation[i] & 15u] != 0u) limit = free_ticks;
+  }
+  {
+    const uint32_t free_ticks = chip->noise_counter == 0u ? 0u : (uint32_t)chip->noise_counter - 1u;
+    if (free_ticks < limit && chip->config.levels[chip->attenuation[3] & 15u] != 0u) limit = free_ticks;
+  }
+  return limit;
+}
+
+/* `ticks` ticks of one down-counter that restarts from `period` (0 restarts at 0, which expires on every tick). Returns how often it expired. */
+static uint64_t run_counter(uint16_t *counter, uint16_t period, uint64_t ticks) {
+  const uint64_t first = *counter == 0u ? 1u : *counter, step = period == 0u ? 1u : period;
+  if (ticks < first) {
+    if (ticks != 0u) *counter = (uint16_t)(first - ticks);
+    return 0u;
+  }
+  *counter = period == 0u ? 0u : (uint16_t)(step - (ticks - first) % step);
+  return 1u + (ticks - first) / step;
+}
+
+void sn76489_skip_steady(Sn76489 *chip, uint64_t ticks) {
+  const unsigned rate = chip->noise_control & 3u;
+  unsigned i;
+  uint64_t expired;
+  for (i = 0; i < SN76489_TONE_CHANNELS; ++i) chip->tone_output[i] ^= (uint8_t)(run_counter(&chip->tone_counter[i], chip->tone_period[i], ticks) & 1u);
+  for (expired = run_counter(&chip->noise_counter, rate == 3u ? chip->tone_period[2] : (uint16_t)(0x10u << rate), ticks); expired != 0u; --expired) {
+    chip->noise_flip ^= 1u;
+    if (chip->noise_flip) shift_lfsr(chip);
+  }
+  chip->ticks += ticks;
+}
+
 void sn76489_advance(Sn76489 *chip, Sn76489Pcm *pcm, uint64_t cycles) {
   const uint64_t target = cycles / chip->config.divider;
   while (chip->ticks < target) (void)sn76489_tick(chip, pcm);

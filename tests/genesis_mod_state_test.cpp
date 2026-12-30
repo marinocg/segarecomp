@@ -194,6 +194,18 @@ void round_trip() {
   GenesisSnapshotInfo info{};
   check(genesis_snapshot_inspect(s1.buf.data, s1.buf.size, &info) == GENESIS_SNAPSHOT_OK && (info.machine_flags & GENESIS_SNAPSHOT_FLAG_MOD) != 0U, "the container is flagged as carrying mod state");
   const uint32_t counter_at_save = a.mem.counter;
+  {   // ADR 0417: the rewind history takes the same container without its digest and seals an entry when it is needed
+    Shot lazy;
+    check(genesis_snapshot_capture_unsealed(&a.machine, &a.id, nullptr, &lazy.buf) == GENESIS_SNAPSHOT_OK && lazy.buf.size == s1.buf.size, "an unsealed capture has the same size");
+    check(genesis_snapshot_inspect(lazy.buf.data, lazy.buf.size, &info) != GENESIS_SNAPSHOT_OK &&
+              genesis_snapshot_restore(&a.machine, &a.id, lazy.buf.data, lazy.buf.size) != GENESIS_SNAPSHOT_OK,
+          "an unsealed container is refused everywhere");
+    check(genesis_snapshot_inspect_unsealed(lazy.buf.data, lazy.buf.size, &info) == GENESIS_SNAPSHOT_OK && (info.machine_flags & GENESIS_SNAPSHOT_FLAG_MOD) != 0U,
+          "its header can be read");
+    genesis_snapshot_seal(&lazy.buf);
+    check(std::memcmp(lazy.buf.data, s1.buf.data, s1.buf.size) == 0, "sealed, it is the ordinary container byte for byte");
+    check(genesis_snapshot_inspect(s1.buf.data, s1.buf.size, &info) == GENESIS_SNAPSHOT_OK, "the ordinary container reads back");
+  }
   check(counter_at_save >= 6U, "the mod advanced its own state (" + std::to_string(counter_at_save) + ")");
   run_to_frame(*a.rt, 14);
   Shot straight;

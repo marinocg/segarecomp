@@ -40,7 +40,8 @@ def entry_for(package, game):
     with zipfile.ZipFile(package) as z:
         manifest_bytes = z.read("manifest.json")
     m = json.loads(manifest_bytes)
-    revisions = m["source"]["revisions"] if "source" in m else m["revisions"]
+    disc = m.get("source", {}).get("disc_identity")
+    revisions = [{"label": "Disc", "sha256": disc}] if disc else m["source"]["revisions"] if "source" in m else m["revisions"]
     return {
         "id": m["id"], "version": m["version"], "name": m["name"], "platform": "genesis", "source_identity_kind": "cartridge-image-sha256", "bios_requirement": "none",
         "game": game, "game_path": "patches/genesis/synthetic", "source_path": "patches/genesis/synthetic/one", "release": "v1.0.0", "schema_version": 3, "native_abi": 2,

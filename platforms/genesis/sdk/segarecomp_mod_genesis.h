@@ -61,7 +61,7 @@ typedef struct SegaGenesisFeatures {
    * it is presentation-only output, not guest state, not saved, and a request is not an error when nothing rumbles. Out-of-range arguments are a range fault. NULL unless output.rumble was granted. */
   int (*rumble)(uint32_t port, uint32_t low, uint32_t high, uint32_t duration_ms);
 #endif
-  /* Appended by ADR 0415 (ABI minor 9; declare abi.minor = 9 and required_minor = 9, and read it only when `size` covers it): the hardware canvas. NULL unless render.canvas was granted. */
+  /* Appended by ADR 0418 (ABI minor 9; declare abi.minor = 9 and required_minor = 9, and read it only when `size` covers it): the hardware canvas. NULL unless render.canvas was granted. */
 #if defined(SEGA_MOD_TARGET_ABI_MINOR) && (SEGA_MOD_TARGET_ABI_MINOR < 9)
   const void *e_abi_minor_9_required_canvas;
 #else

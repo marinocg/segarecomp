@@ -4,7 +4,7 @@
 set -euo pipefail
 bin=$1
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
-export CCACHE_DIR="$work/cache"; unset CCACHE_RECACHE
+export CCACHE_DIR="$work/cache"
 build() { "$bin/$2" -O1 -Wall -I "$work/$1" -c "$work/$1/unit.$3" -o "$work/$1/unit.o"; }
 hits() { ccache --print-stats | awk '$1 ~ /^(direct|preprocessed)_cache_hit$/ { n += $2 } END { print n + 0 }'; }
 expect() { [[ "$1" == "$2" ]] || { echo "test compiler: $3 (got '$1', expected '$2')"; exit 1; }; }
