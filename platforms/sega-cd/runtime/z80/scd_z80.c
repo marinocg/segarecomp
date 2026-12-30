@@ -212,6 +212,7 @@ static int scd_z80_audio_frame(ScdMachine *m, uint64_t frame, int32_t out[2]) {
   out[0] = out[1] = 0;
   if (frame < SCD_Z80_FM_LAG) return 0;
   k = frame - SCD_Z80_FM_LAG;
+  if (k >= mixer->ring_write) genesis_audio_catch_up(&z->audio);   /* ADR 0417 */
   if (k >= mixer->ring_write) {
     ++z->fm_missing;
     return 0;
@@ -255,7 +256,7 @@ static int scd_z80_export_epochs(ScdMachine *m, const char *dir) {
 }
 
 static void scd_z80_report(const ScdMachine *m, FILE *out) {
-  const ScdZ80 *z = scd_z80_of(m);
+  ScdZ80 *z = scd_z80_of(m);
   const GenesisRuntime *host = (const GenesisRuntime *)m->vdp_host;
   const GenesisZ80Machine *machine = &z->machine;
   uint8_t digest[32];
@@ -279,6 +280,7 @@ static void scd_z80_report(const ScdMachine *m, FILE *out) {
     const GenesisMixer *mixer = &z->audio.mixer;
     uint8_t mixer_digest[32];
     char mixer_hex[65];
+    genesis_audio_catch_up(&z->audio);
     genesis_mixer_digest(mixer, mixer_digest);
     for (i = 0U; i < 32U; ++i) snprintf(mixer_hex + 2U * i, 3U, "%02x", mixer_digest[i]);
     fprintf(out, ",\"fm_psg\":{\"z80_ym_writes\":%llu,\"z80_ym_reads\":%llu,\"z80_psg_writes\":%llu,\"ym_writes\":%llu,\"psg_writes\":%llu,\"ym_samples\":%llu,"
@@ -306,6 +308,7 @@ static int scd_z80_snapshot_parts(ScdMachine *m, ScdZ80SnapshotView *view) {
   if (z->pass || z->unmodelled || z->unknown_count != 0U || z->unknown_overflow != 0U) view->refuse = "the main-side Z80 is attached for a build pass";
   else if (z->finish_fault) view->refuse = "the main-side Z80 has met a typed stop";
 #ifdef SCD_Z80_AUDIO
+  genesis_audio_catch_up(&z->audio);   /* ADR 0417: due sound is run before anything looks at the devices */
   view->audio = &z->audio;
   view->audio_synced = &z->audio_synced;
   view->audio_stopped = &z->audio_stopped;

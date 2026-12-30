@@ -49,6 +49,9 @@ struct CompiledEntryTableNames {
   std::string owners = "genesis_compiled_owners";
 };
 
+// Entries per run of consecutive addresses, on average, from which the table is stored as runs.
+inline constexpr std::size_t compiled_entry_dense_run = 16U;
+
 // `bindings` must be strictly ascending by address (the caller's sorted emitted-address set).
 // Owner ids are assigned in order of first appearance, so the output is a pure function of the input.
 // Returns "" on success or a rejection diagnostic when the input is not strictly ascending.
@@ -81,20 +84,36 @@ struct CompiledEntryTableNames {
   const unsigned bits = compiled_entry_owner_id_bits(owners.size());
   const std::string id_type = "uint" + std::to_string(bits) + "_t";
   const std::string id_macro = "UINT" + std::to_string(bits) + "_C";
+  // ADR 0417: a table that is a few long runs of consecutive addresses (a whole program image) also lists the runs. The lookup then computes the row instead of searching for it; the
+  // address table still decides whether that row is the address.
+  std::vector<std::size_t> runs;
+  for (std::size_t i = 0U; i < bindings.size(); ++i)
+    if (i == 0U || bindings[i - 1U].address + 1U != bindings[i].address) runs.push_back(i);
+  const bool dense = bindings.size() / runs.size() >= compiled_entry_dense_run;
+  const std::string run_table = names.addresses + "_runs";
+  if (dense) {
+    out << "static const uint32_t " << run_table << "[][2] = { /* first address, its row */\n";
+    for (const std::size_t run : runs) out << "  {" << hex8(bindings[run].address) << "u, " << run << "u},\n";
+    out << "};\n";
+  }
   out << "static const uint32_t " << names.addresses << "[] = {\n";
   for (const auto &binding : bindings) out << "  UINT32_C(" << hex8(binding.address) << "),\n";
   out << "};\nstatic const " << id_type << " " << names.owner_ids << "[] = {\n";
   for (const auto id : ids) out << "  " << id_macro << "(" << std::to_string(id) << "),\n";
   out << "};\nstatic const " << names.entry_type << " " << names.owners << "[] = {\n";
   for (const auto owner : owners) out << "  " << owner << ",\n";
-  out << "};\nstatic " << names.entry_type << " " << names.lookup << "(uint32_t address) {\n"
-      << "  size_t low = 0U;\n"
-      << "  size_t high = sizeof(" << names.addresses << ") / sizeof(" << names.addresses << "[0]);\n"
+  out << "};\nstatic " << names.entry_type << " " << names.lookup << "(uint32_t address) {\n";
+  const std::string searched = dense ? run_table : names.addresses;
+  out << "  size_t low = 0U;\n"
+      << "  size_t high = sizeof(" << searched << ") / sizeof(" << searched << "[0]);\n"
       << "  while (low < high) {\n"
       << "    const size_t middle = low + (high - low) / 2U;\n"
-      << "    if (" << names.addresses << "[middle] < address) low = middle + 1U; else high = middle;\n"
-      << "  }\n"
-      << "  if (low < sizeof(" << names.addresses << ") / sizeof(" << names.addresses << "[0]) && "
+      << "    if (" << searched << (dense ? "[middle][0] <= address" : "[middle] < address") << ") low = middle + 1U; else high = middle;\n"
+      << "  }\n";
+  if (dense)
+    out << "  if (low == 0U) return NULL;\n"
+        << "  low = (size_t)" << run_table << "[low - 1U][1] + (size_t)(address - " << run_table << "[low - 1U][0]);\n";
+  out << "  if (low < sizeof(" << names.addresses << ") / sizeof(" << names.addresses << "[0]) && "
       << names.addresses << "[low] == address) return " << names.owners << "[" << names.owner_ids << "[low]];\n"
       << "  return NULL;\n}\n";
   return {};
@@ -118,9 +137,13 @@ struct CompiledEntryDirectNames {
   std::string helpers = "genesis_aot_direct_helpers";
   std::string meta = "genesis_aot_direct_meta";
   std::string count = "genesis_compiled_entry_count";
+  std::string pages = "genesis_compiled_entry_pages";
   std::string find = "genesis_compiled_entry_find";
   std::string invoke = "genesis_compiled_entry_invoke";
 };
+
+inline constexpr unsigned compiled_entry_page_shift = 6U;
+inline constexpr std::uint32_t compiled_entry_page_limit = 0x00400000U;
 
 [[nodiscard]] inline std::string emit_compiled_entry_table_direct(std::ostream &header, std::ostream &unit,
                                                                   const std::vector<CompiledEntryBinding> &bindings,
@@ -157,6 +180,16 @@ struct CompiledEntryDirectNames {
   const unsigned bits = compiled_entry_owner_id_bits(owner_count + helpers.size());
   const std::string id_type = "uint" + std::to_string(bits) + "_t";
   const std::string owner_bound = std::to_string(owner_count) + "U";
+  // ADR 0417: the page table covers the addresses below 4 MiB (the cartridge window), if they are all even; the rows after it are searched.
+  std::uint32_t covered_end = 0U;
+  bool even = true;
+  for (const auto &binding : bindings)
+    if (binding.address < compiled_entry_page_limit) {
+      covered_end = binding.address + 1U;
+      even = even && (binding.address & 1U) == 0U;
+    }
+  if (!even) covered_end = 0U;
+  const std::uint32_t page_count = (covered_end + (1U << compiled_entry_page_shift) - 1U) >> compiled_entry_page_shift;
   header << "typedef GenesisControlTransfer (*GenesisAotDirectHelper)(GenesisRuntime *runtime, const "
             "GenesisInstructionProvenance *genesis_aot_source, uint32_t genesis_aot_pc);\n"
          << "#define GENESIS_NO_COMPILED_ENTRY ((size_t)-1)\n"
@@ -166,8 +199,21 @@ struct CompiledEntryDirectNames {
          << "extern const GenesisAotDirectHelper " << direct.helpers << "[];\n"
          << "extern const uint64_t " << direct.meta << "[];\n"
          << "extern const size_t " << direct.count << ";\n"
-         << "static inline size_t " << direct.find << "(uint32_t address) {\n"
-         << "  size_t low = 0U;\n"
+         << "extern const uint32_t " << direct.pages << "[][2];\n"
+         // Exact and without a search: bit k of a page's mask says that the page's k-th even address is an entry, and the lower bits count the rows before it.
+         << "static inline size_t " << direct.find << "(uint32_t address) {\n";
+  if (page_count != 0U)
+    header << "  const uint32_t page = address >> " << compiled_entry_page_shift << "U;\n"
+           << "  if (page < " << page_count << "U) {\n"
+           << "    const uint32_t bit = (address >> 1U) & 31U;\n"
+           << "    const uint32_t mask = " << direct.pages << "[page][1];\n"
+           << "    uint32_t before = mask & ((UINT32_C(1) << bit) - 1U);\n"
+           << "    if ((address & 1U) != 0U || ((mask >> bit) & 1U) == 0U) return GENESIS_NO_COMPILED_ENTRY;\n"
+           << "    before -= (before >> 1U) & UINT32_C(0x55555555);\n"
+           << "    before = (before & UINT32_C(0x33333333)) + ((before >> 2U) & UINT32_C(0x33333333));\n"
+           << "    return " << direct.pages << "[page][0] + ((((before + (before >> 4U)) & UINT32_C(0x0F0F0F0F)) * UINT32_C(0x01010101)) >> 24U);\n"
+           << "  }\n";
+  header << "  size_t low = " << direct.pages << "[" << page_count << "U][0];\n"
          << "  size_t high = " << direct.count << ";\n"
          << "  while (low < high) {\n"
          << "    const size_t middle = low + (high - low) / 2U;\n"
@@ -185,6 +231,15 @@ struct CompiledEntryDirectNames {
   // Bare suffixed literals (not UINT*_C macros): a million-row table costs the compiler far less memory.
   unit << "const uint32_t " << names.addresses << "[] = {\n";
   for (const auto &binding : bindings) unit << "  " << hex8(binding.address) << "u,\n";
+  // Row p: {the first entry at or after address p * 64, the mask of the page's entries}; the last row is the end of the covered part.
+  unit << "};\nconst uint32_t " << direct.pages << "[][2] = {\n";
+  for (std::uint32_t page = 0U, row = 0U; page <= page_count; ++page) {
+    const std::uint32_t first = row;
+    std::uint32_t mask = 0U;
+    for (; page < page_count && row < bindings.size() && (bindings[row].address >> compiled_entry_page_shift) == page; ++row)
+      mask |= UINT32_C(1) << ((bindings[row].address >> 1U) & 31U);
+    unit << "  {" << first << "u, " << hex8(mask) << "u},\n";
+  }
   unit << "};\nconst " << id_type << " " << names.owner_ids << "[] = {\n";
   for (const auto &binding : bindings)
     unit << "  "

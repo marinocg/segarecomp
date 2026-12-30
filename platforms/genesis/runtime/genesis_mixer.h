@@ -90,6 +90,8 @@ void genesis_mixer_set_range(GenesisMixer *mixer, uint64_t first, uint64_t count
 /* Native deliveries, in order of start time per source. `ym` values are clipped to int16 here. */
 void genesis_mixer_push_ym(GenesisMixer *mixer, uint64_t start_master_ticks, int32_t left, int32_t right);
 void genesis_mixer_push_psg(GenesisMixer *mixer, uint64_t start_master_ticks, uint32_t level);
+/* The same as `ticks` consecutive pushes of one level. */
+void genesis_mixer_push_psg_run(GenesisMixer *mixer, uint64_t start_master_ticks, uint64_t ticks, uint32_t level);
 
 /* T_k in master ticks (frozen window start). */
 uint64_t genesis_mixer_window_start(uint64_t k);

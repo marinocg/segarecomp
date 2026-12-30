@@ -449,6 +449,49 @@ void test_sprite_mask() {
   }
 }
 
+// ADR 0417: the whole-picture conversion keeps its colours from row to row. Every row, with a palette of its own, still
+// has the colours the pixel decoder gives for that row's CRAM, shadowed and highlighted ones included.
+void test_whole_frame_rgb() {
+  static GenesisFrameArtifact frame;
+  static uint8_t rgb[GENESIS_FRAME_MAX_HEIGHT][GENESIS_FRAME_MAX_WIDTH * 3U + 5U];
+  uint32_t seed = 7U;
+  const auto rnd = [&seed](uint32_t below) {
+    seed = seed * 1664525U + 1013904223U;
+    return static_cast<uint32_t>((static_cast<uint64_t>(seed) * below) >> 32);
+  };
+  bool same = true, kept = true;
+  for (int round = 0; round < 6; ++round) {
+    std::memset(&frame, 0, sizeof frame);
+    std::memset(rgb, 0xA5, sizeof rgb);
+    frame.width = round % 2 == 0 ? 320U : 256U;
+    frame.height = round % 3 == 0 ? 240U : 224U;
+    frame.palette_count = 20U;
+    for (uint8_t &b : frame.palette_snapshot) b = static_cast<uint8_t>(rnd(256U));
+    for (unsigned k = 0; k + 1U < frame.palette_count; ++k) {
+      std::memcpy(frame.extra_palettes[k], k == 0U ? frame.palette_snapshot : frame.extra_palettes[k - 1U], sizeof frame.palette_snapshot);
+      for (uint32_t n = rnd(9U); n != 0U; --n) frame.extra_palettes[k][rnd(GENESIS_VDP_CRAM_BYTES)] = static_cast<uint8_t>(rnd(256U));
+    }
+    for (uint8_t &slot : frame.row_palette) slot = static_cast<uint8_t>(rnd(frame.palette_count));
+    for (uint8_t &p : frame.pixels) p = static_cast<uint8_t>(rnd(3U) << 6 | rnd(64U));
+    check(genesis_vdp_frame_rgb888(&frame, rgb[0], sizeof rgb[0]) == 0, "whole-picture RGB: accepted");
+    for (unsigned y = 0; y < frame.height; ++y) {
+      const unsigned slot = frame.row_palette[y];
+      const uint8_t *cram = slot == 0U ? frame.palette_snapshot : frame.extra_palettes[slot - 1U];
+      for (unsigned x = 0; x < frame.width; ++x) {
+        const uint8_t *have = &rgb[y][x * 3U];
+        GenesisRgb888 want{};
+        same = genesis_vdp_decode_pixel(cram, frame.pixels[static_cast<size_t>(y) * frame.width + x], &want) == 0 && want.r == have[0] &&
+               want.g == have[1] && want.b == have[2] && same;
+      }
+      kept = rgb[y][frame.width * 3U] == 0xA5U && kept;
+    }
+  }
+  check(same, "whole-picture RGB: every pixel has its row's colour");
+  check(kept, "whole-picture RGB: nothing is written past a row");
+  frame.row_palette[3] = static_cast<uint8_t>(frame.palette_count);
+  check(genesis_vdp_frame_rgb888(&frame, rgb[0], sizeof rgb[0]) != 0, "whole-picture RGB: a palette the picture does not have is refused");
+}
+
 } // namespace
 
 int main() {
@@ -460,6 +503,7 @@ int main() {
   test_fails_closed_outside_bound_display_mode_leaves_sentinel_untouched();
   test_rejects_null_arguments();
   test_sprite_mask();
+  test_whole_frame_rgb();
 
   if (failures != 0) {
     std::printf("%d check(s) failed\n", failures);

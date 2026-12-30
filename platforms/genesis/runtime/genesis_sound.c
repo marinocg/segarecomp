@@ -60,7 +60,7 @@ static uint8_t native_ym_read(void *context, uint32_t port, uint64_t ticks) {
   return value;
 }
 
-static uint64_t native_timer_a_expiry(void *context) { (void)context; return ym2612_timer_a_expiry(g_audio.ym); }
+static uint64_t native_timer_a_expiry(void *context) { (void)context; genesis_audio_catch_up(&g_audio); return ym2612_timer_a_expiry(g_audio.ym); }
 
 static void native_psg_write(void *context, uint8_t value, uint64_t ticks) {
   ++g_native_machine->count_psg_writes;
@@ -289,11 +289,18 @@ GenesisZ80Machine *genesis_sound_attach(GenesisRuntime *runtime) {
   return &g_machine;
 }
 
-const GenesisAudio *genesis_sound_audio(void) { return g_attached ? &g_audio : NULL; }
+GenesisAudio *genesis_sound_audio_mutable(void) {
+  if (!g_attached) return NULL;
+  genesis_audio_catch_up(&g_audio);
+  return &g_audio;
+}
 
-GenesisAudio *genesis_sound_audio_mutable(void) { return g_attached ? &g_audio : NULL; }
+const GenesisAudio *genesis_sound_audio(void) { return genesis_sound_audio_mutable(); }
 
-GenesisMixer *genesis_sound_mixer(void) { return g_attached ? &g_audio.mixer : NULL; }
+GenesisMixer *genesis_sound_mixer(void) {
+  GenesisAudio *audio = genesis_sound_audio_mutable();
+  return audio != NULL ? &audio->mixer : NULL;
+}
 
 void genesis_sound_finish(GenesisRuntime *runtime, int guest_stopped) {
   GenesisRuntimeStop stop;

@@ -18,6 +18,7 @@ N  negatives: a store whose value comes from a register proves nothing; an alter
 I  independent aliases: two aliases of the same routine at different bases each derive their own variant word.
 D  deterministic emission, no run-time decoding in the generated program, strict C11 compile with -Werror.
 """
+import re
 import hashlib
 import pathlib
 import struct
@@ -100,7 +101,7 @@ def alias_entry_count(text, address):
         return 0
     body = text.split(f"genesis_aot_{address:08X}(GenesisRuntime *runtime)")[1]
     body = body.split("\nstatic GenesisControlTransfer genesis_aot_")[0].split("\nGenesisControlTransfer genesis_aot_")[0]
-    return body.count("genesis_runtime_retire_m68k_instruction(")
+    return len(re.findall(r"genesis_runtime_retire_(?:m68k_instruction|and_continue)\(", body))
 
 
 HARNESS = r'''

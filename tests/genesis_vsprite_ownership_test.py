@@ -22,7 +22,7 @@ check("genesis_vdp_resolve_sprite_pixel(" in code and "genesis_vdp_decode_cram_e
 check(not re.search(r">>\s*4|&\s*0x0F|\*\s*255U?\s*/\s*7|0x0E|<<\s*9", code, flags=re.I), "virtual_sprite.c has no nibble extraction or CRAM channel arithmetic of its own")
 check(not re.search(r"\b(static\s+)?(const\s+)?uint8_t\s+\w+\s*\[\s*\w*\s*\]\s*=\s*\{", code), "virtual_sprite.c defines no lookup table")
 check("vdp_render.h" in hdr, "the header builds on the VDP header")
-check(len(re.findall(r"genesis_vdp_sprite_pattern_pixel\(", vdp)) >= 3, "the VDP keeps ONE static pattern reader shared by the row composer and the resolver")
+check(len(re.findall(r"genesis_vdp_sprite_pattern_address\(", vdp)) >= 3, "the VDP keeps ONE static pattern address rule shared by the row composer and the resolver")
 check("sprites" in (runtime / "CMakeLists.txt").read_text() and "segarecomp_runtime_genesis_vsprite" in (runtime / "CMakeLists.txt").read_text(), "the module is its own library, not part of the runtime every program links")
 runtime_cmake = (runtime / "CMakeLists.txt").read_text()
 check(re.search(r"add_library\(segarecomp_runtime_genesis STATIC[^)]*virtual_sprite", runtime_cmake) is None, "virtual_sprite.c is not compiled into segarecomp_runtime_genesis")

@@ -339,10 +339,7 @@ static int fx_reserve(GenesisViewerEffects *fx, unsigned views, size_t native, s
 }
 
 static int fx_rgb(const GenesisFrameArtifact *a, uint8_t *out) {
-  const unsigned w = GENESIS_FRAME_ARTIFACT_WIDTH(a), h = GENESIS_FRAME_ARTIFACT_HEIGHT(a);
-  unsigned y;
-  for (y = 0U; y < h; ++y) if (genesis_vdp_frame_row_rgb888(a, y, out + (size_t)y * w * 3U) != 0) return -1;
-  return 0;
+  return genesis_vdp_frame_rgb888(a, out, (size_t)GENESIS_FRAME_ARTIFACT_WIDTH(a) * 3U);
 }
 
 static void fx_smooth(GenesisViewerEffects *fx, uint8_t *picture, unsigned w, unsigned h) {

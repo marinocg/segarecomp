@@ -411,6 +411,14 @@ segarecomp_enable_warnings(genesis_m68k_clock_test)
 add_test(NAME genesis_m68k_clock_test COMMAND genesis_m68k_clock_test)
 set_property(TEST genesis_m68k_clock_test APPEND PROPERTY LABELS full fast)
 
+# ADR 0417: the runtime's short cuts against the full paths they stand for.
+add_executable(genesis_fast_path_test genesis_fast_path_test.c)
+target_link_libraries(genesis_fast_path_test PRIVATE segarecomp::runtime_genesis segarecomp::runtime_genesis_audio segarecomp::device_psg segarecomp::device_ym2612 segarecomp::runtime_genesis)
+set_target_properties(genesis_fast_path_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO LINKER_LANGUAGE CXX)
+segarecomp_enable_warnings(genesis_fast_path_test)
+add_test(NAME genesis_fast_path_test COMMAND genesis_fast_path_test)
+set_property(TEST genesis_fast_path_test APPEND PROPERTY LABELS full fast)
+
 # SEG-124 (ADR 0267): the generic native-compatibility hook (mock provider), the work-RAM snapshot timing, and the Sonic 1 provider on a synthetic RAM image.
 add_executable(genesis_native_compat_tests genesis_native_compat_test.cpp)
 target_link_libraries(genesis_native_compat_tests PRIVATE segarecomp::runtime_genesis segarecomp::media)

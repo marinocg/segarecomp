@@ -117,6 +117,10 @@ void sn76489_reset(Sn76489 *chip);
 void sn76489_advance(Sn76489 *chip, Sn76489Pcm *pcm, uint64_t cycles);
 /* Runs one tick and returns its mixer level (also delivered to `pcm`). */
 uint32_t sn76489_tick(Sn76489 *chip, Sn76489Pcm *pcm);
+/* ADR 0417: how many of the next ticks (at most `limit`) leave the mixer level as it is now: each of them would return sn76489_level, because only channels at a silent level flip
+ * in between. sn76489_skip_steady runs that many ticks, or fewer, at once and leaves the state they would leave; it delivers nothing to a PCM sink. */
+uint64_t sn76489_steady_ticks(const Sn76489 *chip, uint64_t limit);
+void sn76489_skip_steady(Sn76489 *chip, uint64_t ticks);
 /* Applies a data-port byte at the current tick position (call `sn76489_advance` to the write's timestamp first). */
 Sn76489WriteResult sn76489_write(Sn76489 *chip, uint8_t value);
 /* Mixer level of the current channel outputs. */

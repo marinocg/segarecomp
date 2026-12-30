@@ -160,11 +160,24 @@ int main(int argc, char **argv) {
   for (std::uint32_t i = 0; i < 600U; ++i) many.push_back(0x100U + i * 2U);
   check_lookup(dir, "w8_max", many, 256U, 8U);
   check_lookup(dir, "w16_min", many, 257U, 16U);
+  // ADR 0417: long runs of consecutive addresses (the lookup computes the row), with gaps, at both ends of the address space.
+  std::vector<std::uint32_t> dense;
+  for (std::uint32_t i = 0; i < 300U; ++i) dense.push_back(0x10000U + i);
+  for (std::uint32_t i = 0; i < 40U; ++i) dense.push_back(0x20000U + i);
+  dense.push_back(0x20040U);
+  for (std::uint32_t i = 0; i < 64U; ++i) dense.push_back(0xFFFFFFC0U + i);
+  check_lookup(dir, "dense", dense, 11U, 8U);
   // Chunked (SEG-008-T009): chunk sizes 1 (one entry per TU), an exact divisor (600 = 6 x 100) and a non-divisor with a short tail
   // chunk; owners shared across chunks.
   check_chunked(dir, "chunk_1", {2U, 4U, 6U, 0xFFFFFFFFU}, 2U, 1U);
   check_chunked(dir, "chunk_100", many, 7U, 100U);
   check_chunked(dir, "chunk_499", many, 257U, 499U);
+  {
+    // ADR 0417: the page table answers the even addresses below 4 MiB without a search.
+    std::ostringstream header, unit;
+    check(emit_compiled_entry_table_direct(header, unit, {{0x4U, "a", ""}, {0x3EU, "a", ""}, {0x40U, "a", ""}, {0x100U, "a", ""}, {0x00FF0000U, "a", ""}}).empty(), "direct: paged table accepted");
+    check(unit.str().find("genesis_compiled_entry_pages[][2] = {\n  {0u, 0x80000004u},\n  {2u, 0x00000001u},\n  {3u, 0x00000000u},\n  {3u, 0x00000000u},\n  {3u, 0x00000001u},\n  {4u, 0x00000000u},\n};") != std::string::npos, "direct: page rows");
+  }
   std::ostringstream none;
   check(emit_compiled_entry_table(none, {}).empty() && none.str().find("return NULL") != std::string::npos, "empty table");
   return failures == 0 ? 0 : 1;

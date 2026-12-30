@@ -348,6 +348,35 @@ int main() {
   invalid.divider = 0;
   check(sn76489_init(&scratch, &invalid) == 0, "a zero divider is rejected");
 
+  {
+    // ADR 0417: steady ticks at once are the same ticks one by one, silent channels and period 0 included
+    uint32_t seed = 1;
+    const auto rnd = [&seed](uint32_t below) { seed = seed * 1664525u + 1013904223u; return static_cast<uint32_t>((static_cast<uint64_t>(seed) * below) >> 32); };
+    uint64_t skipped = 0;
+    bool same_level = true, same_state = true;
+    for (int round = 0; round < 20000; ++round) {
+      Sn76489 fast;
+      sn76489_init(&fast, &contract);
+      for (int k = 0; k < 24; ++k) sn76489_write(&fast, static_cast<uint8_t>(rnd(3) == 0 ? 0x9Fu | rnd(4) << 5 : rnd(256)));
+      if (rnd(2) == 0) fast.tone_period[rnd(3)] = static_cast<uint16_t>(rnd(3));
+      for (uint32_t k = rnd(40); k != 0; --k) sn76489_tick(&fast, nullptr);
+      for (int k = 0; k < 6; ++k) {
+        Sn76489 slow = fast;
+        const uint64_t steady = sn76489_steady_ticks(&fast, rnd(400));
+        const uint32_t level = sn76489_level(&fast);
+        sn76489_skip_steady(&fast, steady);
+        for (uint64_t t = 0; t < steady; ++t) same_level = sn76489_tick(&slow, nullptr) == level && same_level;
+        uint8_t a[SN76489_STATE_BYTES], b[SN76489_STATE_BYTES];
+        sn76489_state_bytes(&fast, a);
+        sn76489_state_bytes(&slow, b);
+        same_state = std::memcmp(a, b, sizeof a) == 0 && fast.ticks == slow.ticks && same_state;
+        skipped += steady;
+        sn76489_tick(&fast, nullptr);
+      }
+    }
+    check(same_level && same_state && skipped > 1000000, "steady ticks at once equal the ticks one by one");
+  }
+
   if (failures == 0) std::printf("sn76489 tests passed\n");
   return failures == 0 ? 0 : 1;
 }

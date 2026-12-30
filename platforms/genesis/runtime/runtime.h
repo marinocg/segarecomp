@@ -946,6 +946,10 @@ typedef struct GenesisRuntime {
      `GenesisRuntime runtime = {0};` construction. Sibling of `devices`, never a
      member of it. */
   GenesisInterruptScheduler scheduler;
+  /* ADR 0417: while guest time stays strictly below `quiet_until_ticks`, retiring an instruction can do nothing but advance the clock (see genesis_runtime_retire_quiet). A derived
+     bound, recomputed by every full retirement and cleared by everything that could shorten it; 0 (the default) = unknown, take the full path. Never part of any serialization. */
+  uint64_t quiet_until_ticks;
+  uint32_t quiet_cycle_ticks;
   /* SEG-055: scanline schedule, H-interrupt state and per-line capture; and the count of virtual (guest-time) frame
      boundaries crossed, which is the sole authority a host may use to pace presentation: it advances exactly once per
      VBlank onset regardless of whether any frame could be rendered or published. */
@@ -1661,6 +1665,77 @@ typedef GenesisControlTransfer (*GenesisDispatchFunction)(GenesisRuntime *runtim
 GenesisControlTransfer genesis_runtime_retire_m68k_instruction(GenesisRuntime *runtime,
                                                                 uint32_t m68k_cycles,
                                                                 uint32_t next_pc);
+
+/* ADR 0417: the two inline paths generated code takes before the runtime calls above. Each either does exactly what the call would have done and returns 1, or changes nothing and returns
+ * 0, and the caller then makes the full call. They hold no policy: an access or a boundary that is anything but plain memory / plain passage of time is left to the full path. */
+
+/* Ends the quiet time: the next retirement takes the full path. For every change, outside the full retirement itself, of what an instruction boundary depends on. */
+static inline void genesis_runtime_unquiet(GenesisRuntime *runtime) { runtime->quiet_until_ticks = 0U; }
+
+/* The instruction boundary when nothing can happen at it: no scanline, no Z80 synchronization, no request to sample or admit before `quiet_until_ticks`. `runtime->pc` is already the
+ * next instruction (the generated call passes it as `next_pc`). */
+static inline int genesis_runtime_retire_quiet(GenesisRuntime *runtime, uint32_t m68k_cycles) {
+  const uint64_t after = runtime->scheduler.master_ticks + (uint64_t)m68k_cycles * runtime->quiet_cycle_ticks;
+  if (after >= runtime->quiet_until_ticks || m68k_cycles == 0U) return 0;
+  runtime->scheduler.master_ticks = after;
+  return 1;
+}
+
+/* A read of the generated cartridge image (the first owned region): 1 = done, 0 = not plain cartridge data. */
+int genesis_direct_rom_read(const GenesisRuntime *runtime, uint32_t address, uint32_t bytes, uint32_t *value);
+
+/* A data or stack read (`bytes` = 1, 2 or 4) of work RAM, any of its images, or the cartridge image. Never misaligned, never across an end. */
+static inline int genesis_direct_read(const GenesisRuntime *runtime, uint32_t address, uint32_t bytes, uint32_t *value) {
+  if (bytes != 1U && (address & 1U) != 0U) return 0;
+  if (address - UINT32_C(0x00E00000) < UINT32_C(0x00200000)) {
+    const uint32_t offset = address & UINT32_C(0xFFFF);
+    const uint8_t *source = &runtime->work_ram[offset];
+    if (offset + bytes > UINT32_C(0x10000)) return 0;
+    *value = bytes == 1U ? source[0]
+             : bytes == 2U ? ((uint32_t)source[0] << 8U) | source[1]
+                           : ((uint32_t)source[0] << 24U) | ((uint32_t)source[1] << 16U) | ((uint32_t)source[2] << 8U) | source[3];
+    return 1;
+  }
+  return address < UINT32_C(0x00400000) ? genesis_direct_rom_read(runtime, address, bytes, value) : 0;
+}
+
+/* A data or stack write of work RAM or any of its images. A program that records its effects takes the full path. */
+static inline int genesis_direct_write(GenesisRuntime *runtime, uint32_t address, uint32_t bytes, uint32_t value) {
+  const uint32_t offset = address & UINT32_C(0xFFFF);
+  uint8_t *target = &runtime->work_ram[offset];
+  if (address - UINT32_C(0x00E00000) >= UINT32_C(0x00200000) || (bytes != 1U && (address & 1U) != 0U) || offset + bytes > UINT32_C(0x10000) || runtime->m68k_checkpoint.enabled)
+    return 0;
+  if (bytes == 1U) {
+    target[0] = (uint8_t)value;
+  } else if (bytes == 2U) {
+    target[0] = (uint8_t)(value >> 8U);
+    target[1] = (uint8_t)value;
+  } else {
+    target[0] = (uint8_t)(value >> 24U);
+    target[1] = (uint8_t)(value >> 16U);
+    target[2] = (uint8_t)(value >> 8U);
+    target[3] = (uint8_t)value;
+  }
+  return 1;
+}
+
+/* A block's ordinary exit. `stop` and `runner_dispatch_count` have no meaning for this kind; the stop's scalar fields are zero (no stop), its 640-byte provenance is not written. */
+static inline GenesisControlTransfer genesis_continue_at_pc(const GenesisRuntime *runtime) {
+  GenesisControlTransfer transfer;
+  transfer.kind = GENESIS_CONTINUE_AT_PC;
+  transfer.next_pc = runtime->pc;
+  transfer.stop.stop_class = (GenesisStopClass)0;
+  transfer.stop.diagnostic_category = (GenesisDiagnosticCategory)0;
+  transfer.stop.c4_lowering_dimensions = GENESIS_C4_LOWERING_DIMENSIONS_NONE;
+  transfer.runner_dispatch_count = 0U;
+  return transfer;
+}
+
+/* The retirement of the last instruction of a compiled entry. */
+static inline GenesisControlTransfer genesis_runtime_retire_and_continue(GenesisRuntime *runtime, uint32_t m68k_cycles) {
+  if (genesis_runtime_retire_quiet(runtime, m68k_cycles)) return genesis_continue_at_pc(runtime);
+  return genesis_runtime_retire_m68k_instruction(runtime, m68k_cycles, runtime->pc);
+}
 
 /* Retires the completed instruction and returns the required, non-NULL
  * GENESIS_STOP `pending_stop` after timing, device, and checkpoint accounting.

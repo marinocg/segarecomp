@@ -162,7 +162,7 @@ void genesis_viewer_state_after_slice(GenesisViewerState *s) {
   memset(&thumbnail, 0, sizeof thumbnail);
   timespec_get(&t0, TIME_UTC);
   if (genesis_viewer_state_make_thumbnail(s->cfg.latest_frame, thumb, sizeof thumb, &thumbnail.width, &thumbnail.height)) thumbnail.rgb565 = thumb;
-  st = genesis_snapshot_capture(machine, &s->cfg.identity, thumbnail.rgb565 != NULL ? &thumbnail : NULL, &buffer);
+  st = genesis_snapshot_capture_unsealed(machine, &s->cfg.identity, thumbnail.rgb565 != NULL ? &thumbnail : NULL, &buffer);   /* ADR 0417: sealed when it is restored */
   timespec_get(&t1, TIME_UTC);
   {
     const uint64_t ns = (uint64_t)(t1.tv_sec - t0.tv_sec) * 1000000000ULL + (uint64_t)(t1.tv_nsec - t0.tv_nsec);
@@ -193,7 +193,7 @@ void genesis_viewer_state_after_slice(GenesisViewerState *s) {
   }
   while (s->history_count != 0U && (s->history_bytes + buffer.size > s->cfg.rewind_budget_bytes || s->history_count >= REWIND_MAX_ENTRIES)) history_drop_oldest(s);   /* by budget */
   while (s->history_count != 0U && now - s->history[0].guest_ticks > s->target_ticks) history_drop_oldest(s);                                                       /* by age */
-  if (genesis_snapshot_inspect(buffer.data, buffer.size, &info) != GENESIS_SNAPSHOT_OK) { genesis_snapshot_buffer_free(&buffer); ++s->stats.capture_failures; return; }
+  if (genesis_snapshot_inspect_unsealed(buffer.data, buffer.size, &info) != GENESIS_SNAPSHOT_OK) { genesis_snapshot_buffer_free(&buffer); ++s->stats.capture_failures; return; }
   entry = &s->history[s->history_count++];
   entry->snapshot = buffer;
   entry->guest_frame = info.guest_frame;
@@ -239,6 +239,7 @@ static int p_restore_entry(void *ctx, int index, char *error, size_t cap) {
   GenesisViewerState *s = (GenesisViewerState *)ctx;
   GenesisSnapshotStatus st;
   if (index < 0 || (uint32_t)index >= s->history_count) { set_text(error, cap, "that moment is no longer available"); return -1; }
+  genesis_snapshot_seal(&s->history[index].snapshot);
   st = genesis_snapshot_restore(&s->cfg.machine, &s->cfg.identity, s->history[index].snapshot.data, s->history[index].snapshot.size);
   if (st != GENESIS_SNAPSHOT_OK) {   /* two-phase restore: the running game is unchanged */
     set_text(error, cap, genesis_snapshot_status_text(st));
@@ -365,10 +366,11 @@ static int p_save_slot(void *ctx, int slot, char *error, size_t cap) {
 static int p_save_newest(void *ctx, int slot) {
   GenesisViewerState *s = (GenesisViewerState *)ctx;
   char name[SLOT_FILE_MAX];
-  const RewindEntry *e;
+  RewindEntry *e;
   GenesisPersistStatus written;
   if (!slot_valid(slot) || !states_ready(s, NULL, 0U) || s->history_count == 0U) return -1;
   e = &s->history[s->history_count - 1U];
+  genesis_snapshot_seal(&e->snapshot);   /* ADR 0417: the history holds unsealed snapshots; a file is always sealed */
   slot_file_name(slot, name, sizeof name);
   written = genesis_persist_ensure_dir(s->state_dir);
   if (written == GENESIS_PERSIST_OK) written = genesis_persist_replace_file(s->state_dir, name, e->snapshot.data, e->snapshot.size, 0);
