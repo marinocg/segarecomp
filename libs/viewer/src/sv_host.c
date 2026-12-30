@@ -5,6 +5,7 @@
 #include <string.h>
 
 #define SV_VOLUME_DRAW
+#define SV_TV_DRAW
 #include "sv_internal.h"
 #include "sv_state_service.h"
 
@@ -441,6 +442,7 @@ static uint16_t sample_player(SvHost *h, int player, SvStick *stick) {
 /* ------------------------------------------------------------------------------------------------------------------ video */
 
 static void capture_parse(SvHost *h);
+static int upload_picture(SvHost *h);
 
 static void ensure_texture(SvHost *h, int w, int hgt) {
   if (h->frame_tex != NULL && h->tex_w == w && h->tex_h == hgt) return;
@@ -511,6 +513,7 @@ static void crt_state_destroy(SvCrtState *c) {
   if (c->rt != NULL) SDL_DestroyTexture(c->rt);
   if (c->scan_tex != NULL) SDL_DestroyTexture(c->scan_tex);
   if (c->mask_tex != NULL) SDL_DestroyTexture(c->mask_tex);
+  if (c->signal != NULL) SDL_DestroyTexture(c->signal);
   memset(c, 0, sizeof *c);
 }
 
@@ -555,7 +558,7 @@ static SDL_Texture *volume_picture(SvHost *h, const SDL_FRect *src, SDL_FRect d,
   int left = 0, right = 0, scale;
   if (mode == SV_VOLUME_OFF || (h->effects & SV_FX_VOLUME) == 0u || !o->have || !o->ready || sh <= 0.0f) return h->frame_tex;
   scale = (int)ceilf(d.h / sh - 0.01f);
-  scale = scale < 1 ? 1 : (scale > 4 ? 4 : scale);
+  scale = scale < 1 || sv_host_tv_active(h) ? 1 : (scale > 4 ? 4 : scale);
   sv_host_visible_columns(h, &left, &right);
   if (!volume_draw(h->renderer, o, h->frame_tex, mode, h->tex_w, h->tex_h, scale, (float)(h->ext_side + h->ext_shift) + 0.5f * (float)(h->last_w + right - left), (float)h->tex_h * 0.36f)) {
     SDL_SetRenderTarget(h->renderer, NULL);
@@ -572,6 +575,7 @@ static SDL_Texture *volume_picture(SvHost *h, const SDL_FRect *src, SDL_FRect d,
  * path and differ only in the target state `c`, the source crop and the destination. */
 static void render_picture(SvHost *h, SvCrtState *c, const SDL_FRect *src, SDL_FRect d, int src_rows) {
   const SvVideoSettings *v = &h->settings.video;
+  const int cols = src != NULL ? (int)src->w : h->last_w + (h->fine_tex != NULL ? 2 * h->fine_side : 0);   /* console pixels shown */
   SDL_FRect scaled;
   SDL_Texture *tex = h->fine_tex != NULL ? h->fine_tex : volume_picture(h, src, d, &scaled);   /* ADR 0379: the frame texture itself, or the solid picture made of it */
   SDL_ScaleMode still = tex == h->frame_tex ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR;   /* the solid picture is drawn at or above the shown size */
@@ -584,9 +588,15 @@ static void render_picture(SvHost *h, SvCrtState *c, const SDL_FRect *src, SDL_F
   SvRect dest;
   if (tex != h->frame_tex) src = &scaled;
   dest.x = (int)d.x; dest.y = (int)d.y; dest.w = (int)d.w; dest.h = (int)d.h;
-  SDL_SetTextureScaleMode(tex, still);
   SDL_SetTextureColorMod(tex, 255, 255, 255);
   SDL_SetTextureAlphaMod(tex, 255);
+  if (sv_host_tv_active(h) && tv_draw_signal(h->renderer, &h->tv, tex, src, cols, src_rows, v->tv_scaling ? dest.w : cols, &c->signal)) {   /* ADR 0418 */
+    if (v->tv_scaling && tv_draw_tube(h->renderer, &h->tv, c->signal, d, v)) return;
+    tex = c->signal;   /* without scaling its pixels take the place of the console's in all that follows */
+    src = NULL;
+    still = SDL_SCALEMODE_NEAREST;
+  }
+  SDL_SetTextureScaleMode(tex, still);
   SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
   if (sv_crt_is_identity(&h->settings.video)) {
     SDL_RenderTexture(h->renderer, tex, src, &d);
@@ -802,7 +812,7 @@ static void draw_hud(SvHost *h, int out_w, int out_h) {
     int w, k;
     snprintf(l1, sizeof l1, "System: %s   %.0f FPS", h->cfg.system == SV_SYSTEM_SMS ? "MASTER SYSTEM" : h->cfg.system == SV_SYSTEM_SATURN ? "SATURN" : "GENESIS", h->fps);
     snprintf(l2, sizeof l2, "Aspect: %s", aspect);
-    snprintf(l3, sizeof l3, "Effect: %s", sv_crt_preset_name(h->settings.video.preset));
+    snprintf(l3, sizeof l3, "Effect: %s", sv_host_tv_active(h) ? "CRT Television" : sv_crt_preset_name(h->settings.video.preset));
     w = sv_ui_text_w(SV_FONT_BODY, u, l1);
     k = sv_ui_text_w(SV_FONT_BODY, u, l2); if (k > w) w = k;
     k = sv_ui_text_w(SV_FONT_BODY, u, l3); if (k > w) w = k;
@@ -1013,17 +1023,87 @@ static void load_user_mappings(SvHost *h) {
   }
 }
 
-/* ADR 0398: the window on SDL's GPU interface. A driver that draws on the processor would be slower than the software renderer it is to replace. */
-static void open_gpu(SvHost *h) {
+/* ADR 0398: a window on SDL's GPU interface. A driver that draws on the processor would be slower than the software renderer it is to replace. NULL = no; `*gpu` is the device to destroy after the renderer. */
+static SDL_Renderer *open_gpu(SDL_Window *window, SDL_GPUDevice **gpu) {
   const char *want = SDL_getenv("SEGARECOMP_VIEWER_GPU"), *name;
-  if (want != NULL && strcmp(want, "off") == 0) return;
-  h->gpu = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL, false, NULL);
-  if (h->gpu == NULL) return;
-  name = SDL_GetStringProperty(SDL_GetGPUDeviceProperties(h->gpu), SDL_PROP_GPU_DEVICE_NAME_STRING, "");
+  SDL_Renderer *r = NULL;
+  *gpu = NULL;
+  if (want != NULL && strcmp(want, "off") == 0) return NULL;
+  *gpu = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL, false, NULL);
+  if (*gpu == NULL) return NULL;
+  name = SDL_GetStringProperty(SDL_GetGPUDeviceProperties(*gpu), SDL_PROP_GPU_DEVICE_NAME_STRING, "");
   if ((want == NULL || strcmp(want, "any") != 0) && (strstr(name, "llvmpipe") != NULL || strstr(name, "SwiftShader") != NULL)) SDL_Log("No graphics processor for the hardware renderer (%s)", name);
-  else h->renderer = SDL_CreateGPURenderer(h->gpu, h->window);
-  if (h->renderer == NULL) { SDL_DestroyGPUDevice(h->gpu); h->gpu = NULL; }
+  else r = SDL_CreateGPURenderer(*gpu, window);
+  if (r == NULL) { SDL_DestroyGPUDevice(*gpu); *gpu = NULL; }
+  return r;
 }
+static SDL_Window *open_window(const SvHostConfig *cfg, int w, int hh, SDL_WindowFlags more) {
+  SDL_Window *window = SDL_CreateWindow(cfg->title != NULL ? cfg->title : "Segarecomp", w, hh, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | more);
+  if (window != NULL) SDL_SetWindowMinimumSize(window, cfg->picture_w / 2 > 160 ? cfg->picture_w / 2 : 160, cfg->picture_h / 2 > 120 ? cfg->picture_h / 2 : 120);
+  return window;
+}
+/* Everything that belongs to the renderer, and the renderer. Each is made again when it is next needed, but for the frame texture and the icons. */
+static void drop_renderer(SvHost *h) {
+  int k;
+  if (h->frame_tex != NULL) SDL_DestroyTexture(h->frame_tex);
+  h->frame_tex = NULL;
+  volume_textures_destroy(&h->volume);
+  crt_state_destroy(&h->crt);
+  crt_state_destroy(&h->crt_preview);
+  tv_destroy(h->renderer, &h->tv);
+  if (h->slot_tex != NULL) SDL_DestroyTexture(h->slot_tex);
+  h->slot_tex = NULL;
+  sv_ui_destroy(h);
+  h->wordmark_tried = 0;
+  for (k = 0; k < h->icon_count; ++k) if (h->icons[k] != NULL) SDL_DestroyTexture(h->icons[k]);
+  h->icon_count = 0;
+  if (h->fine_tex != NULL) SDL_DestroyTexture(h->fine_tex);
+  h->fine_tex = NULL;
+  h->fine = NULL;
+  if (h->renderer != NULL) SDL_DestroyRenderer(h->renderer);
+  h->renderer = NULL;
+  if (h->gpu != NULL) SDL_DestroyGPUDevice(h->gpu);
+  h->gpu = NULL;
+}
+
+/* ADR 0418. The ordinary renderer of a system (Direct3D, OpenGL) takes no shader of ours, and a window that has had one is not safe to hand to another interface: a new window takes its place, once in a session at most.
+ * The old one is given up only when the new one is ready. An adapter that draws on the graphics processor itself has its window there from the start, or cannot. */
+int sv_host_tv_ready(SvHost *h) {
+  const int full = (SDL_GetWindowFlags(h->window) & SDL_WINDOW_FULLSCREEN) != 0, large = (SDL_GetWindowFlags(h->window) & SDL_WINDOW_MAXIMIZED) != 0;
+  const SvVideoSettings *v = &h->settings.video;
+  int x = 0, y = 0, w = 0, hh = 0;
+  SDL_Window *window;
+  SDL_Renderer *renderer;
+  SDL_GPUDevice *gpu;
+  if (tv_make(h->renderer, &h->tv)) return 1;
+  if (h->cfg.want_gpu || h->gpu != NULL) return 0;
+  SDL_GetWindowPosition(h->window, &x, &y);
+  SDL_GetWindowSize(h->window, &w, &hh);
+  if (full) {
+    const SDL_DisplayID display = SDL_GetDisplayForWindow(h->window);
+    x = y = (int)SDL_WINDOWPOS_CENTERED_DISPLAY(display);
+    w = v->window_w > 0 ? v->window_w : h->cfg.picture_w * 3;
+    hh = v->window_h > 0 ? v->window_h : h->cfg.picture_h * 3;
+  }
+  window = open_window(&h->cfg, w, hh, SDL_WINDOW_HIDDEN | (large && !full ? SDL_WINDOW_MAXIMIZED : 0u));
+  if (window == NULL) return 0;
+  renderer = open_gpu(window, &gpu);
+  if (renderer == NULL) { SDL_DestroyWindow(window); return 0; }
+  if (!large || full) SDL_SetWindowPosition(window, x, y);
+  drop_renderer(h);
+  SDL_ShowWindow(window);
+  SDL_DestroyWindow(h->window);
+  SDL_RaiseWindow(window);
+  h->window = window;
+  h->renderer = renderer;
+  h->gpu = gpu;
+  sv_host_apply_video(h);
+  preload_ui_assets(h);
+  if (h->last_w > 0) { ensure_texture(h, h->last_w + 2 * h->ext_side, h->last_h); (void)upload_picture(h); }
+  return tv_make(h->renderer, &h->tv);
+}
+int sv_host_tv_active(const SvHost *h) { return h != NULL && h->settings.video.tv && h->tv.signal != NULL; }
+SvBlendMode sv_host_blend(const SvHost *h) { return h == NULL || sv_host_tv_active(h) ? SV_BLEND_OFF : h->settings.video.blend; }
 
 SvHost *sv_host_open(const SvHostConfig *cfg) {
   SvHost *h;
@@ -1092,10 +1172,9 @@ SvHost *sv_host_open(const SvHostConfig *cfg) {
     if (hh > usable.h * 9 / 10) { w = w * (usable.h * 9 / 10) / hh; hh = usable.h * 9 / 10; }
   }
   }
-  h->window = SDL_CreateWindow(cfg->title != NULL ? cfg->title : "Segarecomp", w, hh, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+  h->window = open_window(cfg, w, hh, 0u);
   if (h->window == NULL) { sv_diag_destroy(h->diag); SDL_Quit(); free(h); return NULL; }
-  SDL_SetWindowMinimumSize(h->window, cfg->picture_w / 2 > 160 ? cfg->picture_w / 2 : 160, cfg->picture_h / 2 > 120 ? cfg->picture_h / 2 : 120);
-  if (cfg->want_gpu) open_gpu(h);
+  if (cfg->want_gpu || h->settings.video.tv) h->renderer = open_gpu(h->window, &h->gpu);
   if (h->renderer == NULL) h->renderer = SDL_CreateRenderer(h->window, NULL);
   if (h->renderer == NULL) { if (h->gpu != NULL) SDL_DestroyGPUDevice(h->gpu); SDL_DestroyWindow(h->window); sv_diag_destroy(h->diag); SDL_Quit(); free(h); return NULL; }
   h->plain_rgb = (uint8_t *)malloc((size_t)(cfg->max_w > 0 ? cfg->max_w : 320) * (size_t)(cfg->max_h > 0 ? cfg->max_h : 240) * 3u);
@@ -1114,6 +1193,7 @@ SvHost *sv_host_open(const SvHostConfig *cfg) {
     h->lay_last_index = -1;
     if (h->ext_full == NULL || h->ext_bare == NULL || h->side_buf == NULL || h->side_scratch == NULL || h->lay_scratch == NULL) { sv_host_close(h); return NULL; }
   }
+  if (h->settings.video.tv) (void)tv_make(h->renderer, &h->tv);
   sv_host_apply_video(h);
   capture_parse(h);
   preload_ui_assets(h);
@@ -1131,16 +1211,8 @@ void sv_host_close(SvHost *h) {
   if (h->hid_thread != NULL) SDL_WaitThread(h->hid_thread, NULL);
   save_settings_if_dirty(h);
   sv_diag_destroy(h->diag);
-  if (h->frame_tex != NULL) SDL_DestroyTexture(h->frame_tex);
+  drop_renderer(h);
   volume_destroy(&h->volume);
-  crt_state_destroy(&h->crt);
-  crt_state_destroy(&h->crt_preview);
-  if (h->slot_tex != NULL) { SDL_DestroyTexture(h->slot_tex); h->slot_tex = NULL; }
-  sv_ui_destroy(h);
-  { int k; for (k = 0; k < h->icon_count; ++k) if (h->icons[k] != NULL) SDL_DestroyTexture(h->icons[k]); }
-  if (h->fine_tex != NULL) SDL_DestroyTexture(h->fine_tex);
-  if (h->renderer != NULL) SDL_DestroyRenderer(h->renderer);
-  if (h->gpu != NULL) SDL_DestroyGPUDevice(h->gpu);
   if (h->window != NULL) SDL_DestroyWindow(h->window);
   free(h->plain_rgb);
   free(h->repl_rgb);
@@ -1196,6 +1268,7 @@ void sv_host_apply_settings(SvHost *h, const SvSettings *settings) {
   h->settings = *settings;
   sv_settings_sanitize(&h->settings);
   sv_state_set_low_pictures(h->settings.rewind_low);
+  if (h->settings.video.tv) (void)sv_host_tv_ready(h);
   sv_host_apply_video(h);
   sv_host_apply_audio(h);
   sv_host_restyle(h);
