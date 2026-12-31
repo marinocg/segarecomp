@@ -180,6 +180,7 @@ a graphics processor with Vulkan (Windows, Linux) or Metal (macOS). While it is 
 |---|---|---|
 | **CRT Television** | `video.tv` | `0` off (default), `1` on |
 | **Television Scaling** | `video.tv_scaling` | `1` (default) the tube at the size of the window, in place of the CRT presets; `0` only the colours are blended, and Scaling and the presets work as usual |
+| **TV sharpness** | `video.tv_sharpness` | `0` to `100` (default 50): how much detail wider than a dither pattern comes back; dots and stripes blend at every value |
 | **TV scanlines** | `video.tv_scanlines` | `0` to `100` (default 60): how dark it is between the lines |
 | **TV phosphors** | `video.tv_mask` | `0` to `100` (default 30): the red, green and blue stripes |
 | **TV curvature** | `video.tv_curvature` | `0` to `100` (default 10): how far the glass bulges |

@@ -59,6 +59,13 @@ static double light(const SDL_Surface *s, int x0, int x1, int y0, int y1, uint32
   for (y = y0 * 4; y < y1 * 4; ++y) for (x = x0 * 4; x < x1 * 4; ++x) sum += pow(at(s, x, y)[k] / 255.0, 2.2);
   return sum / (16.0 * (x1 - x0) * (y1 - y0)) / pow((double)(c >> (16 - 8 * k) & 255u) / 255.0, 2.2);
 }
+/* The least brightness (encoded, 0..255) of console pixels x0..x1 in line y. */
+static double darkest(const SDL_Surface *s, int x0, int x1, int y) {
+  double least = 255.0;
+  int x;
+  for (x = x0 * 4; x < x1 * 4; ++x) { const uint8_t *p = at(s, x, y * 4 + 1); least = fmin(least, 0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2]); }
+  return least;
+}
 static int same(const SDL_Surface *a, const SDL_Surface *b) {
   int y;
   for (y = 0; y < a->h; ++y) if (memcmp(at(a, 0, y), at(b, 0, y), (size_t)a->w * 3u) != 0) return 0;
@@ -99,6 +106,16 @@ static void drawing(const char *settings) {
     CHECK(off(now, 84, 156, 0, H, MIXED_COLUMNS) <= 2, "so do columns");
     CHECK(off(now, 164, 236, 0, H, 0x6090B0u) <= 1 && off(now, 244, 320, 0, H, 0xFFFFFFu) <= 1, "even areas keep their colour");
     for (k = 0; k < W; ++k) CHECK(memcmp(at(now, k * 4, 9), at(now, k * 4 + 3, 9), 3) == 0, "without scaling the pixels stay square");
+    CHECK(darkest(now, 228, 252, 9) > 0.299 * 0x60 + 0.587 * 0x90 + 0.114 * 0xB0 - 1.5, "an edge has no halo");
+    SDL_DestroySurface(now);
+  }
+  for (k = 0; k <= 100; k += 100) {
+    s.video.tv_sharpness = k;
+    sv_host_apply_settings(h, &s);
+    now = shot(h, k ? "sharpest" : "softest");
+    if (now == NULL) continue;
+    CHECK(off(now, 0, 76, 0, H, MIXED_DOTS) <= 2 && off(now, 84, 156, 0, H, MIXED_COLUMNS) <= 2, "the patterns blend at every sharpness");
+    CHECK(darkest(now, 228, 252, 9) > 0.299 * 0x60 + 0.587 * 0x90 + 0.114 * 0xB0 - 1.5, "and no sharpness makes a halo");
     SDL_DestroySurface(now);
   }
 
@@ -145,7 +162,7 @@ static void drawing(const char *settings) {
   sv_host_close(h);
 
   h = open_host();   /* the choice is kept, and the window is on the graphics processor from the start */
-  CHECK(h != NULL && sv_host_tv_active(h) && sv_host_settings(h)->video.tv_curvature == 100, "kept for the next start");
+  CHECK(h != NULL && sv_host_tv_active(h) && sv_host_settings(h)->video.tv_curvature == 100 && sv_host_settings(h)->video.tv_sharpness == 100, "kept for the next start");
   if (h != NULL) sv_host_close(h);
   if (plain != NULL) SDL_DestroySurface(plain);
   remove(settings);

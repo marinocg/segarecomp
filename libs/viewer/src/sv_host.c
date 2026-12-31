@@ -590,7 +590,7 @@ static void render_picture(SvHost *h, SvCrtState *c, const SDL_FRect *src, SDL_F
   dest.x = (int)d.x; dest.y = (int)d.y; dest.w = (int)d.w; dest.h = (int)d.h;
   SDL_SetTextureColorMod(tex, 255, 255, 255);
   SDL_SetTextureAlphaMod(tex, 255);
-  if (sv_host_tv_active(h) && tv_draw_signal(h->renderer, &h->tv, tex, src, cols, src_rows, v->tv_scaling ? dest.w : cols, &c->signal)) {   /* ADR 0418 */
+  if (sv_host_tv_active(h) && tv_draw_signal(h->renderer, &h->tv, tex, src, cols, src_rows, v->tv_scaling ? dest.w : cols, v->tv_sharpness, &c->signal)) {   /* ADR 0418 */
     if (v->tv_scaling && tv_draw_tube(h->renderer, &h->tv, c->signal, d, v)) return;
     tex = c->signal;   /* without scaling its pixels take the place of the console's in all that follows */
     src = NULL;

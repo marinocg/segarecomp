@@ -75,14 +75,14 @@ static int tv_make(SDL_Renderer *r, SvTv *tv) {
 }
 
 /* The part `src` (NULL = all) of `tex`, `cols` console pixels wide and `rows` lines high, as signal into `*out`, a target `width` pixels wide with one row a line. */
-static int tv_draw_signal(SDL_Renderer *r, const SvTv *tv, SDL_Texture *tex, const SDL_FRect *src, int cols, int rows, int width, SDL_Texture **out) {
+static int tv_draw_signal(SDL_Renderer *r, const SvTv *tv, SDL_Texture *tex, const SDL_FRect *src, int cols, int rows, int width, int sharpness, SDL_Texture **out) {
   float place[8] = {0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f};   /* struct Signal of signal.frag */
   bool ok;
   if (*out != NULL && ((*out)->w != width || (*out)->h != rows)) { SDL_DestroyTexture(*out); *out = NULL; }
   if (*out == NULL) *out = SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, width, rows);
   if (*out == NULL) return 0;
   if (src != NULL) { place[0] = src->x / (float)tex->w; place[1] = src->y / (float)tex->h; place[2] = src->w / (float)tex->w; place[3] = src->h / (float)tex->h; }
-  place[4] = (float)cols; place[5] = (float)rows;
+  place[4] = (float)cols; place[5] = (float)rows; place[6] = (float)sharpness / 100.0f;
   SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_LINEAR);   /* read at the middle of a console pixel: that pixel, or the middle of a finer drawing's */
   SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
   ok = SDL_SetGPURenderStateFragmentUniforms(tv->signal, 0, place, (Uint32)sizeof place) && SDL_SetRenderTarget(r, *out) && SDL_SetGPURenderState(r, tv->signal) && SDL_RenderTexture(r, tex, src, NULL);

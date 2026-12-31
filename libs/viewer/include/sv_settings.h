@@ -90,6 +90,7 @@ typedef struct SvVideoSettings {
   /* ADR 0418: the CRT television, a filter on the graphics processor; it takes the place of dither blending (sv_host_blend) */
   int tv;                                /* 1 = on (default 0) */
   int tv_scaling;                        /* 1 (default) = the tube draws the picture at the size of the window; 0 = only the colours are blended and `scale` and the CRT preset show the result */
+  int tv_sharpness;                      /* 0..100: how much of the detail wider than a dither pattern comes back */
   int tv_scanlines, tv_mask, tv_curvature; /* 0..100, only with tv_scaling */
   int vsync, show_fps;
   int perf_overlay;             /* SEG-125: 0 off (default), 1 player view, 2 developer view; only offered when the console adapter attached a collector */
@@ -118,6 +119,7 @@ typedef struct SvAudioSettings {
 } SvAudioSettings;
 
 #define SV_PLAYERS 2
+#define SV_TV_SHARPNESS_DEFAULT 50
 #define SV_TV_SCANLINES_DEFAULT 60
 #define SV_TV_MASK_DEFAULT 30
 #define SV_TV_CURVATURE_DEFAULT 10

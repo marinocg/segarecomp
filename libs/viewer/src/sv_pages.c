@@ -255,6 +255,7 @@ static void build_video_core(SvHost *h, SvPage *p, int full) {
   add_toggle(p, I_TV, "CRT Television", v->tv, "Blends the console's colours as a television did: dots and stripes become the shades they were drawn for. Replaces Dither Blending. Needs Vulkan or Metal.");   /* ADR 0418 */
   if (v->tv && !sv_host_tv_active(h)) add_note(p, "CRT Television is not shown: no graphics processor with Vulkan or Metal was found.");
   if (full && sv_host_tv_active(h)) add_toggle(p, I_TV_SCALING, "Television Scaling", v->tv_scaling, "On: the tube draws the picture at the size of the window, with lines and phosphors. Off: only the colours are blended; the pixels stay square.");
+  if (full && sv_host_tv_active(h)) add_slider(p, I_TV_SHARPNESS, "TV sharpness", v->tv_sharpness, 0, 100, 5, "%", "Brings back detail wider than a dither pattern. Dots and stripes blend at every value; higher values leave a little more of them at the ends of a pattern.");
   if (sv_host_tv_active(h) && v->tv_scaling) {
     if (full) {
       add_slider(p, I_TV_SCANLINES, "TV scanlines", v->tv_scanlines, 0, 100, 5, "%", "How thin the beam is between the lines; bright areas keep a wider beam. The picture stays as bright. Fades out where the window is too small for it.");
@@ -978,6 +979,7 @@ void sv_pages_apply(SvHost *h, SvMenuEvent ev) {
       repaint = 1;
       break;
     case I_TV_SCALING: v->tv_scaling = ev.value; sv_pages_rebuild(h); break;
+    case I_TV_SHARPNESS: v->tv_sharpness = ev.value; break;
     case I_TV_SCANLINES: v->tv_scanlines = ev.value; break;
     case I_TV_MASK: v->tv_mask = ev.value; break;
     case I_TV_CURVE: v->tv_curvature = ev.value; break;
