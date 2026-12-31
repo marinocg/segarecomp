@@ -561,8 +561,6 @@ static void build_system(SvHost *h, SvPage *p) {
   /* left column: the actions (all real); right column: the information */
   item = sv_page_add(p, SV_ITEM_BUTTON, I_SHOT, "Take Screenshot");
   if (item != NULL) { sv_item_set_icon(item, "screenshot"); sv_item_set_hint(item, h->last_screenshot[0] != '\0' ? h->last_screenshot : "Saves the game picture (without menus or effects) as an image."); }
-  item = sv_page_add(p, SV_ITEM_BUTTON, I_INSPECT, "Freeze and Inspect");
-  if (item != NULL) { sv_item_set_icon(item, "info"); sv_item_set_hint(item, "Holds the game, goes on one picture at a time and magnifies the pixels under the mouse. F10 in the game."); }
   item = sv_page_add(p, SV_ITEM_BUTTON, I_RESET, "Reset Game");
   if (item != NULL) sv_item_set_icon(item, "reset");
   if (item != NULL && !h->cfg.can_reset) sv_item_disable(item, "Not available: this console's viewer has no proven reset seam.");
@@ -573,6 +571,8 @@ static void build_system(SvHost *h, SvPage *p) {
   if (item != NULL) { item->value = h->settings.video.show_fps != 0; sv_item_set_text(item, item->value ? "On" : "Off"); sv_item_set_icon(item, "info"); sv_item_set_hint(item, "A small box on the game screen: system, frame rate, aspect and effect."); }
   item = sv_page_add(p, SV_ITEM_TOGGLE, I_REWIND_PICTURES, "Low-res rewind pictures");
   if (item != NULL) { item->value = h->settings.rewind_low != 0; sv_item_set_text(item, item->value ? "On" : "Off"); sv_item_set_icon(item, "storage"); sv_item_set_hint(item, "Off shows the last minute at the game's own resolution. On keeps small pictures and uses a little less memory. New moments use the choice at once."); }
+  item = sv_page_add(p, SV_ITEM_BUTTON, I_INSPECT, "Freeze and Inspect");
+  if (item != NULL) { sv_item_set_icon(item, "info"); sv_item_set_hint(item, "Holds the game, goes on one picture at a time and magnifies the pixels under the mouse. F10 in the game."); }
 #define ROW(label, ...) do { item = sv_page_add(p, SV_ITEM_LABEL, I_INFO, label); if (item != NULL) { item->column = 1; snprintf(buf, sizeof buf, __VA_ARGS__); sv_item_set_text(item, buf); } } while (0)
 #define SECTION(title) do { item = sv_page_add(p, SV_ITEM_LABEL, 0, title); if (item != NULL) { item->column = 1; sv_item_set_icon(item, "section"); } } while (0)
   SECTION("Game Information");
