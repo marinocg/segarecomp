@@ -15,7 +15,7 @@ only lay scanlines, a mask and a glow over square pixels. Dither blending (ADR 0
 2. **Patterns** (`pattern.frag`, at the console's resolution) finds what the artists drew to be blended: four or more pixels in a line that alternate, a checkerboard of two by three, dots on every second pixel of every
    second line, single dots at every fourth pixel that the lines above and below do not repeat, and faint single dots four or eight pixels apart. Edges, thin and slanted lines, fences and wide stripes are none of these.
    **Patches** (`patch.frag`) then decides. The strokes of a small M alternate too, but letters must stand out from their ground, so a strongly contrasted pattern counts only where it is five strokes wide on three of its
-   lines or ten lines high, and repeats; a faint one counts at any size. It closes single gaps in a pattern, and mixes dots of every second line with the lines next to them.
+   lines, six strokes long along a slant (a thin tail) or ten lines high, and repeats; a faint one counts at any size. It closes single gaps in a pattern, and mixes dots of every second line with the lines next to them.
 3. **The signal** (`signal.frag`) runs along each line, on the encoded colours, with one kernel for brightness and a wider one for colour. Both are exactly zero for a pattern that repeats every second pixel, so its
    dots become one even colour. The marked patterns get all of it (**Dots and Stripes**); the rest of the picture as much as **Softness** and **Colour Bleed** say, from its own sharp pixels at 0 to what a television made of it at 100.
    No kernel has a negative part, so no edge has a halo. Lines are not mixed here.
@@ -65,7 +65,7 @@ their code is used. A comparison of the shaders with 2085 files of that collecti
 ## Consequences
 
 - What counts as a pattern is a judgement. A real grille of every second pixel blends too, as it did on a television, and so do two or more small letters like M that touch with a gap of one pixel. A strongly contrasted pattern
-  smaller than five strokes, such as the thin tip of a striped shadow, stays striped.
+  smaller than that, such as three strokes on the forehead of a striped ghost, stays striped.
 - Judging the size of a pattern saved letters and icons in frames of four games that an earlier form of this filter had blended. In 59 further frames 39% fewer strongly contrasted pixels lost their contrast, patterns included.
 - Whether a pixel is marked depends only on the pixels around it, so a still picture cannot flicker and a scrolling one keeps its marks. In 29 frames of a scrolling game fewer pixels jumped than with the first version (0.04% against 0.28%).
 - Patterns across lines (rows of alternating colour) are not blended by the signal; only the beam softens them.

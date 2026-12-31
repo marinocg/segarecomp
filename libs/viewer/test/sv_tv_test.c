@@ -110,13 +110,14 @@ static void shapes(SvHost *h, SvSettings *s) {
 static void letters(SvHost *h, SvSettings *s) {
   static const char *const m[7] = {"#...#", "##.##", "#.#.#", "#.#.#", "#.#.#", "#...#", "#...#"};
   SDL_Surface *now;
-  int x, y, kept = 1, spaced = 0, single = 0, large = 0;
+  int x, y, kept = 1, spaced = 0, single = 0, large = 0, tail = 0;
   memset(scene, 40, sizeof scene);
   for (y = 0; y < 7; ++y) for (x = 0; x < 5; ++x) if (m[y][x] == '#') { set(20 + x, 20 + y, 250); set(28 + x, 60 + y, 250); }
   for (y = 40; y < 47; ++y) for (x = 20; x < 27; x += 2) set(x, y, 250);                         /* four strokes */
   for (y = 0; y < H; y += 2) for (x = 80; x < 144; x += 2) set(x, y, 200);                       /* every second pixel of every second line */
   for (x = 160; x < 224; x += 8) set(x, 100, 80);                                                /* a faint dot in eight */
   for (y = 20; y < 60; ++y) for (x = 240; x < 280; x += 2) set(x, y, 250);                       /* large and strong */
+  for (x = 0; x < 20; x += 2) for (y = 0; y < 3; ++y) set(170 + x, 140 + x / 3 + y, 250);        /* a thin slanted tail of ten strokes */
   s->video.tv_dots = 100;
   sv_host_apply_settings(h, s);
   sv_host_present(h, scene, W, H, W * 3);
@@ -126,6 +127,8 @@ static void letters(SvHost *h, SvSettings *s) {
   for (y = 8; y < H - 8; ++y) for (x = 90; x < 134; ++x) { const int d = abs((int)at(now, x * 4 + 1, y * 4 + 1)[1] - 80); if (d > spaced) spaced = d; }
   for (x = 170; x < 214; ++x) { const int d = abs((int)at(now, x * 4 + 1, 100 * 4 + 1)[1] - 40); if (d > single) single = d; }
   for (y = 24; y < 56; ++y) for (x = 246; x < 274; ++x) { const int d = abs((int)at(now, x * 4 + 1, y * 4 + 1)[1] - 145); if (d > large) large = d; }
+  for (x = 4; x < 16; ++x) { const int d = abs((int)at(now, (170 + x) * 4 + 1, (141 + x / 3) * 4 + 1)[1] - 145); if (d > tail) tail = d; }
+  CHECK(tail <= 30, "a thin slanted tail blends");
   CHECK(kept, "small letters stay as they are");
   CHECK(spaced <= 2, "dots on every second pixel of every second line become their shade");
   CHECK(single <= 12, "a faint dot in eight nearly vanishes");

@@ -1,7 +1,7 @@
 #version 450
 // ADR 0418, second pass, at the console's resolution: is the pattern the first pass saw large enough to be one? The strokes of a small M alternate too, but over few pixels, and letters must be told from their ground,
-// so they are strong. A faint pattern counts at any size; a strong one only where it is ten lines high, or five strokes wide on three of its lines,
-// and where it repeats: an outline beside a pattern is none.
+// so they are strong. A faint pattern counts at any size; a strong one only where it is ten lines high, five strokes wide on three of its lines, or six
+// strokes along a slant, and where it repeats: an outline beside a pattern is none.
 // Dots on every second line are mixed with the lines next to them here, the only place where lines mix before the tube. Alpha: 0 to 127 dots at every second pixel, 128 to 255 at every fourth.
 layout(set = 2, binding = 0) uniform sampler2D picture;  // the first pass
 layout(set = 3, binding = 0) uniform Patch {
@@ -23,8 +23,27 @@ int extent(int x, int y, ivec2 way, bool second) {  // how far the pattern reach
     for (int i = 1; i <= 11 && n < 11; ++i) { if (!marked(texel(x + side * i * way.x, y + side * i * way.y).a, second)) break; ++n; }
   return n;
 }
-bool large(bool second) {
+int winding(float wave) {  // how far it reaches sideways when it may rise or fall by a line from pixel to pixel, as a slanted tail does; its strokes keep their colour
+  int n = 1;
+  for (int side = -1; side <= 1; side += 2) {
+    vec3 second = texel(0, 0).rgb, first = second;  // the pixels two before and one before
+    for (int i = 1, y = 0; i <= 13 && n < 13; ++i, ++n) {
+      if (!marked(texel(side * i, y).a, true)) {
+        if (marked(texel(side * i, y - 1).a, true)) --y;
+        else if (marked(texel(side * i, y + 1).a, true)) ++y;
+        else break;
+        if (2 * abs(y) > i + 3) break;  // steeper than one in two: the arm of a letter
+      }
+      vec3 now = texel(side * i, y).rgb;
+      if (i > 1 && distance(now, second) > 0.45 * wave) break;
+      second = first; first = now;
+    }
+  }
+  return n;
+}
+bool large(bool second, float wave) {
   if (!second) return extent(0, 0, ivec2(1, 0), second) >= 11;  // dots at every fourth pixel need not stand on every line
+  if (winding(wave) >= 13) return true;
   int tall = 0, wide = 0;  // up and down from here as far as the pattern goes: its lines, and those of them that are wide
   for (int side = -1; side <= 1; side += 2)
     for (int i = side < 0 ? 0 : 1; i <= 9; ++i) {
@@ -60,8 +79,8 @@ void main() {
     float faint = 1.0 - smoothstep(0.75, 1.0, wave), found = strength(own.a);
     int what = kind(own.a);
     if (found > 0.0) {
-      if (what == 0) fourth = found * max(1.0 - smoothstep(0.45, 0.65, rise), large(false) ? 1.0 : 0.0);
-      else second = found * (what == 2 || faint == 1.0 ? 1.0 : max(faint, repeats(c, wave) && large(true) ? 1.0 : 0.0));
+      if (what == 0) fourth = found * max(1.0 - smoothstep(0.45, 0.65, rise), large(false, wave) ? 1.0 : 0.0);
+      else second = found * (what == 2 || faint == 1.0 ? 1.0 : max(faint, repeats(c, wave) && large(true, wave) ? 1.0 : 0.0));
       if (what == 3) spaced = second;
     }
     second = max(second, faint * smoothstep(0.45, 0.7, around));  // a gap in a pattern
