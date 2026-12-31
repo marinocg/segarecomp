@@ -1036,13 +1036,14 @@ void App::remember_focus_for_sheet(bool sheet_open) {
     // page that is gone: remembering it would strand keyboard navigation (Tab did nothing once the sheet closed). Such a sheet has nothing to return to; the new page's entry gets focus instead.
     const bool stale = frame_ <= page_changed_frame_ + 1;
     if (!stale && g.NavId != 0 && g.NavWindow != nullptr && g.NavWindow->ID != ImGui::GetID("##modal") && g.NavWindow->ID != ImGui::GetID("##picker")) {
-      modal_return_ = FocusMemory{g.NavId, g.NavWindow, g.NavWindow->NavRectRel[ImGuiNavLayer_Main], true};
+      modal_return_ = FocusMemory{g.NavId, g.NavWindow, g.NavWindow->NavRectRel[ImGuiNavLayer_Main], true, page_};
     } else {
       modal_return_.armed = true;  // nothing to return to
       modal_return_stale_ = stale;
     }
   } else if (!sheet_open && modal_return_.armed) {
-    if (modal_return_.id != 0 && modal_return_.window != nullptr) {
+    // The page can change in the frame the sheet closes (the picked files were inspected at once and their review opened): the remembered control is gone and the new page has already placed focus.
+    if (modal_return_.id != 0 && modal_return_.window != nullptr && modal_return_.page == page_) {
       ImGui::SetFocusID(modal_return_.id, modal_return_.window);
       modal_return_.window->NavRectRel[ImGuiNavLayer_Main] = modal_return_.rel;
       g.NavCursorVisible = true;

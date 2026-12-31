@@ -404,7 +404,7 @@ private:
   ImGuiID left_pending_id_ = 0;                  // nav id when Left was pressed in the page; unchanged next frame means ImGui found nothing to the left
   bool left_pending_ = false;
   // SEG-069-T004: a sheet (modal or picker) returns keyboard/gamepad focus to the control that opened it.
-  struct FocusMemory { ImGuiID id = 0; ImGuiWindow *window = nullptr; ImRect rel; bool armed = false; };
+  struct FocusMemory { ImGuiID id = 0; ImGuiWindow *window = nullptr; ImRect rel; bool armed = false; Page page = Page::library; };
   FocusMemory modal_return_;
   bool modal_return_stale_ = false;  // the sheet was raised in the same breath as a page change: on close focus restarts on the new page's entry
   int page_changed_frame_ = -100;   // the frame of the last page change (a sheet raised in the same breath has no control of the new page to return to)

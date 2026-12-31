@@ -20,6 +20,7 @@ Releases are published on the [Releases](../../releases) page. This file records
 * **Freeze and Inspect** (F10, every console; ADR 0420) holds the game, goes on one picture at a time with **N**, and magnifies the pixels under the mouse with their colours. With CRT Television on it also shows what the filter made of
   them and why, and **Shift+F10** colours the whole picture by what blends and what does not while you play.
 * **Smooth Motion at high rates** costs a half to a third of what it did: 480 pictures a second in widescreen now also fits the heaviest case measured.
+* **Adding games with a controller:** after the file chooser closed, the focus could be lost and the buttons of the Add game review could not be reached. Fixed.
 
 ## v0.14.0 (2026-12-28)
 
