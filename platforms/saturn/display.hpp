@@ -111,7 +111,7 @@ class Display {
             v.smooth_polygons,
             v.smooth_sprites,
             v.smooth_layers,
-            v.mesh_blend != 0,
+            v.mesh_blend != 0 && !sv_host_tv_active(host), // ADR 0418: the television blends the dots
             v.smooth_fades != 0,
             sv_host_plan_side(host, fine_w, fine_h, side)};
   }
@@ -141,7 +141,8 @@ class Display {
   bool draw(uint32_t phase, bool present = true) {
     latest_phase = phase;
     const int beside = sv_host_plan_side(host, fine_w, fine_h, side);
-    int w = (fine_w + 2 * beside) * video().resolution, h = fine_h * video().resolution;
+    const int dots = sv_host_tv_active(host) ? 1 : video().resolution; // ADR 0418
+    int w = (fine_w + 2 * beside) * dots, h = fine_h * dots;
     if (!w)
       sv_host_shown_size(host, &w, &h);
     const float at = (static_cast<float>(held) + static_cast<float>(phase) / 65536) /

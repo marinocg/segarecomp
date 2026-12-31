@@ -43,6 +43,10 @@ void sv_video_defaults(SvVideoSettings *v) {
   v->stereo_depth = SV_STEREO_DEPTH_DEFAULT;
   v->antialias = SV_AA_4X;   /* ADR 0399: the Clean preset */
   v->mesh_blend = 1;
+  v->tv_scaling = 1;   /* ADR 0418 */
+  v->tv_scanlines = SV_TV_SCANLINES_DEFAULT;
+  v->tv_mask = SV_TV_MASK_DEFAULT;
+  v->tv_curvature = SV_TV_CURVATURE_DEFAULT;
 }
 
 void sv_apply_crt_preset(SvVideoSettings *v, SvCrtPreset preset) {
@@ -122,6 +126,11 @@ void sv_settings_sanitize(SvSettings *s) {
   v->curvature = clampi(v->curvature, 0, 100);
   v->bloom = clampi(v->bloom, 0, 100);
   v->brightness = clampi(v->brightness, 50, 150);
+  v->tv = v->tv != 0;
+  v->tv_scaling = v->tv_scaling != 0;
+  v->tv_scanlines = clampi(v->tv_scanlines, 0, 100);
+  v->tv_mask = clampi(v->tv_mask, 0, 100);
+  v->tv_curvature = clampi(v->tv_curvature, 0, 100);
   v->vsync = v->vsync != 0;
   v->show_fps = v->show_fps != 0;
   v->perf_overlay = clampi(v->perf_overlay, 0, 2);
@@ -235,6 +244,11 @@ static int apply_pair(SvSettings *s, const char *key, const char *value) {
   else if (strcmp(key, "video.scanlines") == 0) s->video.scanlines = v;
   else if (strcmp(key, "video.mask") == 0) s->video.mask = v;
   else if (strcmp(key, "video.curvature") == 0) s->video.curvature = v;
+  else if (strcmp(key, "video.tv") == 0) s->video.tv = v;
+  else if (strcmp(key, "video.tv_scaling") == 0) s->video.tv_scaling = v;
+  else if (strcmp(key, "video.tv_scanlines") == 0) s->video.tv_scanlines = v;
+  else if (strcmp(key, "video.tv_mask") == 0) s->video.tv_mask = v;
+  else if (strcmp(key, "video.tv_curvature") == 0) s->video.tv_curvature = v;
   else if (strcmp(key, "video.bloom") == 0) s->video.bloom = v;
   else if (strcmp(key, "video.brightness") == 0) s->video.brightness = v;
   else if (strcmp(key, "video.vsync") == 0) s->video.vsync = v;
@@ -314,6 +328,11 @@ size_t sv_settings_format(const SvSettings *s, char *out, size_t cap) {
   if (s->video.mesh_blend != 1) EMIT("video.mesh_blend=%d\n", s->video.mesh_blend);
   if (s->video.smooth_fades != 0) EMIT("video.smooth_fades=1\n");
   if (s->video.blend != SV_BLEND_OFF) EMIT("video.blend=%d\n", (int)s->video.blend);
+  if (s->video.tv != 0) EMIT("video.tv=1\n");   /* ADR 0418 */
+  if (s->video.tv_scaling != 1) EMIT("video.tv_scaling=%d\n", s->video.tv_scaling);
+  if (s->video.tv_scanlines != SV_TV_SCANLINES_DEFAULT) EMIT("video.tv_scanlines=%d\n", s->video.tv_scanlines);
+  if (s->video.tv_mask != SV_TV_MASK_DEFAULT) EMIT("video.tv_mask=%d\n", s->video.tv_mask);
+  if (s->video.tv_curvature != SV_TV_CURVATURE_DEFAULT) EMIT("video.tv_curvature=%d\n", s->video.tv_curvature);
   if (s->cpu_speed != 0) EMIT("system.cpu_speed=%d\n", s->cpu_speed);
   EMIT("video.widescreen=%s\n", widescreen_keys[(unsigned)s->video.widescreen < SV_WIDESCREEN_COUNT ? s->video.widescreen : SV_WIDESCREEN_ORIGINAL]);
   EMIT("video.widescreen_side_style=%s\n", side_style_keys[(unsigned)s->video.widescreen_side_style < SV_SIDE_COUNT ? s->video.widescreen_side_style : SV_SIDE_COMFORT]);

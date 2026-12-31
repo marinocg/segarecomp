@@ -7,6 +7,9 @@ Releases are published on the [Releases](../../releases) page. This file records
 
 * **Genesis games need much less processor time** (ADR 0417): between 2.5 and 4 times less per frame in the games measured, with and without mods, in widescreen and with Smooth Motion. The slowest frames, the ones a weak computer
   drops, gain the most. Picture, sound, saved states and recordings are the same as before. Choose **Update** once on an installed game to get it. Numbers: [performance-genesis-fast-paths.md](docs/testing/performance-genesis-fast-paths.md).
+* **CRT Television** (Video & Display, off by default; ADR 0418): the picture as a television made it of the console's signal. Colours side by side run together, so dots and stripes become the shades they stand for, and each line is
+  drawn by a beam on a tube with phosphor stripes and slightly bulged glass. **Television Scaling** off keeps only the blended colours, on square pixels. Dither blending and the CRT presets rest while it does their work.
+  It needs Vulkan (Windows, Linux) or Metal (macOS); only Linux with a software driver was tested.
 * **Smooth Motion at high rates** costs a half to a third of what it did: 480 pictures a second in widescreen now also fits the heaviest case measured.
 
 ## v0.14.0 (2026-12-28)

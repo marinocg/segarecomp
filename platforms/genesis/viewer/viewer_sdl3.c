@@ -201,7 +201,7 @@ static int sdl_closed(void *ctx) {
     v->fx->stereo = video->stereo;
     v->fx->depth = video->stereo_depth;
     v->fx->volume = video->volume;
-    v->fx->blend = video->blend;
+    v->fx->blend = sv_host_blend(v->host);
     v->fx->target_mhz = sv_fx_target_mhz(video->fps_target, video->fps_target != SV_FPS_CONSOLE ? sv_host_display_mhz(v->host) : 0U, video->vsync);
   }
   return v->sample.quit;

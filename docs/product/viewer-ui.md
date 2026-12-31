@@ -171,6 +171,19 @@ behind the pause menu, works with all three side styles, never stretches or crop
 Presentation and Width are saved per game** (platform + the game's SHA-256, in `viewer-widescreen/` next to the settings file); everything else stays global, and a game with no
 profile uses the launcher's defaults.
 
+## CRT Television
+
+A filter for every console, off by default, that shows the picture as a television did instead of as square pixels ([ADR 0418](../decisions/0418-crt-television-filter.md)). It is in the *CRT effect* section of Video & Display and needs
+a graphics processor with Vulkan (Windows, Linux) or Metal (macOS). While it is on, Dither Blending and Saturn's Dither Blend rest, because the television already blends dots and stripes.
+
+| Entry | Saved key | Values |
+|---|---|---|
+| **CRT Television** | `video.tv` | `0` off (default), `1` on |
+| **Television Scaling** | `video.tv_scaling` | `1` (default) the tube at the size of the window, in place of the CRT presets; `0` only the colours are blended, and Scaling and the presets work as usual |
+| **TV scanlines** | `video.tv_scanlines` | `0` to `100` (default 60): how dark it is between the lines |
+| **TV phosphors** | `video.tv_mask` | `0` to `100` (default 30): the red, green and blue stripes |
+| **TV curvature** | `video.tv_curvature` | `0` to `100` (default 10): how far the glass bulges |
+
 ## Enhancements (Genesis)
 
 Video & Display has an **Enhancements** section on consoles whose viewer implements it (Genesis today). Everything is off by default. They only change what is shown

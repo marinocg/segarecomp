@@ -12,6 +12,7 @@
 #include "sv_rewind.h"
 #define SV_VOLUME_TYPES
 #include "sv_volume.h"
+#include "sv_tv.h"
 
 #define SV_MAX_PADS 4
 
@@ -48,6 +49,7 @@ typedef struct SvCrtState {
   int scan_h, scan_src_h, scan_strength;
   SDL_Texture *mask_tex;
   int mask_w, mask_strength;
+  SDL_Texture *signal;         /* ADR 0418: the television's lines */
 } SvCrtState;
 
 typedef enum SvListenKind { SV_LISTEN_NONE = 0, SV_LISTEN_KEY, SV_LISTEN_PAD, SV_LISTEN_MENU_KEY } SvListenKind;
@@ -136,6 +138,7 @@ struct SvHost {
   int repl_withheld;           /* a replacement was declared but the current view cannot show all of it: none of it is drawn and the game's own picture is shown */
   int last_w, last_h;
   uint64_t frames_presented;
+  SvTv tv;                     /* ADR 0418: empty until the filter is first wanted, and where nothing can draw it */
   SvCrtState crt, crt_preview;   /* CRT working textures: the picture, and the Video page's live preview */
   SDL_Texture *font_tex;          /* the 1-bit bitmap font atlas as an RGBA texture (built on first use) */
   SDL_Texture *wordmark;          /* assets/wordmark.png when available (the header falls back to Silkscreen text) */
@@ -220,7 +223,7 @@ enum {
 };
 enum {
   I_RESUME = 1, I_GO_QUICK, I_GO_VIDEO, I_GO_CONTROLS, I_GO_AUDIO, I_GO_SYSTEM, I_QUIT,
-  I_FULLSCREEN, I_SCALE, I_ASPECT, I_WIDESCREEN, I_WS_WIDTH, I_WS_RATIO, I_WS_CUSTOM, I_SIDE_STYLE, I_PRESET, I_VSYNC, I_FPS, I_PERF, I_FPS_TARGET, I_RENDERER, I_RESOLUTION, I_GO_HARDWARE, I_HW_PRESET, I_ANTIALIAS, I_POLYGONS, I_SPRITES, I_LAYERS, I_MESH, I_FADES, I_CPU, I_BLEND, I_VOLUME3D, I_STEREO, I_STEREO_DEPTH, I_SCANLINES, I_MASK, I_CURVE, I_BLOOM, I_BRIGHT, I_VIDEO_DEFAULTS,
+  I_FULLSCREEN, I_SCALE, I_ASPECT, I_WIDESCREEN, I_WS_WIDTH, I_WS_RATIO, I_WS_CUSTOM, I_SIDE_STYLE, I_TV, I_TV_SCALING, I_TV_SCANLINES, I_TV_MASK, I_TV_CURVE, I_PRESET, I_VSYNC, I_FPS, I_PERF, I_FPS_TARGET, I_RENDERER, I_RESOLUTION, I_GO_HARDWARE, I_HW_PRESET, I_ANTIALIAS, I_POLYGONS, I_SPRITES, I_LAYERS, I_MESH, I_FADES, I_CPU, I_BLEND, I_VOLUME3D, I_STEREO, I_STEREO_DEPTH, I_SCANLINES, I_MASK, I_CURVE, I_BLOOM, I_BRIGHT, I_VIDEO_DEFAULTS,
   I_VOLUME, I_MUTE, I_AUDIO_NOTE, I_AUDIO_DEFAULTS,
   I_SHOT, I_RESET, I_INFO, I_REWIND_PICTURES,
   I_PLAYER, I_PAD, I_PAD_ASSIGNED, I_DEADZONE, I_RUMBLE, I_MENUKEY, I_CTRL_DEFAULTS, I_GO_PADSTATUS, I_PAD_RESCAN, I_PAD_HID,
@@ -249,6 +252,7 @@ int sv_draw_rewind_hint(SvHost *host, int out_w, int out_h); /* sv_draw.c: how t
 void sv_draw_stop_screen(SvHost *host, int out_w, int out_h, const char *title, const char *detail);
 
 /* sv_host.c */
+int sv_host_tv_ready(SvHost *h);   /* ADR 0418: makes the television filter drawable, if need be by opening the window anew on the graphics processor; 0 = this computer cannot */
 void sv_host_mark_dirty(SvHost *host);
 void sv_host_apply_video(SvHost *host);
 void sv_host_apply_audio(SvHost *host);

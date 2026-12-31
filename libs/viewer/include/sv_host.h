@@ -188,6 +188,10 @@ struct SvPerf;
 void sv_host_set_perf(SvHost *host, struct SvPerf *perf);
 /* ADR 0377: the presentation effects the console adapter implements (SV_FX_* bits, sv_effects.h). Only these appear in the video menu; without the call none does. */
 void sv_host_set_effects(SvHost *host, unsigned effects);
+/* ADR 0418: is the CRT television filter drawn now (chosen, and the graphics processor can)? It wants the console's own pixels: an adapter that draws finer ones, or blends dots itself, does not while this is 1. */
+int sv_host_tv_active(const SvHost *host);
+/* The dither blending to apply: the player's choice, but none under that filter, which does the same as a television did. */
+SvBlendMode sv_host_blend(const SvHost *host);
 /* ADR 0379: the depth rank (0 = the backdrop, 1..6 = the console's layers, far to near) of every pixel of the NEXT presented frame, one byte each, tightly packed: the native picture; the picture without the sprites a
  * replacement leaves out (NULL = none); the whole extended surface (NULL = none). Read during that call. A frame without ranks is shown flat. Only for an adapter that offers SV_FX_VOLUME. */
 void sv_host_set_ranks(SvHost *host, const uint8_t *native, const uint8_t *replaced, const uint8_t *wide);
