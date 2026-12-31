@@ -13,7 +13,7 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent / "libs/viewer"
-SHADERS = ("signal", "tube")
+SHADERS = ("pattern", "patch", "signal", "glow", "tube")
 
 
 def digest():

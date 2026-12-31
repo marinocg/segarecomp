@@ -90,7 +90,11 @@ typedef struct SvVideoSettings {
   /* ADR 0418: the CRT television, a filter on the graphics processor; it takes the place of dither blending (sv_host_blend) */
   int tv;                                /* 1 = on (default 0) */
   int tv_scaling;                        /* 1 (default) = the tube draws the picture at the size of the window; 0 = only the colours are blended and `scale` and the CRT preset show the result */
-  int tv_scanlines, tv_mask, tv_curvature; /* 0..100, only with tv_scaling */
+  int tv_dots;                           /* 0..100: how far dots and stripes blend */
+  int tv_softness, tv_bleed;             /* 0..100: how much the whole picture gets of what a television did to brightness and to colour */
+  int tv_brightness, tv_colour, tv_warmth; /* 50..150 and 0..200 percent; -100 cool .. 100 warm */
+  int tv_scanlines, tv_mask, tv_curvature, tv_glow; /* 0..100, only with tv_scaling, like the next */
+  int tv_phosphors;                      /* SvTvPhosphors */
   int vsync, show_fps;
   int perf_overlay;             /* SEG-125: 0 off (default), 1 player view, 2 developer view; only offered when the console adapter attached a collector */
   SvWidescreenMode widescreen;  /* requested mode, default Original */
@@ -124,9 +128,6 @@ typedef struct SvAudioSettings {
 } SvAudioSettings;
 
 #define SV_PLAYERS 2
-#define SV_TV_SCANLINES_DEFAULT 60
-#define SV_TV_MASK_DEFAULT 30
-#define SV_TV_CURVATURE_DEFAULT 10
 typedef struct SvBindings {
   int key[SV_PLAYERS][SV_ACT_COUNT]; /* SDL scancode, 0 = unbound */
   int pad[SV_PLAYERS][SV_ACT_COUNT]; /* SDL_GamepadButton, -1 = unbound */
@@ -221,6 +222,12 @@ enum { SV_OPT_BLEND = 1, SV_OPT_CPU = 2, SV_OPT_FPS = 4, SV_OPT_STEREO = 8, SV_O
   /* ADR 0419: a mod's own picture: they belong to the game's (the variant's) profile */
   SV_OPT_CANVAS = 8192, SV_OPT_CANVAS_SHADOWS = 16384, SV_OPT_CANVAS_REFLECTIONS = 32768, SV_OPT_CANVAS_DETAIL = 65536, SV_OPT_CANVAS_GLOW = 131072, SV_OPT_CANVAS_FIELD = 262144, SV_OPT_CANVAS_STYLE = 524288,
   SV_OPT_CANVAS_CHOICES = 1048576, SV_OPT_CANVAS_ALL = 4 | 64 | 128 | (2097152 - 8192) };
+/* ADR 0418: the looks of the CRT television. A new settings file has the first; SV_TV_CUSTOM is any other mix. */
+typedef enum SvTvPreset { SV_TV_SHARP = 0, SV_TV_CLEAN, SV_TV_LIVING_ROOM, SV_TV_ARCADE, SV_TV_OLD_SET, SV_TV_CUSTOM } SvTvPreset;
+typedef enum SvTvPhosphors { SV_TV_STRIPES = 0, SV_TV_SLOTS, SV_TV_DOTS, SV_TV_PHOSPHORS } SvTvPhosphors;
+void sv_tv_preset_apply(SvVideoSettings *video, SvTvPreset preset); /* SV_TV_CUSTOM changes nothing; tv_scaling is not part of a look */
+SvTvPreset sv_tv_preset(const SvVideoSettings *video);
+const char *sv_tv_preset_name(SvTvPreset preset);
 void sv_canvas_preset_apply(SvVideoSettings *video, SvCanvasPreset preset);
 SvCanvasPreset sv_canvas_preset(const SvVideoSettings *video);
 /* A mod's option (from 1): the choice in effect, from 0, and changing it. */

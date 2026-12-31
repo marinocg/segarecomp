@@ -157,6 +157,45 @@ static void build_canvas(SvHost *h, SvPage *p) {
   { SvItem *item = sv_page_add(p, SV_ITEM_BUTTON, I_PHOTO, "Photo Mode"); if (item != NULL) { sv_item_set_icon(item, "video"); sv_item_set_hint(item, "Stops the game and gives you the camera. F6 in the game."); } }
 }
 
+/* ADR 0418: the television: a look, and everything a look is made of. The panel stands beside the picture, which changes at once. */
+static void add_tv_look(SvPage *p, const SvVideoSettings *v) {
+  static const char *const hints[SV_TV_CUSTOM + 1] = {
+    "Dots and stripes blend, everything else stays sharp, on a tube with fine lines.", "Dots and stripes blend, everything else stays sharp; no lines, no phosphors.",
+    "The whole picture as a good set at home showed it: soft, with colours that run into each other.", "Sharp, with strong lines, round phosphors and some glow.",
+    "Worn and warm, very soft, with bulging glass and a wide glow.", "Your own mix. Choosing a look replaces it."};
+  const char *names[SV_TV_CUSTOM + 1];
+  const int now = (int)sv_tv_preset(v);
+  int i;
+  for (i = 0; i <= SV_TV_CUSTOM; ++i) names[i] = sv_tv_preset_name((SvTvPreset)i);
+  add_choice(p, I_TV_PRESET, "Look", now, now == SV_TV_CUSTOM ? SV_TV_CUSTOM + 1 : SV_TV_CUSTOM, names, hints[now]);
+}
+static void build_tv(SvHost *h, SvPage *p) {
+  static const char *const phosphors[] = {"Stripes", "Slots", "Dots"};
+  const SvVideoSettings *v = &h->settings.video;
+  if (!sv_host_tv_active(h)) { add_note(p, "CRT Television is off."); return; }
+  add_tv_look(p, v);
+  add_toggle(p, I_TV_SPLIT, "Split View", h->tv_split, "The console's own pixels at the left, the television at the right. Shift+F9 in the game.");
+  add_toggle(p, I_TV_MARKS, "Pattern View", h->tv_marks, "What the filter found, in colours. Green, blue and yellow blend; red looks like a pattern but is too small to be sure of, and stays. Shift+F10 in the game.");
+  add_toggle(p, I_TV_SCALING, "Television Scaling", v->tv_scaling, "On: the tube draws the picture at the size of the window, with lines and phosphors. Off: only the colours are blended; the pixels stay square.");
+  section(p, "Signal");
+  add_slider(p, I_TV_DOTS, "Dots and Stripes", v->tv_dots, 0, 100, 5, "%", "How far the dots and stripes of fake transparency and shading blend into the shades they stand for.");
+  add_slider(p, I_TV_SOFTNESS, "Softness", v->tv_softness, 0, 100, 5, "%", "How soft everything else is. 100% is what a television made of the whole picture, small text included.");
+  add_slider(p, I_TV_BLEED, "Colour Bleed", v->tv_bleed, 0, 100, 5, "%", "How far colours run into each other everywhere. A television's colour was coarser than its brightness.");
+  if (v->tv_scaling) {
+    section(p, "Tube");
+    add_slider(p, I_TV_SCANLINES, "Scanlines", v->tv_scanlines, 0, 100, 5, "%", "How thin the beam is between the lines; bright areas keep a wider beam. The picture stays as bright. Fades out where the window is too small for it.");
+    add_choice(p, I_TV_PHOSPHORS, "Phosphor Pattern", v->tv_phosphors, SV_TV_PHOSPHORS, phosphors, "How red, green and blue lie on the screen: stripes, stripes cut into slots as on most sets, or dots as on many monitors.");
+    add_slider(p, I_TV_MASK, "Phosphors", v->tv_mask, 0, 100, 5, "%", "How visible the red, green and blue are. The picture stays as bright.");
+    add_slider(p, I_TV_GLOW, "Glow", v->tv_glow, 0, 100, 5, "%", "Light that strays in the glass around bright things.");
+    add_slider(p, I_TV_CURVE, "Curvature", v->tv_curvature, 0, 100, 5, "%", "How far the glass bulges.");
+  }
+  section(p, "Picture");
+  add_slider(p, I_TV_BRIGHTNESS, "Brightness", v->tv_brightness, 50, 150, 5, "%", "The set's brightness control. Above 100% the brightest areas lose detail.");
+  add_slider(p, I_TV_COLOUR, "Colour", v->tv_colour, 0, 200, 5, "%", "The set's colour control: 0% is black and white.");
+  add_slider(p, I_TV_WARMTH, "Warmth", v->tv_warmth, -100, 100, 10, "", "Below 0 whites are bluish, above 0 yellowish as on an old tube.");
+  add_note(p, "F9 changes the look in the running game, Shift+F9 splits the view.");
+}
+
 static void build_effects(SvHost *h, SvPage *p) {
   static const char *const blend[] = {"Off", "Checkerboard", "Checkerboard + lines"};
   static const char *const volume[] = {"Off", "Subtle", "Strong", "Extreme"};
@@ -297,15 +336,14 @@ static void build_video_core(SvHost *h, SvPage *p, int full) {
     item = sv_page_add(p, SV_ITEM_LABEL, 0, "CRT effect");
     if (item != NULL) sv_item_set_icon(item, "section");
   }
-  add_toggle(p, I_TV, "CRT Television", v->tv, "Blends the console's colours as a television did: dots and stripes become the shades they were drawn for. Replaces Dither Blending. Needs Vulkan or Metal.");   /* ADR 0418 */
+  add_toggle(p, I_TV, "CRT Television", v->tv, "Blends the console's colours as a television did: dots and stripes become the shades they were drawn for. Replaces Dither Blending. Needs Vulkan or Metal. F9 in the game.");   /* ADR 0418 */
   if (v->tv && !sv_host_tv_active(h)) add_note(p, "CRT Television is not shown: no graphics processor with Vulkan or Metal was found.");
-  if (full && sv_host_tv_active(h)) add_toggle(p, I_TV_SCALING, "Television Scaling", v->tv_scaling, "On: the tube draws the picture at the size of the window, with lines and phosphors. Off: only the colours are blended; the pixels stay square.");
+  if (sv_host_tv_active(h)) {
+    add_tv_look(p, v);
+    item = sv_page_add(p, SV_ITEM_BUTTON, I_GO_TV, "Television Options");
+    if (item != NULL) { sv_item_set_icon(item, "settings"); sv_item_set_hint(item, "Looks, softness, colours, scanlines, phosphors, glow and glass, beside the game's picture, and a split view to compare."); }
+  }
   if (sv_host_tv_active(h) && v->tv_scaling) {
-    if (full) {
-      add_slider(p, I_TV_SCANLINES, "TV scanlines", v->tv_scanlines, 0, 100, 5, "%", "How thin the beam is between the lines; bright areas keep a wider beam. The picture stays as bright. Fades out where the window is too small for it.");
-      add_slider(p, I_TV_MASK, "TV phosphors", v->tv_mask, 0, 100, 5, "%", "The red, green and blue stripes of the screen. The picture stays as bright.");
-      add_slider(p, I_TV_CURVE, "TV curvature", v->tv_curvature, 0, 100, 5, "%", "How far the glass bulges.");
-    }
   } else add_choice(p, I_PRESET, "Video Effect", (int)v->preset, v->preset == SV_CRT_CUSTOM ? 5 : 4, preset, "Pixel Perfect is the untouched picture. CRT presets add real scanline/mask/glow/curve passes.");
   if (full && !(sv_host_tv_active(h) && v->tv_scaling)) {
     add_slider(p, I_SCANLINES, "Scanlines", v->scanlines, 0, 100, 5, "%", "Darkens the gap between source lines (needs a window at least 1.5x the picture).");
@@ -533,6 +571,8 @@ static void build_system(SvHost *h, SvPage *p) {
   if (item != NULL) { item->value = h->settings.video.show_fps != 0; sv_item_set_text(item, item->value ? "On" : "Off"); sv_item_set_icon(item, "info"); sv_item_set_hint(item, "A small box on the game screen: system, frame rate, aspect and effect."); }
   item = sv_page_add(p, SV_ITEM_TOGGLE, I_REWIND_PICTURES, "Low-res rewind pictures");
   if (item != NULL) { item->value = h->settings.rewind_low != 0; sv_item_set_text(item, item->value ? "On" : "Off"); sv_item_set_icon(item, "storage"); sv_item_set_hint(item, "Off shows the last minute at the game's own resolution. On keeps small pictures and uses a little less memory. New moments use the choice at once."); }
+  item = sv_page_add(p, SV_ITEM_BUTTON, I_INSPECT, "Freeze and Inspect");
+  if (item != NULL) { sv_item_set_icon(item, "info"); sv_item_set_hint(item, "Holds the game, goes on one picture at a time and magnifies the pixels under the mouse. F10 in the game."); }
 #define ROW(label, ...) do { item = sv_page_add(p, SV_ITEM_LABEL, I_INFO, label); if (item != NULL) { item->column = 1; snprintf(buf, sizeof buf, __VA_ARGS__); sv_item_set_text(item, buf); } } while (0)
 #define SECTION(title) do { item = sv_page_add(p, SV_ITEM_LABEL, 0, title); if (item != NULL) { item->column = 1; sv_item_set_icon(item, "section"); } } while (0)
   SECTION("Game Information");
@@ -693,6 +733,7 @@ void sv_pages_rebuild(SvHost *h) {
     case PAGE_VIDEO: build_video_core(h, p, 1); break;
     case PAGE_HARDWARE: build_hardware(h, p); break;
     case PAGE_CANVAS: build_canvas(h, p); break;
+    case PAGE_TV: build_tv(h, p); break;
     case PAGE_CONTROLS: build_controls(h, p); break;
     case PAGE_PADSTATUS: build_padstatus(h, p); break;
     case PAGE_AUDIO: build_audio(h, p); break;
@@ -756,7 +797,7 @@ void sv_pages_back(SvHost *h) {
 
 int sv_pages_wants_preview(const SvHost *h) {
   const SvPage *p = h->menu.depth > 0 ? &h->menu.stack[h->menu.depth - 1] : NULL;
-  return p != NULL && (p->page_id == PAGE_VIDEO || p->page_id == PAGE_QUICK || p->page_id == PAGE_HARDWARE || p->page_id == PAGE_CANVAS) && h->listen.kind == SV_LISTEN_NONE;
+  return p != NULL && (p->page_id == PAGE_VIDEO || p->page_id == PAGE_QUICK || p->page_id == PAGE_HARDWARE || p->page_id == PAGE_CANVAS || p->page_id == PAGE_TV) && h->listen.kind == SV_LISTEN_NONE;
 }
 
 /* ---- binding listener ---- */
@@ -879,7 +920,9 @@ void sv_pages_apply(SvHost *h, SvMenuEvent ev) {
       case I_GO_QUICK: open_page(h, PAGE_QUICK, "QUICK SETTINGS"); return;
       case I_GO_VIDEO: open_page(h, PAGE_VIDEO, "VIDEO & DISPLAY"); return;
       case I_GO_CANVAS: open_page(h, PAGE_CANVAS, "MOD PICTURE"); return;
+      case I_GO_TV: open_page(h, PAGE_TV, "TELEVISION"); return;
       case I_PHOTO: sv_pages_close(h); h->want_photo = 1; return;
+      case I_INSPECT: sv_pages_close(h); h->want_inspect = 1; return;
       case I_GO_HARDWARE: open_page(h, PAGE_HARDWARE, "HARDWARE RENDERER"); return;
       case I_GO_CONTROLS: open_page(h, PAGE_CONTROLS, "CONTROLS"); return;
       case I_GO_PADSTATUS: open_page(h, PAGE_PADSTATUS, "CONTROLLER STATUS"); return;
@@ -1032,9 +1075,20 @@ void sv_pages_apply(SvHost *h, SvMenuEvent ev) {
       repaint = 1;
       break;
     case I_TV_SCALING: v->tv_scaling = ev.value; sv_pages_rebuild(h); break;
-    case I_TV_SCANLINES: v->tv_scanlines = ev.value; break;
-    case I_TV_MASK: v->tv_mask = ev.value; break;
-    case I_TV_CURVE: v->tv_curvature = ev.value; break;
+    case I_TV_PRESET: sv_tv_preset_apply(v, (SvTvPreset)ev.value); sv_pages_rebuild(h); break;
+    case I_TV_SPLIT: h->tv_split = ev.value; return;   /* for this session */
+    case I_TV_MARKS: h->tv_marks = ev.value; return;
+    case I_TV_DOTS: v->tv_dots = ev.value; sv_pages_rebuild(h); break;
+    case I_TV_SOFTNESS: v->tv_softness = ev.value; sv_pages_rebuild(h); break;
+    case I_TV_BLEED: v->tv_bleed = ev.value; sv_pages_rebuild(h); break;
+    case I_TV_SCANLINES: v->tv_scanlines = ev.value; sv_pages_rebuild(h); break;
+    case I_TV_MASK: v->tv_mask = ev.value; sv_pages_rebuild(h); break;
+    case I_TV_PHOSPHORS: v->tv_phosphors = ev.value; sv_pages_rebuild(h); break;
+    case I_TV_GLOW: v->tv_glow = ev.value; sv_pages_rebuild(h); break;
+    case I_TV_BRIGHTNESS: v->tv_brightness = ev.value; sv_pages_rebuild(h); break;
+    case I_TV_COLOUR: v->tv_colour = ev.value; sv_pages_rebuild(h); break;
+    case I_TV_WARMTH: v->tv_warmth = ev.value; sv_pages_rebuild(h); break;
+    case I_TV_CURVE: v->tv_curvature = ev.value; sv_pages_rebuild(h); break;
     case I_PRESET: sv_apply_crt_preset(v, (SvCrtPreset)ev.value); sv_host_toast(h, sv_crt_preset_name(v->preset)); break;
     case I_VSYNC: v->vsync = ev.value; sv_host_apply_video(h); break;
     case I_FPS: v->show_fps = ev.value; break;

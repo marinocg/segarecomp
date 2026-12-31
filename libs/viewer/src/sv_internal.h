@@ -49,7 +49,7 @@ typedef struct SvCrtState {
   int scan_h, scan_src_h, scan_strength;
   SDL_Texture *mask_tex;
   int mask_w, mask_strength;
-  SDL_Texture *signal;         /* ADR 0418: the television's lines */
+  SvTvTargets tv;              /* ADR 0418 */
 } SvCrtState;
 
 typedef enum SvListenKind { SV_LISTEN_NONE = 0, SV_LISTEN_KEY, SV_LISTEN_PAD, SV_LISTEN_MENU_KEY } SvListenKind;
@@ -63,6 +63,10 @@ typedef struct SvReplacement {
   uint32_t picture_px, left_px, right_px;    /* virtual-sprite pixels by region */
   int need_l, need_r;                        /* extension columns the producer made left / right of the picture */
 } SvReplacement;
+
+/* ADR 0420: what the inspector says about one pixel */
+enum { SV_INSPECT_NONE, SV_INSPECT_STRIPES, SV_INSPECT_DOTS, SV_INSPECT_GAP, SV_INSPECT_SMALL };
+typedef struct SvInspected { int x, y, what; Uint8 raw[3], shown[3]; } SvInspected;
 
 struct SvHost {
   SvVolume volume;             /* ADR 0379 */
@@ -89,6 +93,17 @@ struct SvHost {
   Uint64 canvas_drawn_ns;
   uint64_t picture_serial;     /* counts the presented pictures' contents */
   int canvas_split, canvas_broken, canvas_told;
+  int tv_split, tv_original;  /* ADR 0418: the untouched picture over the left half, for this session; the second while it is drawn */
+  int tv_marks;               /* ADR 0420: what the search for patterns decided, in colours, in place of the television; for this session */
+  int want_inspect;            /* the Freeze and Inspect row */
+  struct {
+    int open, cells;           /* cells = console pixels across the magnifier */
+    uint64_t from;             /* pictures presented when the game last went on: with the next one it is held again */
+    SDL_FRect shown;           /* the shown part of frame_tex, empty = another picture is shown */
+    SvCrtState look, marks;
+    SDL_Texture *probe;
+    SvInspected last;          /* the pixel under the mouse, as last drawn */
+  } inspect;
   struct { int open, moved, hints, taking; float yaw, pitch, zoom, pan[2], stick[4]; } photo;
   int keep_only;               /* sv_host_keep_picture is running */
   int tex_w, tex_h;
@@ -194,6 +209,7 @@ struct SvHost {
   Uint64 last_present_ns;
   char last_screenshot[512];
   int ui_item_rect[SV_MENU_MAX_ITEMS][4]; /* x,y,w,h of the drawn rows, for the mouse */
+  int ui_panel_right;                     /* the right edge of a menu that stands at the left of the picture, 0 = none does */
   int ui_item_index[SV_MENU_MAX_ITEMS];   /* page item index of each drawn row */
   int ui_preset_rect[4][4];               /* the Video page's preset buttons (x,y,w,h), w == 0 when not drawn */
   int ui_rows;
@@ -229,12 +245,12 @@ struct SvHost {
 
 /* Page and item identifiers shared by the page builder (sv_pages.c) and the drawer (sv_draw.c). */
 enum {
-  PAGE_MAIN = 1, PAGE_QUICK, PAGE_VIDEO, PAGE_CONTROLS, PAGE_AUDIO, PAGE_SYSTEM, PAGE_PADSTATUS, PAGE_STATE_SAVE, PAGE_STATE_LOAD, PAGE_HARDWARE, PAGE_CANVAS, PAGE_CONFIRM_QUIT, PAGE_CONFIRM_RESET, PAGE_CONFIRM_VIDEO, PAGE_CONFIRM_CONTROLS,
+  PAGE_MAIN = 1, PAGE_QUICK, PAGE_VIDEO, PAGE_CONTROLS, PAGE_AUDIO, PAGE_SYSTEM, PAGE_PADSTATUS, PAGE_STATE_SAVE, PAGE_STATE_LOAD, PAGE_HARDWARE, PAGE_CANVAS, PAGE_TV, PAGE_CONFIRM_QUIT, PAGE_CONFIRM_RESET, PAGE_CONFIRM_VIDEO, PAGE_CONFIRM_CONTROLS,
   PAGE_CONFIRM_OVERWRITE, PAGE_CONFIRM_LOADSTATE
 };
 enum {
   I_RESUME = 1, I_GO_QUICK, I_GO_VIDEO, I_GO_CONTROLS, I_GO_AUDIO, I_GO_SYSTEM, I_QUIT,
-  I_FULLSCREEN, I_SCALE, I_ASPECT, I_WIDESCREEN, I_WS_WIDTH, I_WS_RATIO, I_WS_CUSTOM, I_SIDE_STYLE, I_TV, I_TV_SCALING, I_TV_SCANLINES, I_TV_MASK, I_TV_CURVE, I_PRESET, I_VSYNC, I_FPS, I_PERF, I_FPS_TARGET, I_RENDERER, I_RESOLUTION, I_GO_HARDWARE, I_HW_PRESET, I_ANTIALIAS, I_POLYGONS, I_SPRITES, I_LAYERS, I_MESH, I_FADES, I_CPU, I_BLEND, I_VOLUME3D, I_STEREO, I_STEREO_DEPTH, I_SCANLINES, I_MASK, I_CURVE, I_BLOOM, I_BRIGHT, I_VIDEO_DEFAULTS,
+  I_FULLSCREEN, I_SCALE, I_ASPECT, I_WIDESCREEN, I_WS_WIDTH, I_WS_RATIO, I_WS_CUSTOM, I_SIDE_STYLE, I_TV, I_GO_TV, I_TV_PRESET, I_TV_SPLIT, I_TV_MARKS, I_INSPECT, I_TV_SCALING, I_TV_DOTS, I_TV_SOFTNESS, I_TV_BLEED, I_TV_SCANLINES, I_TV_MASK, I_TV_PHOSPHORS, I_TV_GLOW, I_TV_CURVE, I_TV_BRIGHTNESS, I_TV_COLOUR, I_TV_WARMTH, I_PRESET, I_VSYNC, I_FPS, I_PERF, I_FPS_TARGET, I_RENDERER, I_RESOLUTION, I_GO_HARDWARE, I_HW_PRESET, I_ANTIALIAS, I_POLYGONS, I_SPRITES, I_LAYERS, I_MESH, I_FADES, I_CPU, I_BLEND, I_VOLUME3D, I_STEREO, I_STEREO_DEPTH, I_SCANLINES, I_MASK, I_CURVE, I_BLOOM, I_BRIGHT, I_VIDEO_DEFAULTS,
   I_CANVAS, I_GO_CANVAS, I_CANVAS_PRESET, I_CANVAS_SHADOWS, I_CANVAS_REFLECTIONS, I_CANVAS_DETAIL, I_CANVAS_GLOW, I_CANVAS_FIELD, I_CANVAS_STYLE, I_CANVAS_SPLIT, I_PHOTO,
   I_VOLUME, I_MUTE, I_AUDIO_NOTE, I_AUDIO_DEFAULTS,
   I_SHOT, I_RESET, I_INFO, I_REWIND_PICTURES,
@@ -273,6 +289,7 @@ int sv_host_canvas_shown(const SvHost *host);
 const char *sv_canvas_option(const SvHost *host, int option, const char *names[8], int *count, int *now);   /* the label; NULL = the mod has no such option */
 
 /* sv_host.c */
+void sv_host_tv_next(SvHost *h);   /* ADR 0418: F9: off, then each look */
 int sv_host_tv_ready(SvHost *h);   /* ADR 0418: makes the television filter drawable, if need be by opening the window anew on the graphics processor; 0 = this computer cannot */
 void sv_host_mark_dirty(SvHost *host);
 void sv_host_apply_video(SvHost *host);
