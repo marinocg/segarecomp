@@ -32,7 +32,11 @@ PLATFORMS = ("genesis", "master_system", "sega_cd", "auto")
 SIGNIFICANT_PCT = 10.0
 SIGNIFICANT_BUILD_MS = 50.0
 SIGNIFICANT_FRAME_NS = 100_000
-SPAN_ORDER = ("emulation", "vdp_compose", "rgb_convert", "texture_upload", "present", "audio_present", "pacing_wait")
+SPAN_ORDER = ("emulation", "vdp_compose", "rgb_convert", "texture_upload", "present", "audio_present", "pacing_wait", "net_save", "net_load", "net_again", "net_check")
+# ADR 0421: the optional online session of a runtime report; anything else in it is refused, so nothing but counts and times can be in one.
+NETPLAY_NAMES = ("rehearsal_depth", "frames_different", "sessions", "delay_frames", "frames", "rollbacks", "frames_again", "deepest", "rollbacks_1", "rollbacks_2", "rollbacks_3", "rollbacks_4", "rollbacks_5",
+                 "rollbacks_6", "rollbacks_7", "rollbacks_8", "wait_ms", "checks", "saves_spared", "ping_avg_ms", "ping_max_ms", "sent", "sent_bytes", "received", "received_bytes", "missing", "late",
+                 "handover_ms", "handover_bytes")
 
 BUILD_COMPARE_KEYS = ("optimize", "runtime_optimize", "aot_policy", "jobs", "viewer", "host_os")
 RUNTIME_COMPARE_KEYS = ("entry", "mode", "paced", "slice_dispatches", "target_frame_ns", "renderer", "host_os")
@@ -172,6 +176,10 @@ def validate(d, where: str = "report") -> None:
         _need(isinstance(r.get("counters"), dict) and len(r["counters"]) <= 16, where, "runtime.counters must be a small object")
         for v in r["counters"].values():
             _num(v, where, "counter", integer=True)
+        if "netplay" in r:
+            _need(isinstance(r["netplay"], dict) and set(r["netplay"]) <= set(NETPLAY_NAMES), where, "runtime.netplay holds something unknown")
+            for n, v in r["netplay"].items():
+                _num(v, where, f"netplay.{n}", integer=True)
         _num(d["config"].get("target_frame_ns"), where, "config.target_frame_ns", integer=True)
         tl = r.get("timeline")
         if tl is not None:
@@ -261,6 +269,30 @@ def fmt_bytes(v) -> str:
     return str(v)
 
 
+def netplay_lines(d: dict) -> list[str]:
+    """The online session (or the rehearsal of one) of a runtime report: what it did, what it cost per frame, how the line was."""
+    r = d["runtime"]
+    n = r.get("netplay")
+    if not n:
+        return []
+    frames = max(r["frames"]["virtual"], 1)
+    cost = {s["name"]: s for s in r["spans"] if s["name"].startswith("net_") and s["count"]}
+    out = []
+    if "rehearsal_depth" in n:
+        out.append(f"online play, rehearsed {n['rehearsal_depth']} frames deep [measured]: {n.get('frames', 0)} frames, {n.get('frames_again', 0)} run again, {n.get('frames_different', 0)} came out different"
+                   + ("" if not n.get("frames_different") else "  <- the machine (or a mod) keeps something outside its saved state"))
+    else:
+        out.append(f"online play [measured]: {n.get('sessions', 0)} session(s), {n.get('frames', 0)} frames, delay {n.get('delay_frames', 0)}; {n.get('rollbacks', 0)} corrections with {n.get('frames_again', 0)} frames run again, "
+                   f"deepest {n.get('deepest', 0)}; waited {n.get('wait_ms', 0)} ms; {n.get('checks', 0)} comparisons; {n.get('saves_spared', 0)} states not needed")
+        out.append(f"  line: ping {n.get('ping_avg_ms', 0)} ms (max {n.get('ping_max_ms', 0)}); sent {n.get('sent', 0)} datagrams, {fmt_bytes(n.get('sent_bytes', 0))}; received {n.get('received', 0)}, "
+                   f"{fmt_bytes(n.get('received_bytes', 0))}; {n.get('missing', 0)} lost, {n.get('late', 0)} late; the game was handed over in {n.get('handover_ms', 0)} ms ({fmt_bytes(n.get('handover_bytes', 0))})")
+    if cost:
+        out.append(f"  cost per frame [derived]: {fmt_ns(sum(s['total_ns'] for s in cost.values()) / frames)} ("
+                   + ", ".join(f"{k[4:]} {fmt_ns(s['total_ns'] / frames)}" for k, s in cost.items()) + "); one operation: "
+                   + ", ".join(f"{k[4:]} {fmt_ns(s['total_ns'] / s['count'])}" for k, s in cost.items()))
+    return out
+
+
 def summary_text(d: dict) -> str:
     out = []
     w = out.append
@@ -328,6 +360,8 @@ def summary_text(d: dict) -> str:
                 continue
             per = k["per_frame_ns"].get(s["name"])
             w(f"  {s['name']:<15} {s['class']:<9} total {fmt_ns(s['total_ns'])}  per frame {fmt_ns(per) if per is not None else 'n/a'}  max {fmt_ns(s['max_ns'])}  x{s['count']}")
+        for line in netplay_lines(d):
+            w(line)
         w(f"guest (separate from host time) [measured]: master_ticks={r['guest']['master_ticks']}  " + "  ".join(f"{a}={b}" for a, b in r["counters"].items()))
         if "timeline" in r:
             worst = sorted(r["timeline"]["frames"], key=lambda x: -x[1] / x[5])[:5]
@@ -424,6 +458,10 @@ def compare_rows(a: dict, b: dict) -> list[tuple[str, dict | None]]:
                 rows.append(delta_row(f"{n} per frame", ka["per_frame_ns"].get(n), kb["per_frame_ns"].get(n), fmt_ns, SIGNIFICANT_FRAME_NS))
         rows.append(delta_row("missed deadlines (share of frames)", ra["pacing"]["missed_deadlines"] / max(ra["frames"]["virtual"], 1),
                               rb["pacing"]["missed_deadlines"] / max(rb["frames"]["virtual"], 1), lambda v: f"{100 * v:.1f}%", 0.005))
+        na, nb = ra.get("netplay", {}), rb.get("netplay", {})
+        for n, label in (("frames_again", "online: frames run again"), ("rollbacks", "online: corrections"), ("sent_bytes", "online: bytes sent"), ("wait_ms", "online: ms waited")):
+            if n in na and n in nb:
+                rows.append(delta_row(f"{label} per 1000 frames", 1000 * na[n] / max(na.get("frames", 0), 1), 1000 * nb[n] / max(nb.get("frames", 0), 1), lambda v: f"{v:,.1f}", 1.0))
         for n in sorted(set(ra["counters"]) & set(rb["counters"])):
             fa, fb = max(ra["frames"]["virtual"], 1), max(rb["frames"]["virtual"], 1)
             rows.append(delta_row(f"counter {n} per frame", ra["counters"][n] / fa, rb["counters"][n] / fb, lambda v: f"{v:,.1f}", 1.0))
@@ -514,6 +552,8 @@ def sanitize(d: dict) -> dict:
                           "frame_work": {k: r["frame_work"][k] for k in r["frame_work"] if k.endswith("_ns") or k in ("count", "resolution_ns")},
                           "pacing": dict(r["pacing"]), "spans": [{k: s[k] for k in ("name", "class", "parent", "count", "total_ns", "max_ns") if k in s} for s in r["spans"]],
                           "guest": {"master_ticks": r["guest"]["master_ticks"]}, "counters": {k: v for k, v in r["counters"].items() if k in _COUNTER_NAMES}}
+        if "netplay" in r:
+            out["runtime"]["netplay"] = {k: r["netplay"][k] for k in NETPLAY_NAMES if k in r["netplay"]}
     out["unavailable"] = [{"metric": _text(u["metric"]), "reason": u["reason"] if isinstance(u["reason"], str) and "/" not in u["reason"] and "\\" not in u["reason"] and len(u["reason"]) <= 160 else "redacted"}
                           for u in d.get("unavailable", [])]
     validate(out)
@@ -650,6 +690,8 @@ def report_section(d: dict, heading: str) -> str:
         rows = [(s["name"] + (" (inside " + s["parent"] + ")" if s.get("parent") else ""), k["per_frame_ns"][s["name"]] / 1e6, "sb" if s["class"] == "inclusive" else "sa")
                 for s in r["spans"] if s["name"] in k["per_frame_ns"]]
         out.append(bars_svg(rows, "ms/frame", "Runtime subsystem breakdown (average per virtual frame)", note="orange = inclusive span (contained in another), blue = exclusive; do not add inclusive rows to their parent"))
+        if netplay_lines(d):
+            out.append("<div class='card'><b>Online play</b><ul>" + "".join(f"<li>{e(x.strip())}</li>" for x in netplay_lines(d)) + "</ul></div>")
     if d.get("unavailable"):
         out.append("<div class='card'><b>Unavailable measurements</b><table>" + "".join(f"<tr><td>{e(u['metric'])}</td><td>{e(u['reason'])}</td></tr>" for u in d["unavailable"]) + "</table></div>")
     out.append("<div class='card'><b>Measured shares</b><ul>" + "".join(f"<li>{e(x)}</li>" for x in bottleneck_lines(d)) + "</ul></div>")

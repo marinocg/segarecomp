@@ -238,6 +238,13 @@ if(SEGARECOMP_ENABLE_SDL3_VIEWER AND BUILD_TESTING)
   add_test(NAME sv_perf_overlay_test COMMAND sv_perf_overlay_test)
   set_property(TEST sv_perf_overlay_test APPEND PROPERTY LABELS full fast)
   set_property(TEST sv_perf_overlay_test PROPERTY TIMEOUT 240)
+  add_executable(sv_net_info_test test/sv_net_info_test.c)   # ADR 0421: the connection to the other player over the picture
+  target_link_libraries(sv_net_info_test PRIVATE segarecomp::viewer_host)
+  set_target_properties(sv_net_info_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  segarecomp_enable_warnings(sv_net_info_test)
+  add_test(NAME sv_net_info_test COMMAND sv_net_info_test)
+  set_property(TEST sv_net_info_test APPEND PROPERTY LABELS full fast)
+  set_property(TEST sv_net_info_test PROPERTY TIMEOUT 240)
   add_executable(sv_state_test test/sv_state_test.c)   # SEG-131: the save-state surface against a fake provider
   target_link_libraries(sv_state_test PRIVATE segarecomp::viewer_host)
   set_target_properties(sv_state_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)

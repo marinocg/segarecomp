@@ -37,6 +37,11 @@ typedef enum SvPerfSpanId {
   SV_SPAN_PRESENT,       /* host present call: includes the render/present submission; NOT GPU execution time (inclusive) */
   SV_SPAN_AUDIO_PRESENT, /* draining the mixer into the host audio sink (exclusive) */
   SV_SPAN_PACING_WAIT,   /* frame pacing wait including the host sleep (exclusive) */
+  /* ADR 0421: online play. All four lie inside SV_SPAN_EMULATION (the adapter's slice); zero in a session that never played online. */
+  SV_SPAN_NET_SAVE,      /* the copy of the machine kept so that it can be put back */
+  SV_SPAN_NET_LOAD,      /* putting it back after a wrong guess */
+  SV_SPAN_NET_AGAIN,     /* running frames again, without picture and sound */
+  SV_SPAN_NET_CHECK,     /* the digest both sides compare */
   SV_SPAN_COUNT
 } SvPerfSpanId;
 
@@ -87,9 +92,11 @@ typedef struct SvPerf {
   uint64_t history_total; /* observations ever recorded; the ring holds the last SV_PERF_HISTORY */
 } SvPerf;
 
-static const char *const sv_perf_span_names[SV_SPAN_COUNT] = {"emulation", "vdp_compose", "rgb_convert", "texture_upload", "present", "audio_present", "pacing_wait"};
-static const char *const sv_perf_span_class[SV_SPAN_COUNT] = {"inclusive", "inclusive", "exclusive", "inclusive", "inclusive", "exclusive", "exclusive"};
-static const char *const sv_perf_span_parent[SV_SPAN_COUNT] = {"", "emulation", "", "present", "", "", ""};
+static const char *const sv_perf_span_names[SV_SPAN_COUNT] = {"emulation", "vdp_compose", "rgb_convert", "texture_upload", "present", "audio_present", "pacing_wait",
+                                                             "net_save", "net_load", "net_again", "net_check"};
+static const char *const sv_perf_span_class[SV_SPAN_COUNT] = {"inclusive", "inclusive", "exclusive", "inclusive", "inclusive", "exclusive", "exclusive",
+                                                             "inclusive", "inclusive", "inclusive", "inclusive"};
+static const char *const sv_perf_span_parent[SV_SPAN_COUNT] = {"", "emulation", "", "present", "", "", "", "emulation", "emulation", "emulation", "emulation"};
 
 static inline void sv_perf_hist_reset(SvPerfHistogram *h) {
   memset(h, 0, sizeof *h);
@@ -291,6 +298,9 @@ static inline int sv_perf_request_from_env(SvPerfRequest *r) {
 
 /* ---- JSON report ------------------------------------------------------------------------------------------------------------------ */
 
+/* ADR 0421: a named figure of an optional section: a name from a fixed list and a count or a time, never an address of any kind. */
+typedef struct SvPerfFigure { const char *name; uint64_t value; } SvPerfFigure;
+
 typedef struct SvPerfMeta {
   const char *platform;        /* "genesis" | "master_system" | "sega_cd" */
   const char *entry;           /* "headless" | "viewer" */
@@ -302,6 +312,8 @@ typedef struct SvPerfMeta {
   uint64_t slice_dispatches;   /* runner slice size of the loop (comparability) */
   const char *counter_names[SV_PERF_COUNTERS]; /* parallel to SvPerf.counters; NULL = end */
   const char *unavailable[8][2];               /* {metric, reason}; NULL metric = end */
+  const SvPerfFigure *netplay;                 /* ADR 0421: the online session; the section is left out when there are none */
+  unsigned netplay_count;
 } SvPerfMeta;
 
 static inline void sv_perf_json_hist(FILE *f, const char *name, const SvPerfHistogram *h) {
@@ -351,6 +363,11 @@ static inline void sv_perf_write_json(const SvPerf *p, const SvPerfMeta *m, FILE
   for (i = 0U; i < SV_PERF_COUNTERS && m->counter_names[i] != NULL; ++i)
     fprintf(f, "%s\"%s\":%llu", i ? "," : "", m->counter_names[i], (unsigned long long)p->counters[i]);
   fputc('}', f);
+  if (m->netplay_count != 0U) {
+    fputs(",\"netplay\":{", f);
+    for (i = 0U; i < m->netplay_count; ++i) fprintf(f, "%s\"%s\":%llu", i ? "," : "", m->netplay[i].name, (unsigned long long)m->netplay[i].value);
+    fputc('}', f);
+  }
   if (p->detailed && strcmp(m->privacy, "private") == 0) {
     n = p->history_total < SV_PERF_HISTORY ? p->history_total : SV_PERF_HISTORY;
     first = p->history_total - n;

@@ -34,6 +34,31 @@ A built program reads the same from `SEGARECOMP_NET_HOST`, `SEGARECOMP_NET_JOIN`
 The two computers talk to each other directly, without a server. In one home network that simply works. Over the internet the host forwards **UDP port 41976** in the router, or both use a private network (a VPN).
 Nothing is encrypted, so play with people you know. The code keeps strangers out; it does not hide the game from someone who can read the traffic.
 
+### How good is it?
+
+While two play, a small line in the top right corner says it. **Video & Display → Connection Info** (`video.net_info`), or **Shift+F3** in the game:
+
+| | |
+|---|---|
+| **Simple** (default) | three bars and the ping, the time to the other computer and back. *Slow*, *Very slow*, *Unstable* (much gets lost, often a weak Wi-Fi) or *No answer* when something is wrong |
+| **Advanced** | every figure, below |
+| **Off** | nothing |
+
+| Advanced | |
+|---|---|
+| Ping, varies by | the time there and back, and how much it changes from one moment to the next |
+| Lost in, out | the share of datagrams that did not arrive here, and there. A few are made up for without a trace |
+| Guessed ahead | how many frames run before the other player's buttons are known. 8 is the most, then the game waits |
+| Corrected | wrong guesses a second, the frames that were run again for them, and the most at once |
+| Waited | how much of the time the game stood still for the other player |
+| Delay, no guessing from | the delay in use, and the one with which every button would arrive in time on this line. The host sets it with `--net-delay` |
+| Out, in | datagrams and bytes a second |
+| Player, ahead or behind, compared | who you are, how far apart the two games run, and how often they were found equal |
+
+The graph shows the frames that were corrected in each of the last 120 frames.
+
+Measuring what it costs your computer: [performance profiling](../testing/performance-profiling.md#online-play).
+
 A correction reaches back up to 8 frames. With the usual delay of 2, a connection of about 250 ms there and back stays within that; beyond it the game waits now and then.
 
 ## What is different online

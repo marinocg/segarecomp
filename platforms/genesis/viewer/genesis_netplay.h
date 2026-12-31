@@ -16,6 +16,7 @@
  *   SEGARECOMP_NET_JOIN=<address>     be player 2 of the game at name[:port]
  *   SEGARECOMP_NET_DELAY=<0..8>       frames between a button and its effect (the host's counts)
  *   SEGARECOMP_NET_CODE=<text>        a word both players agreed on
+ *   SEGARECOMP_NET_REHEARSE=<1..8>    no line and nobody else: every frame is put back that many frames and run again, and must come out the same (ADR 0421)
  *
  * Header-only; nothing here uses SDL. Strict C11.
  */
@@ -26,6 +27,7 @@
 #include "genesis_snapshot.h"
 #include "runtime.h"
 #include "sv_net.h"
+#include "sv_perf.h"
 #include "sv_rollback.h"
 #include "viewer.h"
 #ifdef SEGARECOMP_GENESIS_SOUND
@@ -50,6 +52,7 @@ typedef struct GenesisNetplay {
   SvNetplay np;
   SvNet *net;
   SvNetplayMachine machine;
+  SvNetplayRehearsal rehearsal;      /* depth 0 = none */
   GenesisRuntime *runtime;
   GenesisDispatchFunction dispatch;
   GenesisSnapshotMachine parts;
@@ -63,6 +66,7 @@ typedef struct GenesisNetplay {
   uint64_t heard;                    /* sound frames handed to the host so far, in the mixer's own count */
   int was_online;
   uint64_t refreshed_ms;
+  SvPerf *perf;                      /* ADR 0421: the viewer's collector, NULL = none */
   char notice[128];
 } GenesisNetplay;
 
@@ -75,6 +79,7 @@ static inline const char *genesis_netplay_env(const char *name) {
 }
 static inline int genesis_netplay_hosting(void) { return genesis_netplay_env("SEGARECOMP_NET_HOST") != NULL; }
 static inline int genesis_netplay_joining(void) { return genesis_netplay_env("SEGARECOMP_NET_JOIN") != NULL; }
+static inline int genesis_netplay_rehearsing(void) { return genesis_netplay_env("SEGARECOMP_NET_REHEARSE") != NULL; }
 
 /* ---- sound: what was heard once is not played again ---- */
 static inline void genesis_netplay_drop_heard(GenesisNetplay *n) {
@@ -225,16 +230,47 @@ static inline int genesis_netplay_identity(const GenesisNetplay *n, uint8_t out[
   return 0;
 }
 
+/* The same four, timed for the viewer's collector (a branch each when nobody asked for figures). */
+static inline int genesis_netplay_timed_run(void *ctx, const uint16_t pad[SV_NETPLAY_PLAYERS], unsigned flags) {
+  SvPerf *perf = ((GenesisNetplay *)ctx)->perf;
+  const uint64_t t = (flags & SV_NETPLAY_RUN_AGAIN) != 0U ? sv_perf_span_begin(perf) : 0U;
+  const int rc = genesis_netplay_run_frame(ctx, pad, flags);
+  sv_perf_span_end(perf, SV_SPAN_NET_AGAIN, t);
+  return rc;
+}
+static inline int genesis_netplay_timed_save(void *ctx, uint8_t **data, uint32_t *size) {
+  SvPerf *perf = ((GenesisNetplay *)ctx)->perf;
+  const uint64_t t = sv_perf_span_begin(perf);
+  const int rc = genesis_netplay_save(ctx, data, size);
+  sv_perf_span_end(perf, SV_SPAN_NET_SAVE, t);
+  return rc;
+}
+static inline int genesis_netplay_timed_load(void *ctx, const uint8_t *data, uint32_t size) {
+  SvPerf *perf = ((GenesisNetplay *)ctx)->perf;
+  const uint64_t t = sv_perf_span_begin(perf);
+  const int rc = genesis_netplay_load(ctx, data, size);
+  sv_perf_span_end(perf, SV_SPAN_NET_LOAD, t);
+  return rc;
+}
+static inline uint64_t genesis_netplay_timed_checksum(void *ctx, const uint8_t *data, size_t size) {
+  SvPerf *perf = ((GenesisNetplay *)ctx)->perf;
+  const uint64_t t = sv_perf_span_begin(perf);
+  const uint64_t sum = sv_netplay_checksum(data, size);
+  sv_perf_span_end(perf, SV_SPAN_NET_CHECK, t);
+  return sum;
+}
+
 static inline void genesis_netplay_machine(GenesisNetplay *n, SvNetplayMachine *m) {
   m->ctx = n;
   m->frame = genesis_netplay_frame;
-  m->run = genesis_netplay_run_frame;
-  m->save = genesis_netplay_save;
-  m->load = genesis_netplay_load;
+  m->run = genesis_netplay_timed_run;
+  m->save = genesis_netplay_timed_save;
+  m->load = genesis_netplay_timed_load;
   m->release = genesis_netplay_release;
   m->pack = genesis_netplay_pack;
   m->unpack = genesis_netplay_unpack;
   m->digest = genesis_netplay_digest;
+  m->checksum = genesis_netplay_timed_checksum;
 }
 
 /* A whole number of at most `most` from the environment; -1 = not one. */
@@ -254,10 +290,12 @@ static inline int genesis_netplay_open(GenesisNetplay *n, const GenesisSnapshotM
                                        GenesisLiveFrameObserver *observer, const GenesisNetplayView *view, char *error, size_t cap) {
   const char *host = genesis_netplay_env("SEGARECOMP_NET_HOST"), *join = genesis_netplay_env("SEGARECOMP_NET_JOIN");
   const char *delay = genesis_netplay_env("SEGARECOMP_NET_DELAY"), *code = genesis_netplay_env("SEGARECOMP_NET_CODE");
+  const char *rehearse = genesis_netplay_env("SEGARECOMP_NET_REHEARSE");
   SvNetplayConfig config;
   SvNetplayLink link;
   memset(n, 0, sizeof *n);
-  if (host == NULL && join == NULL) return 0;
+  if (host == NULL && join == NULL && rehearse == NULL) return 0;
+  if (rehearse != NULL && (host != NULL || join != NULL)) { snprintf(error, cap, "a rehearsal has no other player"); return -1; }
   if (host != NULL && join != NULL) { snprintf(error, cap, "a game is either hosted or joined, not both"); return -1; }
   n->runtime = parts->runtime;
   n->dispatch = dispatch;
@@ -265,6 +303,15 @@ static inline int genesis_netplay_open(GenesisNetplay *n, const GenesisSnapshotM
   n->identity = *identity;
   n->observer = observer;
   if (view != NULL) n->view = *view;
+  if (rehearse != NULL) {
+    const long depth = genesis_netplay_number(rehearse, (long)SV_NETPLAY_ROLLBACK_MAX);
+    uint8_t unused[32];
+    if (depth < 1) { snprintf(error, cap, "a rehearsal goes back 1 to %u frames", (unsigned)SV_NETPLAY_ROLLBACK_MAX); return -1; }
+    if (genesis_netplay_identity(n, unused, error, cap) != 0) return -1;
+    genesis_netplay_machine(n, &n->rehearsal.machine);
+    n->rehearsal.depth = (uint32_t)depth;
+    return 1;
+  }
   memset(&config, 0, sizeof config);
   config.host = host != NULL;
   config.pad_mask = 0x00FFU;
@@ -299,6 +346,7 @@ static inline int genesis_netplay_open(GenesisNetplay *n, const GenesisSnapshotM
 }
 
 static inline void genesis_netplay_close(GenesisNetplay *n) {
+  if (n->rehearsal.depth != 0U) sv_netplay_rehearse_forget(&n->rehearsal);
   if (n->net == NULL) return;
   sv_netplay_close(&n->np);
   sv_net_close(n->net);
@@ -306,7 +354,7 @@ static inline void genesis_netplay_close(GenesisNetplay *n) {
 }
 
 /* Two machines run together at this moment (or one is being handed over): nothing may put this one elsewhere. */
-static inline int genesis_netplay_busy(const GenesisNetplay *n) { return n->net != NULL && n->np.phase != SV_NETPLAY_LISTENING && n->np.phase != SV_NETPLAY_ENDED; }
+static inline int genesis_netplay_busy(const GenesisNetplay *n) { return n->rehearsal.depth != 0U || (n->net != NULL && (n->np.phase != SV_NETPLAY_LISTENING && n->np.phase != SV_NETPLAY_ENDED)); }
 /* The player at this computer (0 or 1) while two play, -1 otherwise. */
 static inline int genesis_netplay_local(const GenesisNetplay *n) { return n->net != NULL && n->np.phase == SV_NETPLAY_RUNNING ? (int)n->np.local : -1; }
 
@@ -359,12 +407,40 @@ static inline void genesis_netplay_wait(GenesisNetplay *n, const GenesisViewerHo
   if (host->sleep_ns != NULL) host->sleep_ns(host->ctx, UINT64_C(1000000));
 }
 
+/* The time until the next picture, with an ear on the line: a datagram is noted when it comes and not when the next frame begins. Otherwise the ping would hold up to a frame of waiting at either end, and with
+ * it the estimate of which side is ahead. */
+#define GENESIS_NETPLAY_EAR_NS UINT64_C(4000000)
+typedef struct GenesisNetplayPace { GenesisNetplay *n; const GenesisViewerHost *host; } GenesisNetplayPace;
+static inline uint64_t genesis_netplay_pace_now(void *ctx) { const GenesisViewerHost *h = ((GenesisNetplayPace *)ctx)->host; return h->now_ns(h->ctx); }
+static inline void genesis_netplay_pace_sleep(void *ctx, uint64_t ns) {
+  const GenesisNetplayPace *p = (const GenesisNetplayPace *)ctx;
+  const uint64_t end = p->host->now_ns(p->host->ctx) + ns;
+  uint64_t left = ns;
+  while (p->n->net != NULL && p->n->np.phase == SV_NETPLAY_RUNNING && left > GENESIS_NETPLAY_EAR_NS + GENESIS_NETPLAY_EAR_NS / 2U) {
+    uint64_t t;
+    p->host->sleep_ns(p->host->ctx, GENESIS_NETPLAY_EAR_NS);
+    sv_netplay_poll(&p->n->np);
+    t = p->host->now_ns(p->host->ctx);
+    if (t >= end) return;
+    left = end - t;
+  }
+  p->host->sleep_ns(p->host->ctx, left);
+}
+
 /* The loop of a program that plays online, in place of genesis_viewer_run. It returns for the same reasons; a joiner's also returns (outcome RUNNER_EXHAUSTED with `*alone` = 1) when the session is
  * over: the caller then goes on with the ordinary loop, or says why nothing began (`np.stats.sessions` == 0). */
 static inline GenesisViewerResult genesis_netplay_run(GenesisNetplay *n, const GenesisViewerHost *host, GenesisPacer *pacer, uint64_t allowance, int *alone) {
   GenesisViewerResult r;
   const GenesisLiveFrameObserver *obs = n->observer;
   uint64_t presented = obs->sequence;
+  GenesisNetplayPace ear;
+  GenesisViewerHost pace;   /* what the pacer sees: the clock, and a sleep that listens */
+  ear.n = n;
+  ear.host = host;
+  memset(&pace, 0, sizeof pace);
+  pace.ctx = &ear;
+  pace.now_ns = genesis_netplay_pace_now;
+  pace.sleep_ns = host->sleep_ns != NULL ? genesis_netplay_pace_sleep : NULL;
   memset(&r, 0, sizeof r);
   *alone = 0;
   n->allowance = allowance;
@@ -378,20 +454,29 @@ static inline GenesisViewerResult genesis_netplay_run(GenesisNetplay *n, const G
       genesis_runtime_set_pad1(n->runtime, host->pad1 != NULL ? host->pad1(host->ctx) : 0U);
       genesis_runtime_set_pad2(n->runtime, host->pad2 != NULL ? host->pad2(host->ctx) : 0U);
       genesis_netplay_mark_heard(n, 1);
+      if (n->rehearsal.depth != 0U) sv_netplay_rehearse_forget(&n->rehearsal);
       presented = obs->sequence;
     }
-    sv_netplay_poll(&n->np);
-    genesis_netplay_tell(n);
-    if (n->np.phase == SV_NETPLAY_ENDED) { *alone = 1; r.outcome = GENESIS_VIEWER_RUNNER_EXHAUSTED; break; }
-    if (n->np.phase == SV_NETPLAY_LISTENING) {   /* alone, with both controllers of this computer */
+    if (n->rehearsal.depth != 0U) {
       uint16_t pad[SV_NETPLAY_PLAYERS];
       pad[0] = host->pad1 != NULL ? host->pad1(host->ctx) : 0U;
       pad[1] = host->pad2 != NULL ? host->pad2(host->ctx) : 0U;
-      ran = genesis_netplay_run_frame(n, pad, 0U) == 0;
-    } else if (n->np.phase == SV_NETPLAY_RUNNING) {   /* player 1's controller at this computer, whichever player it is */
-      const SvNetplayStep step = sv_netplay_step(&n->np, host->pad1 != NULL ? host->pad1(host->ctx) : 0U);
-      ran = step == SV_NETPLAY_STEP_NEW;
-      if (step == SV_NETPLAY_STEP_OVER) genesis_netplay_tell(n);
+      ran = sv_netplay_rehearse(&n->rehearsal, pad) == 0;
+      if (!ran && !n->stopped && !n->exhausted) { r.outcome = GENESIS_VIEWER_HOST_ERROR; break; }
+    } else {
+      sv_netplay_poll(&n->np);
+      genesis_netplay_tell(n);
+      if (n->np.phase == SV_NETPLAY_ENDED) { *alone = 1; r.outcome = GENESIS_VIEWER_RUNNER_EXHAUSTED; break; }
+      if (n->np.phase == SV_NETPLAY_LISTENING) {   /* alone, with both controllers of this computer */
+        uint16_t pad[SV_NETPLAY_PLAYERS];
+        pad[0] = host->pad1 != NULL ? host->pad1(host->ctx) : 0U;
+        pad[1] = host->pad2 != NULL ? host->pad2(host->ctx) : 0U;
+        ran = genesis_netplay_run_frame(n, pad, 0U) == 0;
+      } else if (n->np.phase == SV_NETPLAY_RUNNING) {   /* player 1's controller at this computer, whichever player it is */
+        const SvNetplayStep step = sv_netplay_step(&n->np, host->pad1 != NULL ? host->pad1(host->ctx) : 0U);
+        ran = step == SV_NETPLAY_STEP_NEW;
+        if (step == SV_NETPLAY_STEP_OVER) genesis_netplay_tell(n);
+      }
     }
     r.transfer = n->transfer;
     if (n->stopped || n->exhausted) { r.outcome = n->exhausted ? GENESIS_VIEWER_RUNNER_EXHAUSTED : n->transfer.kind == GENESIS_COMPLETE ? GENESIS_VIEWER_GUEST_COMPLETE : GENESIS_VIEWER_GUEST_STOP; break; }
@@ -403,7 +488,7 @@ static inline GenesisViewerResult genesis_netplay_run(GenesisNetplay *n, const G
     genesis_netplay_drop_heard(n);
     if (host->after_slice != NULL) host->after_slice(host->ctx, n->runtime);
     genesis_netplay_mark_heard(n, 0);
-    if (genesis_pacer_wait(pacer, host) != 0) { r.outcome = GENESIS_VIEWER_HOST_ERROR; break; }
+    if (genesis_pacer_wait(pacer, &pace) != 0) { r.outcome = GENESIS_VIEWER_HOST_ERROR; break; }
     ++r.frames_paced;
     {
       const uint64_t hold = genesis_pacer_period_floor_ns() * sv_netplay_hold_back(&n->np) / 1000000U;
@@ -422,10 +507,39 @@ static inline GenesisViewerResult genesis_netplay_run(GenesisNetplay *n, const G
   return r;
 }
 
+/* The figures of the session for the performance report (sv_perf.h): counts and times only. Returns how many were written; `out` has room for GENESIS_NETPLAY_FIGURES. */
+#define GENESIS_NETPLAY_FIGURES 32U
+static inline unsigned genesis_netplay_figures(const GenesisNetplay *n, SvPerfFigure out[GENESIS_NETPLAY_FIGURES]) {
+  static const char *const depth[SV_NETPLAY_ROLLBACK_MAX + 1U] = {"", "rollbacks_1", "rollbacks_2", "rollbacks_3", "rollbacks_4", "rollbacks_5", "rollbacks_6", "rollbacks_7", "rollbacks_8"};
+  const SvNetplayStats *s = &n->np.stats;
+  unsigned c = 0U, i;
+#define FIGURE(name_, value_) (out[c].name = (name_), out[c].value = (uint64_t)(value_), ++c)
+  if (n->rehearsal.depth != 0U) {
+    FIGURE("rehearsal_depth", n->rehearsal.depth); FIGURE("frames", n->rehearsal.frames); FIGURE("frames_again", n->rehearsal.frames_again); FIGURE("frames_different", n->rehearsal.different);
+    return c;
+  }
+  if (s->sessions == 0U) return 0U;
+  FIGURE("sessions", s->sessions); FIGURE("delay_frames", n->np.delay); FIGURE("frames", s->frames); FIGURE("rollbacks", s->rollbacks); FIGURE("frames_again", s->frames_again); FIGURE("deepest", s->deepest);
+  for (i = 1U; i <= SV_NETPLAY_ROLLBACK_MAX; ++i) FIGURE(depth[i], s->depth[i]);
+  FIGURE("wait_ms", s->wait_ms); FIGURE("checks", s->checks); FIGURE("saves_spared", s->saves_spared);
+  FIGURE("ping_avg_ms", s->ping_count != 0U ? s->ping_sum_ms / s->ping_count : 0U); FIGURE("ping_max_ms", s->ping_max_ms);
+  FIGURE("sent", s->sent); FIGURE("sent_bytes", s->sent_bytes); FIGURE("received", s->received); FIGURE("received_bytes", s->received_bytes); FIGURE("missing", s->missing); FIGURE("late", s->late);
+  FIGURE("handover_ms", s->handover_ms); FIGURE("handover_bytes", s->handover_bytes);
+#undef FIGURE
+  return c;
+}
+
 static inline void genesis_netplay_summary(const GenesisNetplay *n, FILE *out) {
   const SvNetplayStats *s = &n->np.stats;
-  fprintf(out, "NETPLAY_SUMMARY {\"sessions\":%u,\"frames\":%llu,\"rollbacks\":%llu,\"frames_again\":%llu,\"deepest\":%u,\"waits\":%llu,\"checks\":%llu,\"end\":\"%s\"}\n", (unsigned)s->sessions, (unsigned long long)s->frames,
-          (unsigned long long)s->rollbacks, (unsigned long long)s->frames_again, (unsigned)s->deepest, (unsigned long long)s->waits, (unsigned long long)s->checks, sv_netplay_end_text(n->np.last_end));
+  if (n->rehearsal.depth != 0U) {
+    const SvNetplayRehearsal *h = &n->rehearsal;
+    fprintf(out, "NETPLAY_REHEARSAL {\"depth\":%u,\"frames\":%llu,\"frames_again\":%llu,\"different\":%llu,\"first_different\":%llu}\n", (unsigned)h->depth, (unsigned long long)h->frames,
+            (unsigned long long)h->frames_again, (unsigned long long)h->different, (unsigned long long)h->first_different);
+    return;
+  }
+  fprintf(out, "NETPLAY_SUMMARY {\"sessions\":%u,\"frames\":%llu,\"rollbacks\":%llu,\"frames_again\":%llu,\"deepest\":%u,\"waits\":%llu,\"wait_ms\":%llu,\"checks\":%llu,\"ping_ms\":%u,\"missing\":%llu,\"end\":\"%s\"}\n", (unsigned)s->sessions, (unsigned long long)s->frames,
+          (unsigned long long)s->rollbacks, (unsigned long long)s->frames_again, (unsigned)s->deepest, (unsigned long long)s->waits, (unsigned long long)s->wait_ms, (unsigned long long)s->checks,
+          (unsigned)(s->ping_count != 0U ? s->ping_sum_ms / s->ping_count : 0U), (unsigned long long)s->missing, sv_netplay_end_text(n->np.last_end));
 }
 
 #ifdef __cplusplus

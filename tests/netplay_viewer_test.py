@@ -3,7 +3,8 @@
 
 Proves: (1) two programs on this computer, connected over loopback UDP, end with the same work RAM though each player holds other buttons, mod state and rollbacks included, and that RAM is not what either would
 have alone; (2) each window shows its own player's picture with the other's in the corner, side by side or not at all as chosen, and a shared screen shows both side by side; (3) a wrong code, another game, a
-mod without state.mod and a bad option are refused with a reason; (4) a call in another phase or with a wrong size faults only the mod; (5) a package of an older minor cannot ask for render.players.
+mod without state.mod and a bad option are refused with a reason; (4) a call in another phase or with a wrong size faults only the mod; (5) a package of an older minor cannot ask for render.players;
+(6) ADR 0421: a rehearsal finds the mod that keeps something outside its saved state and nothing in the others, tools/netplay_perf.py measures both parts.
 usage: netplay_viewer_test.py <segarecomp-cli> <C compiler> <source root> <SDL3 prefix>"""
 import hashlib
 import importlib.util
@@ -11,6 +12,7 @@ import json
 import pathlib
 import shutil
 import socket
+import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -69,15 +71,17 @@ def main():
         source = "src/provider.c"
         broken = {"phase": (source, "    play(host);\n", "    play(host);\n    { static uint8_t p[4]; (void)((const SegaGenesisFeatures *)host->platform_features)->players->view(1U, 1U, 1U, p, 0U); }\n"),
                   "range": (source, "view(2U, VIEW_W", "view(3U, VIEW_W")}
+        outside = (source, "  uint32_t pad = 0U, score = 0U;\n", "  uint32_t pad = 0U, score = 0U;\n  static uint32_t calls;\n  if (++calls % 50U == 0U) partner.x ^= 1U;\n")   # a rule that depends on how often it was asked
         stateless = (("mod.toml", ', "state.mod"]', "]"), ("mod.toml", "[state]\nschema = 1\n", ""))
         with ThreadPoolExecutor(3) as pool:   # independent builds
             vanilla = pool.submit(h.build, rom, tmp / "vanilla", viewer=True)
             players = pool.submit(program, "players")
             no_state = pool.submit(program, "no-state", edits=stateless)
             bad = {name: pool.submit(program, "bad-" + name, True, (edit,)) for name, edit in broken.items()}
+            forgetful = pool.submit(program, "forgetful", True, (outside,))
             old = pool.submit(program, "old", False, (("mod.toml", "minor = 10", "minor = 9"),), False)
         check(vanilla.result().returncode == 0, "the Vanilla program builds")
-        vanilla, players, no_state, bad, old = tmp / "vanilla", players.result(), no_state.result(), {k: v.result() for k, v in bad.items()}, old.result()
+        vanilla, players, no_state, forgetful, bad, old = tmp / "vanilla", players.result(), no_state.result(), forgetful.result(), {k: v.result() for k, v in bad.items()}, old.result()
         if h.failures:
             return 1
 
@@ -153,6 +157,19 @@ def main():
             check(lines["MOD_SUMMARY"][0]["faulted"] is True and word(ram, 0x12) > 100, f"{name}: the mod faults, the game goes on: {lines['MOD_SUMMARY'][0]}")
         # ---- (5) ----
         check(not (old / "game").exists(), "a package of minor 9 cannot ask for a picture for each player")
+        # ---- (6) ----
+        def measure(out, name, *options):
+            result = tmp / (name + ".json")
+            run = subprocess.run([sys.executable, str(root / "tools/netplay_perf.py"), str(out), "--seconds", "6", "--jobs", "1", "--json", str(result), *options], text=True, capture_output=True, env=h.env(), timeout=200)
+            return run, json.loads(result.read_text()) if result.exists() else {}
+
+        with ThreadPoolExecutor(2) as pool:
+            jobs = [pool.submit(measure, players, "perf-players", "--depths", "0,3", "--lines", "home"), pool.submit(measure, forgetful, "perf-forgetful", "--depths", "3", "--lines", "none")]
+            (run, d), (run_f, f) = (job.result() for job in jobs)
+        check(run.returncode == 0 and d["rehearsal"]["3"]["net"]["frames_different"] == 0 and d["rehearsal"]["3"]["net"]["frames_again"] > 300 and set(d["rehearsal"]["3"]["one"]) == {"save", "load", "again"},
+              f"a rehearsal of the example: {run.stdout}{run.stderr[-600:]}")
+        check(all(s["net"]["ping_avg_ms"] >= 60 and s["net"]["frames"] > 100 and s["net"]["sent"] > 100 and s["one"]["check"] > 0 for s in (d["lines"]["home"][x] for x in ("host", "join"))), f"a line that is measured: {d.get('lines')}")
+        check(run_f.returncode == 1 and f["rehearsal"]["3"]["net"]["frames_different"] > 0 and "came out different" in run_f.stderr, f"a rule outside of the saved state is found: {run_f.stdout}{run_f.stderr[-600:]}")
         print(f"netplay_viewer_test: {'FAILED' if h.failures else 'ok'}")
         return 1 if h.failures else 0
 

@@ -834,6 +834,9 @@ static void draw_perf_overlay(SvHost *h, int out_w, int out_h, int top) {
       snprintf(line[lines++], sizeof line[0], "Emulation %.2f ms (VDP %.2f)", (double)s[SV_SPAN_EMULATION].total_ns / vf / 1e6, (double)s[SV_SPAN_VDP_COMPOSE].total_ns / vf / 1e6);
       snprintf(line[lines++], sizeof line[0], "Present %.2f ms (upload %.2f)", (double)s[SV_SPAN_PRESENT].total_ns / vf / 1e6, (double)s[SV_SPAN_TEXTURE_UPLOAD].total_ns / vf / 1e6);
       snprintf(line[lines++], sizeof line[0], "Audio %.2f ms  Pacing wait %.2f ms", (double)s[SV_SPAN_AUDIO_PRESENT].total_ns / vf / 1e6, (double)s[SV_SPAN_PACING_WAIT].total_ns / vf / 1e6);
+      if (s[SV_SPAN_NET_SAVE].count != 0U)   /* ADR 0421: what playing online costs, all of it inside the emulation above */
+        snprintf(line[lines++], sizeof line[0], "Rollback %.2f ms (again %.2f, save %.2f)", (double)(s[SV_SPAN_NET_SAVE].total_ns + s[SV_SPAN_NET_LOAD].total_ns + s[SV_SPAN_NET_AGAIN].total_ns + s[SV_SPAN_NET_CHECK].total_ns) / vf / 1e6,
+                 (double)s[SV_SPAN_NET_AGAIN].total_ns / vf / 1e6, (double)s[SV_SPAN_NET_SAVE].total_ns / vf / 1e6);
       if (sv_host_canvas_shown(h)) sv_canvas_view_cost(h, line[lines++], sizeof line[0]);
     }
   }
@@ -864,6 +867,56 @@ static void draw_perf_overlay(SvHost *h, int out_w, int out_h, int top) {
   }
 }
 
+/* ---- ADR 0421: the connection to the other player, top right: a small line for everybody, or every figure ---- */
+static SDL_Color net_color(SvNetplayQuality q) {
+  const SDL_Color good = {110, 200, 140, 255}, fair = {240, 200, 90, 255}, poor = {235, 120, 90, 255}, none = {125, 145, 185, 255};
+  return q == SV_NETPLAY_QUALITY_GOOD ? good : q == SV_NETPLAY_QUALITY_FAIR ? fair : q == SV_NETPLAY_QUALITY_POOR ? poor : none;
+}
+/* Returns the height it took, with the gap below. */
+static int draw_net_info(SvHost *h, int out_w, int out_h) {
+  const SDL_Color text = {220, 232, 255, 255}, dim = {169, 183, 221, 255}, box = {5, 12, 30, 224}, edge = {35, 62, 120, 255}, light = {77, 103, 167, 255}, off = {52, 66, 104, 255};
+  const int u = sv_host_ui_scale(out_w, out_h), lh = sv_ui_line_h(SV_FONT_BODY, u), top = 8 * u;
+  SvNetplayInfo info;
+  SDL_Color c;
+  int i, w = 0, bh, bx;
+  if (h->net_read == NULL || h->settings.video.net_info == SV_NET_INFO_OFF || h->menu_open || h->stop_screen) return 0;
+  h->net_read(h->net_ctx, &info);
+  if (!info.running) return 0;
+  c = net_color(info.quality);
+  if (h->settings.video.net_info == SV_NET_INFO_SIMPLE) {   /* three bars, as on a telephone: readable without the colour */
+    const int bars = info.quality == SV_NETPLAY_QUALITY_GOOD ? 3 : info.quality == SV_NETPLAY_QUALITY_FAIR ? 2 : info.quality == SV_NETPLAY_QUALITY_POOR ? 1 : 0, icon = 14 * u;
+    char line[SV_NET_TEXT_WIDTH];
+    sv_net_text_simple(&info, line);
+    w = sv_ui_text_w(SV_FONT_BODY, u, line) + icon + 16 * u;
+    bh = lh + 8 * u;
+    bx = out_w - w - 8 * u;
+    sv_ui_frame(h, bx, top, w, bh, u, box, edge, light, 0);
+    for (i = 0; i < 3; ++i) { const int hgt = (4 + 3 * i) * u; sv_host_fill(h, bx + 7 * u + 4 * i * u, top + (bh + 10 * u) / 2 - hgt, 3 * u, hgt, i < bars ? c : off); }
+    sv_ui_text_shadow(h, SV_FONT_BODY, u, bx + 8 * u + icon, top + 4 * u, text, line);
+    return bh + 4 * u;
+  }
+  {
+    char line[SV_NET_TEXT_LINES][SV_NET_TEXT_WIDTH];
+    const int lines = sv_net_text_advanced(&info, line), gh = 16 * u;
+    int gw, gy;
+    for (i = 0; i < lines; ++i) { const int tw = sv_ui_text_w(SV_FONT_BODY, u, line[i]); if (tw > w) w = tw; }
+    if (w < 120 * u) w = 120 * u;
+    w += 16 * u;
+    gw = w - 16 * u;
+    bh = lines * lh + gh + 16 * u;
+    bx = out_w - w - 8 * u;
+    sv_ui_frame(h, bx, top, w, bh, u, box, edge, light, 0);
+    for (i = 0; i < lines; ++i) sv_ui_text_shadow(h, SV_FONT_BODY, u, bx + 8 * u, top + 6 * u + i * lh, i == 0 ? c : dim, line[i]);
+    gy = top + 8 * u + lines * lh;   /* the newest two seconds: the frames that were run again before each picture, full height = the most that can be */
+    sv_host_fill(h, bx + 8 * u, gy + gh, gw, u, off);
+    for (i = 0; i < (int)info.depths; ++i) {
+      const int x0 = i * gw / (int)SV_NETPLAY_GRAPH, x1 = (i + 1) * gw / (int)SV_NETPLAY_GRAPH, d = info.depth[i] > SV_NETPLAY_ROLLBACK_MAX ? (int)SV_NETPLAY_ROLLBACK_MAX : info.depth[i], hgt = d * gh / (int)SV_NETPLAY_ROLLBACK_MAX;
+      if (d != 0) sv_host_fill(h, bx + 8 * u + x0, gy + gh - hgt, x1 > x0 ? x1 - x0 : 1, hgt, net_color(d <= 3 ? SV_NETPLAY_QUALITY_GOOD : d <= 6 ? SV_NETPLAY_QUALITY_FAIR : SV_NETPLAY_QUALITY_POOR));
+    }
+  }
+  return bh + 4 * u;
+}
+
 static void draw_hud(SvHost *h, int out_w, int out_h) {
   const SDL_Color text = {220, 232, 255, 255}, dim = {169, 183, 221, 255}, box = {5, 12, 30, 224}, edge = {35, 62, 120, 255}, light = {77, 103, 167, 255};
   const int u = sv_host_ui_scale(out_w, out_h);
@@ -887,7 +940,7 @@ static void draw_hud(SvHost *h, int out_w, int out_h) {
   if (h->perf != NULL && h->settings.video.perf_overlay != 0)   /* below the status box when that is shown too */
     draw_perf_overlay(h, out_w, out_h, h->settings.video.show_fps && !h->menu_open ? 8 * u + 3 * lh + 20 * u : 8 * u);
   {
-    int by = 8 * u, i, live = 0;
+    int by = 8 * u + draw_net_info(h, out_w, out_h), i, live = 0;
     const Uint64 now_ms = SDL_GetTicks();
     for (i = 0; i < h->toast_count; ++i) /* drop the expired ones, keep the order */
       if (now_ms < h->toasts[i].until) { if (live != i) h->toasts[live] = h->toasts[i]; ++live; }
@@ -1002,6 +1055,7 @@ void sv_host_set_notice(SvHost *h, const char *text) { if (h != NULL) snprintf(h
 void sv_host_set_idle(SvHost *h, void (*idle)(void *ctx), void *ctx) { if (h != NULL) { h->idle = idle; h->idle_ctx = ctx; } }
 void sv_host_offer_players(SvHost *h) { if (h != NULL) h->players_offered = 1; }
 void sv_host_set_online(SvHost *h, int online) { if (h != NULL) h->online = online != 0; }
+void sv_host_set_net_info(SvHost *h, void (*read)(void *ctx, struct SvNetplayInfo *out), void *ctx) { if (h != NULL) { h->net_read = read; h->net_ctx = ctx; } }
 void sv_host_refresh(SvHost *h) {
   if (h == NULL) return;
   draw_scene(h, 0);
@@ -2826,6 +2880,12 @@ void sv_host_service(SvHost *h, SvSample *out) {
         h->settings.video.hardware = !h->settings.video.hardware;
         sv_host_mark_dirty(h);
         sv_host_toast(h, h->settings.video.hardware ? "Renderer: hardware" : "Renderer: software");
+      }
+      else if (sc == SDL_SCANCODE_F3 && (e.key.mod & SDL_KMOD_SHIFT) != 0 && h->net_read != NULL) {   /* ADR 0421: the same for the connection */
+        static const char *const names[SV_NET_INFO_COUNT] = {"Connection info: off", "Connection info: simple", "Connection info: advanced"};
+        h->settings.video.net_info = (h->settings.video.net_info + 1) % SV_NET_INFO_COUNT;
+        sv_host_mark_dirty(h);
+        sv_host_toast(h, names[h->settings.video.net_info]);
       }
       else if (sc == SDL_SCANCODE_F3 && h->perf != NULL) {   /* SEG-125: cycle the performance overlay without leaving the game */
         static const char *const names[] = {"Performance overlay: off", "Performance overlay: player", "Performance overlay: developer"};

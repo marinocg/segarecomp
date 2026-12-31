@@ -197,9 +197,12 @@ static void perf_after_slice(void *ctx, GenesisRuntime *runtime) { (void)ctx; pe
 static void perf_write_report(const char *path, const char *status, const char *outcome, const GenesisViewerResult *r, const GenesisRuntime *runtime, const GenesisLiveFrameObserver *observer,
                               const GenesisRasterCapture *raster, const char *renderer, int unthrottled, uint32_t slice, const char *privacy) {
   SvPerfMeta meta;
+  SvPerfFigure figures[GENESIS_NETPLAY_FIGURES];
   memset(&meta, 0, sizeof meta);
   meta.platform = "genesis";
   meta.entry = "viewer";
+  meta.netplay = figures;
+  meta.netplay_count = genesis_netplay_figures(&g_net, figures);
   meta.status = status;
   meta.outcome = outcome;
   meta.renderer = renderer[0] != '\0' ? renderer : NULL;
@@ -350,6 +353,7 @@ static SvHost *net_window(void) { return genesis_sdl3_viewer_sv_host(g_sdl); }
 static void net_notice(void *ctx, const char *text) { (void)ctx; sv_host_set_notice(net_window(), text); }
 static void net_toast(void *ctx, const char *text) { (void)ctx; sv_host_toast(net_window(), text); }
 static void net_refresh(void *ctx) { (void)ctx; sv_host_refresh(net_window()); }
+static void net_info(void *ctx, SvNetplayInfo *out) { sv_netplay_info(&((GenesisNetplay *)ctx)->np, out); }
 static void net_idle(void *ctx) { genesis_netplay_idle((GenesisNetplay *)ctx); }
 static int net_no_load(void *ctx, int slot, char *error, size_t cap) {
   (void)ctx;
@@ -410,7 +414,10 @@ static void net_open(const GenesisSnapshotMachine *machine, GenesisDispatchFunct
     exit(7);
   }
   if (rc == 0) return;
+  g_net.perf = &g_perf;
+  if (genesis_netplay_rehearsing()) return;
   sv_host_set_idle(net_window(), net_idle, &g_net);
+  sv_host_set_net_info(net_window(), net_info, &g_net);
   if (g_net.np.config.host) {
     char text[96];
     snprintf(text, sizeof text, "Player 2 can join: port %u", (unsigned)sv_net_port(g_net.net));
@@ -459,7 +466,7 @@ GenesisControlTransfer genesis_viewer_hook_run(GenesisRuntime *runtime, GenesisD
     fprintf(stderr, "viewer: malformed viewer options\n");
     exit(3);
   }
-  g_net_on = genesis_netplay_hosting() || genesis_netplay_joining();
+  g_net_on = genesis_netplay_hosting() || genesis_netplay_joining() || genesis_netplay_rehearsing();
   if (g_net_on && g_session_on_requested()) {
     fprintf(stderr, "viewer: a session is recorded or replayed alone, not online\n");
     exit(3);

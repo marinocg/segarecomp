@@ -51,7 +51,7 @@ static void toy_digest(void *c, const uint8_t *d, size_t n, uint8_t out[32]) {  
 }
 static SvNetplayMachine toy_machine(Toy *t) {
   SvNetplayMachine m;
-  m.ctx = t; m.frame = toy_frame; m.run = toy_run; m.save = toy_save; m.load = toy_load; m.release = toy_release; m.pack = toy_pack; m.unpack = toy_unpack; m.digest = toy_digest;
+  m.ctx = t; m.frame = toy_frame; m.run = toy_run; m.save = toy_save; m.load = toy_load; m.release = toy_release; m.pack = toy_pack; m.unpack = toy_unpack; m.digest = toy_digest; m.checksum = NULL;
   return m;
 }
 
@@ -137,12 +137,12 @@ static void run_ms(unsigned ms) { while (ms-- > 0U) { ++g_line.clock; side_tick(
 
 static void close_all(void) { sv_netplay_close(&g_host.np); if (g_join.np.link.send != NULL) sv_netplay_close(&g_join.np); if (g_third.np.link.send != NULL) sv_netplay_close(&g_third.np); }
 
-/* Lets both arrive at the same final frame: no more guesses, equal machines. */
+/* Hands off, both run on to the same frame: the last ones are guessed right, so nothing is left to correct and the machines are equal. */
 static void settle_and_compare(void) {
-  const uint64_t goal = (g_host.np.current > g_join.np.current ? g_host.np.current : g_join.np.current) + 1U;
+  const uint64_t goal = (g_host.np.current > g_join.np.current ? g_host.np.current : g_join.np.current) + 40U;
+  Side *const sides[2] = {&g_host, &g_join};
   unsigned guard;
   for (guard = 0U; guard < 20000U; ++guard) {
-    Side *sides[2] = {&g_host, &g_join};
     int i;
     ++g_line.clock;
     for (i = 0; i < 2; ++i) {
@@ -152,19 +152,9 @@ static void settle_and_compare(void) {
     }
     if (g_host.np.current == goal && g_join.np.current == goal && g_host.np.remote_have >= goal && g_join.np.remote_have >= goal) break;
   }
-  /* what is still guessed wrong is corrected by the next step: both take exactly one more */
-  while (g_host.np.current == goal || g_join.np.current == goal) {
-    ++g_line.clock;
-    sv_netplay_poll(&g_host.np); sv_netplay_poll(&g_join.np);
-    if (g_host.np.current == goal) (void)sv_netplay_step(&g_host.np, 0U);
-    if (g_join.np.current == goal) (void)sv_netplay_step(&g_join.np, 0U);
-    if (++guard > 40000U) break;
-  }
-  {   /* frame `goal` was final on both before that step: the saved states are the same byte for byte */
-    const SvNetplaySaved *a = &g_host.np.saved[goal % SV_NETPLAY_SAVED], *b = &g_join.np.saved[goal % SV_NETPLAY_SAVED];
-    CHECK(a->frame == goal && b->frame == goal);
-    CHECK(a->size == b->size && a->data != NULL && b->data != NULL && memcmp(a->data, b->data, a->size) == 0);
-  }
+  CHECK(g_host.np.current == goal && g_join.np.current == goal && g_host.np.first_wrong == 0U && g_join.np.first_wrong == 0U);
+  CHECK(g_host.toy.frame == g_join.toy.frame && g_host.toy.mix == g_join.toy.mix && memcmp(g_host.toy.pad, g_join.toy.pad, sizeof g_host.toy.pad) == 0);
+  CHECK(memcmp(g_host.toy.ballast, g_join.toy.ballast, sizeof g_host.toy.ballast) == 0);
 }
 
 static void play(uint64_t seed, unsigned delay, unsigned jitter, unsigned loss, unsigned twice, unsigned input_delay, unsigned ms) {
@@ -186,10 +176,102 @@ static void play(uint64_t seed, unsigned delay, unsigned jitter, unsigned loss, 
     CHECK((a > b ? a - b : b - a) <= 4U + delay / 17U);
   }
   settle_and_compare();
+  {
+    const SvNetplayStats *t = &g_host.np.stats;
+    uint64_t rollbacks = 0U, again = 0U;
+    unsigned d;
+    for (d = 1U; d <= SV_NETPLAY_ROLLBACK_MAX; ++d) { rollbacks += t->depth[d]; again += t->depth[d] * d; }
+    CHECK(rollbacks == t->rollbacks && again == t->frames_again);
+    CHECK(t->ping_count > 100U && t->ping_sum_ms / t->ping_count >= 2U * delay && t->ping_sum_ms / t->ping_count <= 2U * (delay + jitter) + 6U);   /* the line's own time, not that of the frames */
+    if (delay == 0U) CHECK(t->saves_spared > t->frames * 9U / 10U);   /* every button is known before it acts: hardly a state is kept */
+  }
   fprintf(stderr, "line %3u ms +%2u, %2u%% lost, delay %u: %llu frames, %llu rollbacks (deepest %u, %llu frames again), %llu waits, %llu checks, trip %u ms\n", delay, jitter, loss, input_delay,
           (unsigned long long)g_host.np.stats.frames, (unsigned long long)g_host.np.stats.rollbacks, (unsigned)g_host.np.stats.deepest, (unsigned long long)g_host.np.stats.frames_again,
           (unsigned long long)g_host.np.stats.waits, (unsigned long long)g_host.np.stats.checks, (unsigned)g_host.np.rtt_ms);
   close_all();
+}
+
+/* What the player is told about the line. */
+static void figures(void) {
+  static const struct { unsigned delay, jitter, loss; SvNetplayQuality quality; } line[] = {{5U, 0U, 0U, SV_NETPLAY_QUALITY_GOOD}, {40U, 5U, 0U, SV_NETPLAY_QUALITY_GOOD}, {90U, 5U, 0U, SV_NETPLAY_QUALITY_FAIR}, {10U, 0U, 15U, SV_NETPLAY_QUALITY_FAIR}, {300U, 0U, 0U, SV_NETPLAY_QUALITY_POOR}};
+  SvNetplayInfo info;
+  size_t i;
+  for (i = 0U; i < sizeof line / sizeof line[0]; ++i) {
+    line_new(70U + i, line[i].delay, line[i].jitter, line[i].loss, 0U);
+    side_open(&g_host, 0, "", 1U, 2U);
+    sv_netplay_info(&g_host.np, &info);
+    CHECK(!info.running && info.quality == SV_NETPLAY_QUALITY_NONE && info.ping_ms == SV_NETPLAY_UNKNOWN && info.loss_in == SV_NETPLAY_UNKNOWN);
+    side_open(&g_join, 1, "", 1U, 0U);
+    run_ms(9000U);
+    sv_netplay_info(&g_host.np, &info);
+    fprintf(stderr, "line %3u ms +%u, %2u%% lost: ping %u (varies %u), lost %u/%u of 1000, ahead %u/16, most %u, waits %u of 1000, delay for none %u, %u datagrams (%u bytes) a second: quality %d\n", line[i].delay, line[i].jitter,
+            line[i].loss, (unsigned)info.ping_ms, (unsigned)info.jitter_ms, (unsigned)info.loss_in, (unsigned)info.loss_out, (unsigned)info.ahead_q4, (unsigned)info.ahead_max, (unsigned)info.wait_permille, (unsigned)info.delay_needed,
+            (unsigned)info.sent, (unsigned)info.sent_bytes, (int)info.quality);
+    CHECK(info.running && info.quality == line[i].quality);
+    CHECK(info.ping_ms >= 2U * line[i].delay && info.ping_ms <= 2U * (line[i].delay + line[i].jitter) + 6U);
+    CHECK(info.jitter_ms <= line[i].jitter + 3U);
+    if (line[i].loss == 0U) CHECK(info.loss_in == 0U && info.loss_out == 0U && g_host.np.stats.missing <= 1U);
+    else CHECK(info.loss_in > 60U && info.loss_in < 260U && info.loss_out > 60U && info.loss_out < 260U);
+    if (line[i].delay <= 90U) CHECK(info.sent >= 55U && info.sent <= 65U && info.wait_permille == 0U);   /* one datagram a frame, not two */
+    else CHECK(info.wait_permille > 100U && g_host.np.stats.wait_ms > 500U);
+    CHECK(info.depths == SV_NETPLAY_GRAPH && info.delay == 2U && info.delay_needed >= 2U);
+    g_line.cut = 1;
+    run_ms(1500U);
+    sv_netplay_info(&g_host.np, &info);
+    CHECK(info.quality == SV_NETPLAY_QUALITY_POOR && info.silence_ms > 1000U);
+    close_all();
+  }
+  line_new(80U, 5U, 0U, 0U, 0U);   /* a pause is no bad connection */
+  side_open(&g_host, 0, "", 1U, 2U);
+  side_open(&g_join, 1, "", 1U, 0U);
+  run_ms(2000U);
+  sv_netplay_set_paused(&g_join.np, 1);
+  for (i = 0U; i < 3000U; ++i) { ++g_line.clock; side_tick(&g_host); sv_netplay_poll(&g_join.np); }
+  sv_netplay_info(&g_host.np, &info);
+  CHECK(info.quality == SV_NETPLAY_QUALITY_NONE && g_host.np.stats.wait_ms < 100U);
+  close_all();
+}
+
+static void checksums(void) {
+  uint8_t data[100];
+  unsigned i, n;
+  for (i = 0U; i < sizeof data; ++i) data[i] = (uint8_t)(i * 7U);
+  CHECK(sv_netplay_checksum(data, sizeof data) == UINT64_C(0x5438C03204949C7A));   /* the same value on every computer */
+  for (n = 1U; n <= sizeof data; n += 11U)
+    for (i = 0U; i < n * 8U; ++i) {
+      const uint64_t before = sv_netplay_checksum(data, n);
+      data[i / 8U] ^= (uint8_t)(1U << (i % 8U));
+      CHECK(sv_netplay_checksum(data, n) != before && sv_netplay_checksum(data, n - 1U) != before);
+      data[i / 8U] ^= (uint8_t)(1U << (i % 8U));
+    }
+}
+
+/* Every frame twice: a machine that keeps to its state comes out the same, one that does not is found. */
+static int g_forgets;
+static int forgetful_run(void *c, const uint16_t pad[2], unsigned flags) { const int rc = toy_run(c, pad, flags); static uint64_t outside; if (g_forgets && ++outside % 50U == 0U) ((Toy *)c)->mix ^= 4U; return rc; }
+static void rehearsals(void) {
+  static Toy toy;
+  static SvNetplayRehearsal r;
+  uint32_t depth;
+  for (depth = 1U; depth <= SV_NETPLAY_ROLLBACK_MAX; ++depth) {
+    unsigned i;
+    memset(&toy, 0, sizeof toy);
+    memset(&r, 0, sizeof r);
+    r.machine = toy_machine(&toy);
+    r.machine.run = forgetful_run;
+    r.depth = depth;
+    g_forgets = 0;
+    for (i = 0U; i < 300U; ++i) { const uint16_t pad[2] = {(uint16_t)(i * 5U), (uint16_t)(i * 3U)}; CHECK(sv_netplay_rehearse(&r, pad) == 0); }
+    CHECK(toy.frame == 300U && r.frames == 300U && r.frames_again == (uint64_t)(301U - depth) * depth && r.different == 0U && toy.shown == 300U && toy.again == r.frames_again);
+    sv_netplay_rehearse_forget(&r);   /* a state was loaded: it starts anew from there */
+    toy.frame = 1000U;
+    for (i = 0U; i < 40U; ++i) { const uint16_t pad[2] = {(uint16_t)i, 0U}; CHECK(sv_netplay_rehearse(&r, pad) == 0); }
+    CHECK(toy.frame == 1040U && r.different == 0U);
+    g_forgets = 1;
+    for (i = 0U; i < 300U; ++i) { const uint16_t pad[2] = {0U, 0U}; CHECK(sv_netplay_rehearse(&r, pad) == 0); }
+    CHECK(r.different > 0U && r.first_different > 1040U);
+    sv_netplay_rehearse_forget(&r);
+  }
 }
 
 static void clocks_that_differ(void) {   /* one computer runs 1 % faster: it is held back, the other never has to wait for long */
@@ -410,6 +492,9 @@ int main(void) {
   play(4U, 80U, 30U, 20U, 10U, 2U, 10000U);
   play(6U, 15U, 40U, 10U, 30U, 0U, 6000U);
   play(7U, 60U, 10U, 2U, 0U, 8U, 6000U);
+  figures();
+  checksums();
+  rehearsals();
   clocks_that_differ();
   refusals();
   a_cut_line();

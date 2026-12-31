@@ -758,6 +758,9 @@ static GenesisSnapshotStatus put_mod(Writer *w, const GenesisSnapshotModState *m
 /* ---------------------------------------------------------------------------------------------------------------------------------- */
 /* Capture                                                                                                                            */
 
+/* Room for a whole machine without a large battery or mod state, asked for at once: growing to it by doubling copied everything twice (ADR 0421: online play captures at every frame). */
+#define CAPTURE_FIRST_BYTES (192U * 1024U)
+
 static void section_begin(Writer *w, uint32_t *start) { *start = w->size; }
 
 GenesisSnapshotStatus genesis_snapshot_capture_unsealed(const GenesisSnapshotMachine *machine, const GenesisSnapshotIdentity *identity,
@@ -791,6 +794,7 @@ GenesisSnapshotStatus genesis_snapshot_capture_unsealed(const GenesisSnapshotMac
   exec_fingerprint(flags, machine->mod, fp);
 
   memset(&w, 0, sizeof w);
+  w_reserve(&w, CAPTURE_FIRST_BYTES);
   /* header (the variable fields are patched after the layout is known) */
   w_bytes(&w, "SGSTATE", 8U);
   w_u16(&w, GENESIS_SNAPSHOT_CONTAINER_VERSION);

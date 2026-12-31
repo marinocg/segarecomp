@@ -121,6 +121,13 @@ static void build_players_row(SvHost *h, SvPage *p) {
   add_choice(p, I_OTHER_PLAYER, "Other Player", h->settings.video.other_player, SV_OTHER_COUNT, where,
              h->online ? "Where the other player's picture goes. Automatic: small, in the corner of yours." : "Where player 2's picture goes. Automatic: side by side here, small in the corner online.");
 }
+/* ADR 0421: how much is said about the connection. */
+static void build_net_row(SvHost *h, SvPage *p) {
+  static const char *const much[SV_NET_INFO_COUNT] = {"Off", "Simple", "Advanced"};
+  if (h->net_read == NULL) return;
+  add_choice(p, I_NET_INFO, "Connection Info", h->settings.video.net_info, SV_NET_INFO_COUNT, much,
+             "While two play online. Simple: the ping, and a word when the connection is slow or unstable. Advanced: every figure, and a graph of the corrected frames. Shift+F3 cycles it.");
+}
 /* ADR 0419: the mod's own picture: the switch, and everything about how it is drawn. The panel stands beside the picture, which changes at once. */
 static void build_canvas_rows(SvHost *h, SvPage *p) {
   static const char *const which[] = {"Original game", "Mod"};
@@ -210,6 +217,7 @@ static void build_video_core(SvHost *h, SvPage *p, int full) {
   int k;
   build_canvas_rows(h, p);   /* ADR 0419 */
   build_players_row(h, p);   /* ADR 0420 */
+  build_net_row(h, p);       /* ADR 0421 */
   /* the picture and the window first, the CRT effect and its strengths after (a section of their own on the full page) */
   add_toggle(p, I_FULLSCREEN, "Fullscreen", v->fullscreen, "Borderless desktop fullscreen; no display mode change. F11 also toggles.");
   add_choice(p, I_SCALE, "Scaling", (int)v->scale, 2, scale, "Fit uses any size; Integer keeps whole-number pixel multiples when they fit.");
@@ -1049,6 +1057,7 @@ void sv_pages_apply(SvHost *h, SvMenuEvent ev) {
     case I_FPS: v->show_fps = ev.value; break;
     case I_PERF: v->perf_overlay = ev.value; break;
     case I_OTHER_PLAYER: v->other_player = ev.value; break;
+    case I_NET_INFO: v->net_info = ev.value; break;
     case I_CANVAS: v->canvas = ev.value; h->canvas_broken = 0; sv_pages_rebuild(h); break;   /* ADR 0419 */
     case I_CANVAS_PRESET: sv_canvas_preset_apply(v, (SvCanvasPreset)ev.value); h->canvas_broken = 0; sv_pages_rebuild(h); break;
     case I_CANVAS_SHADOWS: v->canvas_shadows = ev.value; sv_pages_rebuild(h); break;

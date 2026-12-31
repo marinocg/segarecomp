@@ -177,6 +177,9 @@ void sv_host_set_second(SvHost *host, const uint8_t *rgb24, int w, int hgt, int 
 void sv_host_offer_players(SvHost *host);
 /* Online the two pictures are at two computers (the menu's words). */
 void sv_host_set_online(SvHost *host, int online);
+/* ADR 0421: the connection to the other player: `read` is asked for the figures (sv_rollback.h) whenever the window is drawn, and the menu offers how much of them is shown. NULL removes it. */
+struct SvNetplayInfo;
+void sv_host_set_net_info(SvHost *host, void (*read)(void *ctx, struct SvNetplayInfo *out), void *ctx);
 const SvSettings *sv_host_settings(const SvHost *host);
 /* SEG-153-T085 (ADR 0355): rumbles the gamepad assigned to `player` (0 or 1): low/high-frequency motor strengths 0..65535 for duration_ms (0 stops). Presentation-only: nothing
  * happens when the player switched rumble off (settings.rumble), no pad is assigned or the pad cannot rumble. Returns 1 when a pad accepted the request. */

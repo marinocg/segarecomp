@@ -9,7 +9,16 @@ button of the other player arrives late. A mod has to do nothing for it, as long
 2. **The game depends on the machine, the controllers and the mod's state only**: no clock, no random numbers of the computer. Take chance from the game's own memory.
 3. **`render` only describes.** It runs a different number of times on the two computers. Nothing it changes may be read by another phase.
 
-A mistake shows after a second at most: both computers compare the machine and the mod's state every 60 frames and end the session when they differ. Try it on one computer, with two copies of the program:
+A mistake shows after a second at most: both computers compare the machine and the mod's state every 60 frames and end the session when they differ. **Find it before, alone**: this runs every frame twice, and a rule that
+does not come out the same is counted as `different` at the end:
+
+```sh
+SEGARECOMP_NET_REHEARSE=4 ./game
+```
+
+`NETPLAY_REHEARSAL {"depth":4,"frames":1647,"frames_again":6576,"different":0,"first_different":0}`
+
+Then try it on one computer, with two copies of the program, or let [`tools/netplay_perf.py`](../testing/performance-profiling.md#online-play) do both and measure the time:
 
 ```sh
 SEGARECOMP_NET_HOST=0 ./game

@@ -70,6 +70,7 @@ typedef struct SvNetplayMachine {
   int (*pack)(void *ctx, uint8_t *data, uint32_t size);
   int (*unpack)(void *ctx, const uint8_t *data, uint32_t size);
   void (*digest)(void *ctx, const uint8_t *data, size_t size, uint8_t out[32]);   /* SHA-256 */
+  uint64_t (*checksum)(void *ctx, const uint8_t *data, size_t size);   /* what both sides compare; NULL = sv_netplay_checksum */
 } SvNetplayMachine;
 
 typedef enum SvNetplayPhase {
@@ -118,7 +119,47 @@ typedef struct SvNetplayStats {
   uint64_t waits;            /* steps that had to wait */
   uint64_t checks;           /* comparisons that agreed */
   uint32_t sessions;         /* times a session began */
+  /* ADR 0421 */
+  uint64_t wait_ms;          /* time spent waiting for the other side's controllers, pauses left out */
+  uint64_t depth[SV_NETPLAY_ROLLBACK_MAX + 1U];   /* rollbacks by the number of frames run again (index 1 ..) */
+  uint64_t saves_spared;     /* frames whose state could never be needed again */
+  uint64_t sent, sent_bytes, received, received_bytes;   /* datagrams to and from the peer while both play, the handover of the state not among them */
+  uint64_t missing;          /* numbered datagrams that never came */
+  uint64_t late;             /* came after a newer one */
+  uint64_t ping_count, ping_sum_ms;
+  uint32_t ping_max_ms;
+  uint32_t handover_ms, handover_bytes;   /* the latest transfer of a whole state */
 } SvNetplayStats;
+
+/* What one second brought (the newest of them is still being filled). */
+#define SV_NETPLAY_SECONDS 5U
+typedef struct SvNetplaySecond {
+  uint32_t frames, rollbacks, frames_again, deepest, ahead_sum, ahead_max, wait_ms;
+  uint32_t sent, sent_bytes, received, received_bytes, expected, arrived;
+} SvNetplaySecond;
+
+typedef enum SvNetplayQuality { SV_NETPLAY_QUALITY_NONE = 0, SV_NETPLAY_QUALITY_POOR, SV_NETPLAY_QUALITY_FAIR, SV_NETPLAY_QUALITY_GOOD } SvNetplayQuality;
+#define SV_NETPLAY_UNKNOWN 0xFFFFFFFFU
+#define SV_NETPLAY_GRAPH 120U
+/* The connection as a player may want to see it, from the last few seconds. */
+typedef struct SvNetplayInfo {
+  int running;                       /* two play; otherwise nothing below means anything */
+  SvNetplayQuality quality;
+  uint32_t local, delay;
+  uint32_t ping_ms, jitter_ms;       /* there and back, and how much that varies; ping SV_NETPLAY_UNKNOWN = not measured yet */
+  uint32_t loss_in, loss_out;        /* thousandths of the datagrams that never came here / there; SV_NETPLAY_UNKNOWN */
+  uint32_t silence_ms;               /* since the other side was last heard */
+  uint32_t ahead_q4, ahead_max;      /* frames run on a guess: sixteenths on average, and the most */
+  uint32_t rollbacks_q4, again_q4;   /* a second, in sixteenths */
+  uint32_t deepest;
+  uint32_t wait_permille;            /* of the time */
+  uint32_t delay_needed;             /* the delay with which nearly nothing would have to be guessed */
+  uint32_t sent, sent_bytes, received, received_bytes;   /* a second */
+  int32_t lead_q4;                   /* how much further this side is than the other, sixteenths of a frame */
+  uint64_t checks;
+  uint8_t depth[SV_NETPLAY_GRAPH];   /* frames run again before each of the newest frames, oldest first */
+  uint32_t depths;
+} SvNetplayInfo;
 
 typedef struct SvNetplaySaved { uint64_t frame; uint8_t *data; uint32_t size; } SvNetplaySaved;
 typedef struct SvNetplayCheck { uint64_t frame; uint8_t hash[8]; } SvNetplayCheck;
@@ -156,6 +197,19 @@ typedef struct SvNetplay {
   uint32_t peer_clock, rtt_ms;
   int32_t peer_lead_q4;              /* the other side's own estimate, sixteenths of a frame */
   int32_t lead_q10;                  /* 1024ths of a frame, smoothed: how much further this side really is */
+  /* ---- figures (ADR 0421) ---- */
+  SvNetplaySecond recent[SV_NETPLAY_SECONDS];
+  uint32_t second;                   /* index of the newest */
+  uint32_t seconds;                  /* finished ones in the ring */
+  uint64_t second_at, wait_at;       /* wait_at 0 = not waiting */
+  uint32_t trip_ms, jitter_q4;
+  uint16_t sequence, peer_sequence;
+  int have_sequence, have_trip;
+  uint64_t arrived;                  /* bit k: number peer_sequence - k has come */
+  uint32_t peer_loss;                /* what the other side says about ours */
+  uint8_t depths[SV_NETPLAY_GRAPH];
+  uint64_t depths_total;
+  uint32_t pending_depth;
 } SvNetplay;
 
 /* Starts to listen or to call. 0 = ok (-1: no random numbers or a bad configuration). */
@@ -172,6 +226,23 @@ void sv_netplay_set_paused(SvNetplay *np, int paused);
 uint64_t sv_netplay_silence_ms(const SvNetplay *np);
 /* The time to add to this picture so that the two computers stay together, in millionths of a frame (0 when this one is not ahead). */
 uint32_t sv_netplay_hold_back(const SvNetplay *np);
+void sv_netplay_info(const SvNetplay *np, SvNetplayInfo *out);
+/* Finds machines that went apart: quick, the same on every computer, and nothing a secret could rest on. */
+uint64_t sv_netplay_checksum(const uint8_t *data, size_t size);
+
+/* ---- rehearsal (ADR 0421): one computer, no line: every frame is put back `depth` frames and run again, as the worst connection would have it, and must arrive at the very same state ---- */
+typedef struct SvNetplayRehearsal {
+  SvNetplayMachine machine;
+  uint32_t depth;                    /* 1 .. SV_NETPLAY_ROLLBACK_MAX; 0 = off */
+  uint16_t pad[SV_NETPLAY_SAVED][SV_NETPLAY_PLAYERS];
+  SvNetplaySaved saved[SV_NETPLAY_SAVED];
+  uint64_t frames, frames_again;
+  uint64_t different, first_different;   /* frames that came out otherwise the second time, and the first of them */
+} SvNetplayRehearsal;
+/* One new frame, and the `depth` newest once more. 0 = ok (also when they differed: see `different`), -1 = the machine could not be run, saved or loaded. */
+int sv_netplay_rehearse(SvNetplayRehearsal *r, const uint16_t pad[SV_NETPLAY_PLAYERS]);
+/* The machine was put elsewhere (or the rehearsal is over): the saved states mean nothing any more. */
+void sv_netplay_rehearse_forget(SvNetplayRehearsal *r);
 
 #ifdef __cplusplus
 }

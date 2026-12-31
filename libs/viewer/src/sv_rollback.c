@@ -5,12 +5,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* ---- packets: a header of 16 bytes (magic, protocol, type, two zero bytes, token), then the body. Little-endian. ---- */
+/* ---- packets: a header of 16 bytes (magic, protocol, type, a running number in T_INPUT and zero elsewhere, token), then the body. Little-endian. ---- */
 enum { HEADER = 16 };
 enum { T_HELLO = 1, T_WELCOME, T_REFUSE, T_ACCEPT, T_STATE, T_STATE_ACK, T_READY, T_INPUT, T_BYE };
 enum { REFUSE_GAME = 1, REFUSE_PROTOCOL, REFUSE_CODE, REFUSE_BUSY };
-enum { INPUT_FIXED = 8 + 8 + 8 + 1 + 1 + 2 + 4 + 4 + 2 + 8 + 8, FLAG_PAUSED = 1 };
+enum { INPUT_FIXED = 8 + 8 + 8 + 1 + 1 + 2 + 4 + 4 + 2 + 8 + 8 + 1, FLAG_PAUSED = 1 };
 #define RESEND_MS 100U
+#define WAIT_RESEND_MS 20U   /* longer than a frame: one that is played sends its own */
+#define LOSS_UNKNOWN 255U
 #define CHUNK_RESEND_MS 150U
 #define CHUNK_WINDOW 64U
 #define CHUNKS_PER_POLL 12U
@@ -35,8 +37,86 @@ static uint8_t *packet(uint8_t *out, uint8_t type, const uint8_t token[8]) {
 }
 
 static void send_packet(SvNetplay *np, const uint8_t *data, size_t size) {
+  SvNetplaySecond *s = &np->recent[np->second];
   np->link.send(np->link.ctx, data, size, 0);
   np->last_sent = now(np);
+  if (np->phase == SV_NETPLAY_RUNNING) { ++np->stats.sent; np->stats.sent_bytes += size; }
+  ++s->sent; s->sent_bytes += (uint32_t)size;
+}
+
+/* ---- figures ---- */
+static void next_second(SvNetplay *np, uint64_t t) {
+  unsigned guard;
+  if (np->second_at == 0U || t - np->second_at >= 1000U * SV_NETPLAY_SECONDS) {   /* the first, or a long silence: nothing older says anything */
+    memset(np->recent, 0, sizeof np->recent);
+    np->second = np->seconds = 0U;
+    np->second_at = t;
+    return;
+  }
+  for (guard = 0U; guard < SV_NETPLAY_SECONDS && t - np->second_at >= 1000U; ++guard) {
+    np->second = (np->second + 1U) % SV_NETPLAY_SECONDS;
+    if (np->seconds < SV_NETPLAY_SECONDS - 1U) ++np->seconds;
+    memset(&np->recent[np->second], 0, sizeof np->recent[0]);
+    np->second_at += 1000U;
+  }
+}
+/* The finished seconds together, or the one that is being filled while there is no other. */
+static uint32_t add_seconds(const SvNetplay *np, SvNetplaySecond *sum) {
+  uint32_t i;
+  memset(sum, 0, sizeof *sum);
+  if (np->seconds == 0U) { *sum = np->recent[np->second]; return 1U; }
+  for (i = 1U; i <= np->seconds; ++i) {
+    const SvNetplaySecond *s = &np->recent[(np->second + SV_NETPLAY_SECONDS - i) % SV_NETPLAY_SECONDS];
+    sum->frames += s->frames; sum->rollbacks += s->rollbacks; sum->frames_again += s->frames_again; sum->ahead_sum += s->ahead_sum; sum->wait_ms += s->wait_ms;
+    sum->sent += s->sent; sum->sent_bytes += s->sent_bytes; sum->received += s->received; sum->received_bytes += s->received_bytes; sum->expected += s->expected; sum->arrived += s->arrived;
+    if (s->deepest > sum->deepest) sum->deepest = s->deepest;
+    if (s->ahead_max > sum->ahead_max) sum->ahead_max = s->ahead_max;
+  }
+  return np->seconds;
+}
+static uint32_t loss_of(const SvNetplaySecond *sum) {   /* thousandths; one that came a second late can make more arrive than were due */
+  if (sum->expected < 20U) return SV_NETPLAY_UNKNOWN;
+  return sum->arrived >= sum->expected ? 0U : (uint32_t)((uint64_t)(sum->expected - sum->arrived) * 1000U / sum->expected);
+}
+/* The running number of a datagram: what is missing before it, or that it is late or a copy. */
+static void count_arrival(SvNetplay *np, uint16_t sequence) {
+  SvNetplaySecond *s = &np->recent[np->second];
+  const uint16_t step = (uint16_t)(sequence - np->peer_sequence);
+  if (!np->have_sequence) { np->have_sequence = 1; np->peer_sequence = sequence; np->arrived = 1U; ++s->expected; ++s->arrived; return; }
+  if (step == 0U) return;
+  if (step < 0x8000U) {
+    np->arrived = step >= 64U ? 1U : (np->arrived << step) | 1U;
+    np->peer_sequence = sequence;
+    np->stats.missing += step - 1U;
+    s->expected += step;
+    ++s->arrived;
+  } else {
+    const uint16_t back = (uint16_t)(np->peer_sequence - sequence);
+    if (back < 64U && (np->arrived >> back & 1U) == 0U) {
+      np->arrived |= UINT64_C(1) << back;
+      if (np->stats.missing != 0U) --np->stats.missing;
+      ++np->stats.late;
+      ++s->arrived;
+    }
+  }
+}
+static void count_wait(SvNetplay *np, int waiting) {
+  const uint64_t t = now(np);
+  if (np->wait_at != 0U && !np->paused && !np->peer_paused) { np->stats.wait_ms += t - np->wait_at; np->recent[np->second].wait_ms += (uint32_t)(t - np->wait_at); }
+  np->wait_at = waiting ? t : 0U;
+}
+
+uint64_t sv_netplay_checksum(const uint8_t *data, size_t size) {   /* four lanes of multiply and rotate over 64-bit words, then everything folded into one */
+  static const uint64_t a = UINT64_C(0x9E3779B185EBCA87), b = UINT64_C(0xC2B2AE3D27D4EB4F);
+  uint64_t lane[4] = {a + b, b, 0U, a}, h = (uint64_t)size * a;
+  size_t i = 0U;
+  unsigned k;
+  for (; size - i >= 32U; i += 32U)
+    for (k = 0U; k < 4U; ++k) { const uint64_t x = lane[k] + get64(data + i + 8U * k) * b; lane[k] = (x << 31 | x >> 33) * a; }
+  for (k = 0U; k < 4U; ++k) { h = (h ^ lane[k]) * a; h ^= h >> 29; }
+  for (; i < size; ++i) { h = (h ^ data[i]) * a; h ^= h >> 32; }
+  h = (h ^ h >> 33) * b;
+  return h ^ h >> 29;
 }
 
 static void refuse(SvNetplay *np, const uint8_t token[8], uint8_t reason) {
@@ -76,6 +156,15 @@ static int save_now(SvNetplay *np) {
   s->data = NULL;
   s->frame = np->current;
   return np->machine.save(np->machine.ctx, &s->data, &s->size);
+}
+/* The state a frame leaves behind is needed to put the machine back to it, which only happens from a frame whose controllers were guessed: nothing older than the newest known ones. And the
+ * frames both sides compare. On a line that is quicker than the delay hardly any state is saved. */
+static int save_if_needed(SvNetplay *np) {
+  SvNetplaySaved *s = &np->saved[np->current % SV_NETPLAY_SAVED];
+  if (np->current >= np->remote_have || np->current % SV_NETPLAY_CHECK_INTERVAL == 0U) return save_now(np);
+  s->frame = UINT64_MAX;   /* what stood there is from before this frame was corrected */
+  ++np->stats.saves_spared;
+  return 0;
 }
 static const SvNetplaySaved *saved_at(const SvNetplay *np, uint64_t frame) {
   const SvNetplaySaved *s = &np->saved[frame % SV_NETPLAY_SAVED];
@@ -139,6 +228,12 @@ static int begin_running(SvNetplay *np) {
   np->peer_lead_q4 = np->lead_q10 = 0;
   np->peer_paused = 0;
   np->last_end = SV_NETPLAY_END_NONE;
+  np->second_at = np->wait_at = np->depths_total = 0U;
+  np->trip_ms = np->jitter_q4 = 0U;
+  np->sequence = 0U;
+  np->have_sequence = np->have_trip = 0;
+  np->peer_loss = LOSS_UNKNOWN;
+  next_second(np, now(np));
   drop_saved(np);
   if (save_now(np) != 0) { end_session(np, SV_NETPLAY_END_STATE, 1); return -1; }
   ++np->stats.sessions;
@@ -254,6 +349,15 @@ static void send_inputs(SvNetplay *np) {
   put16(b + 36, (uint16_t)held);
   put64(b + 38, check->frame);
   memcpy(b + 46, check->hash, 8U);
+  {
+    SvNetplaySecond sum;
+    uint32_t loss;
+    (void)add_seconds(np, &sum);
+    loss = loss_of(&sum);
+    b[54] = (uint8_t)(loss == SV_NETPLAY_UNKNOWN ? LOSS_UNKNOWN : (loss + 9U) / 10U);
+  }
+  ++np->sequence;
+  put16(out + 6, np->sequence);
   for (i = 0U; i < count; ++i) put16(b + INPUT_FIXED + 2U * i, np->local_in[RING(first + i)]);
   send_packet(np, out, HEADER + INPUT_FIXED + 2U * (size_t)count);
 }
@@ -290,6 +394,7 @@ static void host_receives(SvNetplay *np, uint8_t type, const uint8_t *token, con
     np->chunk_first = 0U;
     memset(np->chunk_sent, 0, sizeof np->chunk_sent);
     memset(np->chunk_have, 0, sizeof np->chunk_have);
+    np->stats.handover_bytes = np->state_size;
     enter(np, SV_NETPLAY_SENDING);
     return;
   }
@@ -306,6 +411,7 @@ static void host_receives(SvNetplay *np, uint8_t type, const uint8_t *token, con
   } else if (type == T_READY && n == 8U) {
     if (get64(b) != np->machine.frame(np->machine.ctx)) { end_session(np, SV_NETPLAY_END_STATE, 1); return; }
     drop_state(np);
+    np->stats.handover_ms = (uint32_t)(now(np) - np->phase_since);
     (void)begin_running(np);
   }
 }
@@ -325,6 +431,7 @@ static void receive_chunk(SvNetplay *np, const uint8_t *b, size_t n) {
     np->chunk_first = 0U;
     np->delay = delay;
     memset(np->chunk_have, 0, sizeof np->chunk_have);
+    np->stats.handover_bytes = total;
     enter(np, SV_NETPLAY_RECEIVING);
   }
   if (np->state == NULL || total != np->state_size || delay != np->delay) return;
@@ -334,6 +441,7 @@ static void receive_chunk(SvNetplay *np, const uint8_t *b, size_t n) {
   if (np->chunk_first < np->chunks) return;
   if (np->machine.unpack(np->machine.ctx, np->state, np->state_size) != 0) { end_session(np, SV_NETPLAY_END_STATE, 1); return; }
   drop_state(np);
+  np->stats.handover_ms = (uint32_t)(now(np) - np->phase_since);
   if (begin_running(np) == 0) send_ready(np);
 }
 
@@ -358,7 +466,7 @@ static void joiner_receives(SvNetplay *np, uint8_t type, const uint8_t *token, c
 
 static void apart(SvNetplay *np) { end_session(np, SV_NETPLAY_END_APART, 1); }
 
-static void receive_inputs(SvNetplay *np, const uint8_t *b, size_t n) {
+static void receive_inputs(SvNetplay *np, uint16_t sequence, const uint8_t *b, size_t n) {
   const uint64_t ack = get64(b), current = get64(b + 8), first = get64(b + 16);
   const uint32_t count = b[24], clock = get32(b + 28), echo = get32(b + 32), held = get16(b + 36);
   const uint64_t t = now(np), check = get64(b + 38);
@@ -366,6 +474,7 @@ static void receive_inputs(SvNetplay *np, const uint8_t *b, size_t n) {
   if (n != INPUT_FIXED + 2U * (size_t)count || count > SV_NETPLAY_UNACKED_MAX) return;
   np->last_heard = t;
   np->heard_inputs = 1;
+  count_arrival(np, sequence);
   if (ack > np->peer_have && ack <= np->local_have) np->peer_have = ack;
   for (i = 0U; i < count; ++i) {
     const uint64_t frame = first + i;
@@ -384,9 +493,19 @@ static void receive_inputs(SvNetplay *np, const uint8_t *b, size_t n) {
     np->peer_lead_q4 = (int16_t)get16(b + 26);
     if (np->peer_lead_q4 > 160) np->peer_lead_q4 = 160;
     if (np->peer_lead_q4 < -160) np->peer_lead_q4 = -160;
+    np->peer_loss = b[54] > 100U ? LOSS_UNKNOWN : b[54];
     if (echo != 0U) {
       const uint32_t trip = (uint32_t)t - echo;
-      if (trip >= held && trip - held < 5000U) np->rtt_ms = np->rtt_ms == 0U ? trip - held : (np->rtt_ms * 7U + (trip - held)) / 8U;
+      if (trip >= held && trip - held < 5000U) {
+        const uint32_t ping = trip - held, moved = ping > np->trip_ms ? ping - np->trip_ms : np->trip_ms - ping;
+        np->rtt_ms = !np->have_trip ? ping : (np->rtt_ms * 7U + ping) / 8U;
+        if (np->have_trip) np->jitter_q4 += moved - (np->jitter_q4 + 8U) / 16U;   /* as in RFC 3550: a sixteenth of the way to each new difference */
+        np->trip_ms = ping;
+        np->have_trip = 1;
+        ++np->stats.ping_count;
+        np->stats.ping_sum_ms += ping;
+        if (ping > np->stats.ping_max_ms) np->stats.ping_max_ms = ping;
+      }
     }
   }
   if (check > np->base && check % SV_NETPLAY_CHECK_INTERVAL == 0U) {
@@ -414,7 +533,7 @@ static void receive(SvNetplay *np, const uint8_t *data, size_t size, int from_pe
   }
   if (from_peer && memcmp(token, np->token, 8U) == 0) {
     if (type == T_BYE && n == 0U && (np->phase == SV_NETPLAY_RUNNING || np->phase == SV_NETPLAY_SENDING || np->phase == SV_NETPLAY_RECEIVING)) { end_session(np, SV_NETPLAY_END_LEFT, 0); return; }
-    if (type == T_INPUT && n >= INPUT_FIXED && np->phase == SV_NETPLAY_RUNNING) { receive_inputs(np, b, n); return; }
+    if (type == T_INPUT && n >= INPUT_FIXED && np->phase == SV_NETPLAY_RUNNING) { receive_inputs(np, get16(data + 6), b, n); return; }
     if (type == T_READY && np->phase == SV_NETPLAY_RUNNING) { np->last_heard = now(np); return; }
   }
   if (np->config.host) host_receives(np, type, token, b, n, from_peer);
@@ -427,9 +546,14 @@ void sv_netplay_poll(SvNetplay *np) {
   size_t size;
   uint64_t t;
   if (np->phase == SV_NETPLAY_ENDED) return;
+  next_second(np, now(np));
   had_state = np->phase == SV_NETPLAY_RECEIVING;
   while (budget-- > 0 && np->phase != SV_NETPLAY_ENDED && (size = np->link.receive(np->link.ctx, data, sizeof data, &from_peer)) != 0U) {
     if (size < HEADER || size > SV_NETPLAY_PACKET_MAX || memcmp(data, "SGNP", 4U) != 0) continue;
+    if (from_peer) {
+      if (np->phase == SV_NETPLAY_RUNNING) { ++np->stats.received; np->stats.received_bytes += size; }
+      ++np->recent[np->second].received; np->recent[np->second].received_bytes += (uint32_t)size;
+    }
     receive(np, data, size, from_peer);
   }
   t = now(np);
@@ -453,7 +577,7 @@ void sv_netplay_poll(SvNetplay *np) {
     case SV_NETPLAY_RUNNING:
       if (t - np->last_heard > SV_NETPLAY_TIMEOUT_MS) { end_session(np, SV_NETPLAY_END_LOST, 1); return; }
       if (np->local == 1U && !np->heard_inputs) { if (t - np->last_sent >= RESEND_MS) send_ready(np); return; }
-      if (t - np->last_sent >= (np->paused || np->peer_paused ? RESEND_MS : 15U)) send_inputs(np);   /* while nothing is run (a wait, a pause) */
+      if (t - np->last_sent >= (np->paused || np->peer_paused ? RESEND_MS : WAIT_RESEND_MS)) send_inputs(np);   /* while nothing is run (a wait, a pause) */
       return;
   }
 }
@@ -477,10 +601,10 @@ static int compare(SvNetplay *np) {
   for (; frame <= final; frame += SV_NETPLAY_CHECK_INTERVAL) {
     const SvNetplaySaved *s = saved_at(np, frame);
     const size_t slot = (size_t)(frame / SV_NETPLAY_CHECK_INTERVAL) % SV_NETPLAY_CHECKS;
-    uint8_t digest[32];
+    uint8_t digest[8];
     np->checked = frame;
     if (s == NULL) continue;
-    np->machine.digest(np->machine.ctx, s->data, s->size, digest);
+    put64(digest, np->machine.checksum != NULL ? np->machine.checksum(np->machine.ctx, s->data, s->size) : sv_netplay_checksum(s->data, s->size));
     np->own_check[slot].frame = frame;
     memcpy(np->own_check[slot].hash, digest, 8U);
     if (np->peer_check[slot].frame == frame) {
@@ -493,6 +617,8 @@ static int compare(SvNetplay *np) {
 
 SvNetplayStep sv_netplay_step(SvNetplay *np, uint16_t pad) {
   uint64_t next;
+  uint32_t again = 0U, ahead;
+  SvNetplaySecond *second = &np->recent[np->second];
   if (np->phase != SV_NETPLAY_RUNNING) return SV_NETPLAY_STEP_OVER;
   if (np->first_wrong != 0U) {
     const uint64_t newest = np->current, from = np->first_wrong;
@@ -504,25 +630,40 @@ SvNetplayStep sv_netplay_step(SvNetplay *np, uint16_t pad) {
     np->first_wrong = 0U;
     for (f = from; f <= newest; ++f) {
       if (run_frame(np, f, SV_NETPLAY_RUN_AGAIN) != 0) { end_session(np, SV_NETPLAY_END_STOPPED, 1); return SV_NETPLAY_STEP_OVER; }
-      if (save_now(np) != 0) { end_session(np, SV_NETPLAY_END_STATE, 1); return SV_NETPLAY_STEP_OVER; }
+      if (save_if_needed(np) != 0) { end_session(np, SV_NETPLAY_END_STATE, 1); return SV_NETPLAY_STEP_OVER; }
     }
+    again = depth;
     ++np->stats.rollbacks;
     np->stats.frames_again += depth;
+    ++np->stats.depth[depth <= SV_NETPLAY_ROLLBACK_MAX ? depth : SV_NETPLAY_ROLLBACK_MAX];
+    ++second->rollbacks;
+    second->frames_again += depth;
+    if (depth > second->deepest) second->deepest = depth;
     if (depth > np->stats.deepest) np->stats.deepest = depth;
   }
   if (compare(np) != 0) { apart(np); return SV_NETPLAY_STEP_OVER; }
   next = np->current + 1U;
   if ((np->local == 1U && !np->heard_inputs) || next > np->remote_have + SV_NETPLAY_ROLLBACK_MAX || next + np->delay > np->peer_have + SV_NETPLAY_UNACKED_MAX) {
     ++np->stats.waits;
+    count_wait(np, 1);
+    if (again != 0U) np->pending_depth = again;   /* shown with the frame that follows */
     return SV_NETPLAY_STEP_WAIT;
   }
   np->local_have = next + np->delay;
   np->local_in[RING(np->local_have)] = (uint16_t)(pad & np->config.pad_mask);
-  if (run_frame(np, next, 0U) != 0) { end_session(np, SV_NETPLAY_END_STOPPED, 1); return SV_NETPLAY_STEP_OVER; }
-  if (save_now(np) != 0) { end_session(np, SV_NETPLAY_END_STATE, 1); return SV_NETPLAY_STEP_OVER; }
-  ++np->stats.frames;
+  count_wait(np, 0);
   np->lead_q10 += ((lead_now(np) - np->peer_lead_q4) * 32 - np->lead_q10) / 32;   /* towards half the difference of the two views: what the delay of the line adds to both cancels out */
-  send_inputs(np);
+  send_inputs(np);   /* before the frame is run: the button leaves as much earlier as the frame takes */
+  if (run_frame(np, next, 0U) != 0) { end_session(np, SV_NETPLAY_END_STOPPED, 1); return SV_NETPLAY_STEP_OVER; }
+  if (save_if_needed(np) != 0) { end_session(np, SV_NETPLAY_END_STATE, 1); return SV_NETPLAY_STEP_OVER; }
+  ++np->stats.frames;
+  ahead = next > np->remote_have ? (uint32_t)(next - np->remote_have) : 0U;
+  ++second->frames;
+  second->ahead_sum += ahead;
+  if (ahead > second->ahead_max) second->ahead_max = ahead;
+  if (again == 0U) again = np->pending_depth;
+  np->pending_depth = 0U;
+  np->depths[np->depths_total++ % SV_NETPLAY_GRAPH] = (uint8_t)again;
   return SV_NETPLAY_STEP_NEW;
 }
 
@@ -537,4 +678,89 @@ uint64_t sv_netplay_silence_ms(const SvNetplay *np) { return now(np) - np->last_
 uint32_t sv_netplay_hold_back(const SvNetplay *np) {
   if (np->phase != SV_NETPLAY_RUNNING || np->lead_q10 <= 512) return 0U;   /* half a frame is noise */
   return np->lead_q10 >= 3072 ? 200000U : (uint32_t)np->lead_q10 * 16U;
+}
+
+void sv_netplay_info(const SvNetplay *np, SvNetplayInfo *out) {
+  SvNetplaySecond sum;
+  uint64_t silence;
+  uint32_t seconds, i;
+  memset(out, 0, sizeof *out);
+  out->ping_ms = out->loss_in = out->loss_out = SV_NETPLAY_UNKNOWN;
+  if (np->phase != SV_NETPLAY_RUNNING) return;
+  seconds = add_seconds(np, &sum);
+  silence = sv_netplay_silence_ms(np);
+  out->running = 1;
+  out->local = np->local;
+  out->delay = np->delay;
+  if (np->have_trip) out->ping_ms = np->rtt_ms;
+  out->jitter_ms = (np->jitter_q4 + 8U) / 16U;
+  out->loss_in = loss_of(&sum);
+  if (np->peer_loss != LOSS_UNKNOWN) out->loss_out = np->peer_loss * 10U;
+  out->silence_ms = silence > 999999U ? 999999U : (uint32_t)silence;
+  out->ahead_q4 = sum.frames != 0U ? sum.ahead_sum * 16U / sum.frames : 0U;
+  out->ahead_max = sum.ahead_max;
+  out->rollbacks_q4 = sum.rollbacks * 16U / seconds;
+  out->again_q4 = sum.frames_again * 16U / seconds;
+  out->deepest = sum.deepest;
+  out->wait_permille = sum.wait_ms / seconds > 1000U ? 1000U : sum.wait_ms / seconds;
+  out->delay_needed = np->delay + (out->ahead_q4 + 15U) / 16U;
+  if (out->delay_needed > SV_NETPLAY_DELAY_MAX) out->delay_needed = SV_NETPLAY_DELAY_MAX;
+  out->sent = sum.sent / seconds; out->sent_bytes = sum.sent_bytes / seconds;
+  out->received = sum.received / seconds; out->received_bytes = sum.received_bytes / seconds;
+  out->lead_q4 = np->lead_q10 / 64;
+  out->checks = np->stats.checks;
+  out->depths = np->depths_total < SV_NETPLAY_GRAPH ? (uint32_t)np->depths_total : SV_NETPLAY_GRAPH;
+  for (i = 0U; i < out->depths; ++i) out->depth[i] = np->depths[(np->depths_total - out->depths + i) % SV_NETPLAY_GRAPH];
+  /* What the player notices: pictures that jump (many frames guessed) and a game that stands still. */
+  if (silence >= SV_NETPLAY_SILENCE_MS) out->quality = SV_NETPLAY_QUALITY_POOR;
+  else if (np->paused || np->peer_paused) out->quality = SV_NETPLAY_QUALITY_NONE;
+  else if (sum.frames == 0U) out->quality = SV_NETPLAY_QUALITY_NONE;
+  else if (out->ahead_q4 > 6U * 16U || out->wait_permille > 50U) out->quality = SV_NETPLAY_QUALITY_POOR;
+  else if (out->ahead_q4 > 3U * 16U || out->wait_permille > 10U || (out->loss_in != SV_NETPLAY_UNKNOWN && out->loss_in >= 50U)) out->quality = SV_NETPLAY_QUALITY_FAIR;
+  else out->quality = SV_NETPLAY_QUALITY_GOOD;
+}
+
+/* ---- rehearsal ---- */
+void sv_netplay_rehearse_forget(SvNetplayRehearsal *r) {
+  unsigned i;
+  for (i = 0U; i < SV_NETPLAY_SAVED; ++i) {
+    if (r->saved[i].data != NULL) r->machine.release(r->machine.ctx, r->saved[i].data);
+    r->saved[i].data = NULL;
+  }
+}
+static int rehearse_save(SvNetplayRehearsal *r, uint64_t frame) {
+  SvNetplaySaved *s = &r->saved[frame % SV_NETPLAY_SAVED];
+  if (s->data != NULL) r->machine.release(r->machine.ctx, s->data);
+  s->data = NULL;
+  s->frame = frame;
+  return r->machine.save(r->machine.ctx, &s->data, &s->size);
+}
+int sv_netplay_rehearse(SvNetplayRehearsal *r, const uint16_t pad[SV_NETPLAY_PLAYERS]) {
+  void *const m = r->machine.ctx;
+  const uint64_t from = r->machine.frame(m), to = from + 1U;
+  const uint32_t depth = r->depth > SV_NETPLAY_ROLLBACK_MAX ? SV_NETPLAY_ROLLBACK_MAX : r->depth;
+  const SvNetplaySaved *start = &r->saved[from % SV_NETPLAY_SAVED];
+  SvNetplaySaved first;
+  uint64_t f;
+  int rc = 0;
+  if ((start->data == NULL || start->frame != from) && rehearse_save(r, from) != 0) return -1;
+  memcpy(r->pad[to % SV_NETPLAY_SAVED], pad, sizeof r->pad[0]);
+  if (r->machine.run(m, pad, 0U) != 0 || r->machine.frame(m) != to || rehearse_save(r, to) != 0) return -1;
+  ++r->frames;
+  if (depth == 0U || to < depth) return 0;
+  start = &r->saved[(to - depth) % SV_NETPLAY_SAVED];
+  if (start->data == NULL || start->frame != to - depth) return 0;   /* not that many frames yet */
+  first = r->saved[to % SV_NETPLAY_SAVED];
+  r->saved[to % SV_NETPLAY_SAVED].data = NULL;
+  if (r->machine.load(m, start->data, start->size) != 0) rc = -1;
+  for (f = to - depth + 1U; rc == 0 && f <= to; ++f) {
+    if (r->machine.run(m, r->pad[f % SV_NETPLAY_SAVED], SV_NETPLAY_RUN_AGAIN) != 0 || r->machine.frame(m) != f || rehearse_save(r, f) != 0) rc = -1;
+    else ++r->frames_again;
+  }
+  if (rc == 0) {
+    const SvNetplaySaved *second = &r->saved[to % SV_NETPLAY_SAVED];
+    if (first.size != second->size || memcmp(first.data, second->data, first.size) != 0) { if (r->different++ == 0U) r->first_different = to; }
+  }
+  r->machine.release(m, first.data);
+  return rc;
 }

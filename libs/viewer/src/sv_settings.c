@@ -1,4 +1,5 @@
 #include "sv_settings.h"
+#include "sv_net_text.h"
 #include "sv_players.h"
 
 #include <stdio.h>
@@ -39,6 +40,7 @@ void sv_video_defaults(SvVideoSettings *v) {
   v->scale = SV_SCALE_FIT;
   v->aspect = SV_ASPECT_ORIGINAL;
   v->preset = SV_CRT_PIXEL_PERFECT;
+  v->net_info = SV_NET_INFO_SIMPLE;
   v->brightness = 100;
   v->widescreen_width = SV_WS_WIDTH_DEFAULT;
   v->stereo_depth = SV_STEREO_DEPTH_DEFAULT;
@@ -154,6 +156,7 @@ void sv_settings_sanitize(SvSettings *s) {
   v->mesh_blend = v->mesh_blend != 0;
   v->smooth_fades = v->smooth_fades != 0;
   v->canvas = v->canvas != 0;
+  v->net_info = clampi(v->net_info, SV_NET_INFO_OFF, SV_NET_INFO_COUNT - 1);
   v->other_player = clampi(v->other_player, SV_OTHER_AUTO, SV_OTHER_COUNT - 1);
   v->canvas_shadows = clampi(v->canvas_shadows, SV_CANVAS_OFF, SV_CANVAS_HIGH);
   v->canvas_reflections = clampi(v->canvas_reflections, SV_CANVAS_OFF, SV_CANVAS_MEDIUM);
@@ -284,6 +287,7 @@ static int apply_pair(SvSettings *s, const char *key, const char *value) {
   else if (strcmp(key, "video.mesh_blend") == 0) s->video.mesh_blend = v;
   else if (strcmp(key, "video.smooth_fades") == 0) s->video.smooth_fades = v;
   else if (strcmp(key, "video.other_player") == 0) s->video.other_player = v;
+  else if (strcmp(key, "video.net_info") == 0) s->video.net_info = v;
   else if (strcmp(key, "video.canvas") == 0) s->video.canvas = v;
   else if (strcmp(key, "video.canvas_shadows") == 0) s->video.canvas_shadows = v;
   else if (strcmp(key, "video.canvas_reflections") == 0) s->video.canvas_reflections = v;
@@ -355,6 +359,7 @@ size_t sv_settings_format(const SvSettings *s, char *out, size_t cap) {
   if (s->video.smooth_fades != 0) EMIT("video.smooth_fades=1\n");
   /* ADR 0419 */
   if (s->video.other_player != SV_OTHER_AUTO) EMIT("video.other_player=%d\n", s->video.other_player);
+  if (s->video.net_info != SV_NET_INFO_SIMPLE) EMIT("video.net_info=%d\n", s->video.net_info);
   if (s->video.canvas != 1) EMIT("video.canvas=%d\n", s->video.canvas);
   if (s->video.canvas_shadows != SV_CANVAS_MEDIUM) EMIT("video.canvas_shadows=%d\n", s->video.canvas_shadows);
   if (s->video.canvas_reflections != SV_CANVAS_LOW) EMIT("video.canvas_reflections=%d\n", s->video.canvas_reflections);

@@ -8,6 +8,7 @@
 #include "sv_input_diag.h"
 #include "sv_layout.h"
 #include "sv_menu.h"
+#include "sv_net_text.h"
 #include "sv_perf.h"
 #include "sv_rewind.h"
 #define SV_VOLUME_TYPES
@@ -161,6 +162,8 @@ struct SvHost {
   SDL_Texture *second_tex;
   SvCrtState crt_second;
   int second_w, second_h, second_beside, players_offered, online;   /* second_w == 0: none */
+  void (*net_read)(void *ctx, struct SvNetplayInfo *out);   /* ADR 0421: NULL = this program does not play online */
+  void *net_ctx;
   /* input */
   uint8_t key_held[512];
   uint8_t key_latch[512];
@@ -242,7 +245,7 @@ enum {
 enum {
   I_RESUME = 1, I_GO_QUICK, I_GO_VIDEO, I_GO_CONTROLS, I_GO_AUDIO, I_GO_SYSTEM, I_QUIT,
   I_FULLSCREEN, I_SCALE, I_ASPECT, I_WIDESCREEN, I_WS_WIDTH, I_WS_RATIO, I_WS_CUSTOM, I_SIDE_STYLE, I_TV, I_TV_SCALING, I_TV_SCANLINES, I_TV_MASK, I_TV_CURVE, I_PRESET, I_VSYNC, I_FPS, I_PERF, I_FPS_TARGET, I_RENDERER, I_RESOLUTION, I_GO_HARDWARE, I_HW_PRESET, I_ANTIALIAS, I_POLYGONS, I_SPRITES, I_LAYERS, I_MESH, I_FADES, I_CPU, I_BLEND, I_VOLUME3D, I_STEREO, I_STEREO_DEPTH, I_SCANLINES, I_MASK, I_CURVE, I_BLOOM, I_BRIGHT, I_VIDEO_DEFAULTS,
-  I_OTHER_PLAYER, I_CANVAS, I_GO_CANVAS, I_CANVAS_PRESET, I_CANVAS_SHADOWS, I_CANVAS_REFLECTIONS, I_CANVAS_DETAIL, I_CANVAS_GLOW, I_CANVAS_FIELD, I_CANVAS_STYLE, I_CANVAS_SPLIT, I_PHOTO,
+  I_OTHER_PLAYER, I_NET_INFO, I_CANVAS, I_GO_CANVAS, I_CANVAS_PRESET, I_CANVAS_SHADOWS, I_CANVAS_REFLECTIONS, I_CANVAS_DETAIL, I_CANVAS_GLOW, I_CANVAS_FIELD, I_CANVAS_STYLE, I_CANVAS_SPLIT, I_PHOTO,
   I_VOLUME, I_MUTE, I_AUDIO_NOTE, I_AUDIO_DEFAULTS,
   I_SHOT, I_RESET, I_INFO, I_REWIND_PICTURES,
   I_PLAYER, I_PAD, I_PAD_ASSIGNED, I_DEADZONE, I_RUMBLE, I_MENUKEY, I_CTRL_DEFAULTS, I_GO_PADSTATUS, I_PAD_RESCAN, I_PAD_HID,

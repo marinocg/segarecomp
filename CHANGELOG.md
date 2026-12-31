@@ -8,6 +8,10 @@ Releases are published on the [Releases](../../releases) page. This file records
 * **Two players online, with rollback (experimental, Genesis).** One hosts, the other joins the running game with the host's address: **Settings > Play Online** on the game's page, or `--host` and `--join` (ADR 0420).
   Mods work online when their state can be saved. The computers connect directly, so over the internet the host forwards a UDP port or both use a VPN. Tried between two programs on one Linux computer
   so far. Guide: [playing together online](docs/product/multiplayer.md).
+* **How good is the connection?** While two play online, a corner shows the ping and says when the connection is slow or unstable. **Video & Display > Connection Info** or **Shift+F3** switches to every figure with a
+  graph, or off (ADR 0421). Online play now sends half as much, and button presses leave a little earlier.
+* **Measuring online play.** Performance reports have the cost and the counts of a session, `SEGARECOMP_NET_REHEARSE` tries corrections without a second player and finds mods that would come apart online, and
+  `tools/netplay_perf.py` measures a built game over slow lines. Guide: [performance profiling](docs/testing/performance-profiling.md#online-play).
 * **A picture for each player.** A native Genesis mod with the new capability `render.players` draws what player 1 or player 2 sees. Online everyone has their own picture with the other's small in the corner, on one
   screen the two stand side by side; **Video & Display > Other Player** changes it. Guide: [multiplayer mods](docs/product/multiplayer-mods.md).
 * **Native ABI 2 minor 10** adds the headers `segarecomp_mod_players.h` and `segarecomp_mod_view.h`. Older mods build and run unchanged.

@@ -112,6 +112,7 @@ typedef struct SvVideoSettings {
   /* ADR 0419: a mod's own picture (render.canvas); resolution, antialias and fps_target above serve it too */
   int canvas;                   /* 1 (default) = shown where the mod draws one, 0 = the game's own picture */
   int other_player;             /* ADR 0420: SvOtherPlayer: where the other player's picture goes, when a mod draws one for each */
+  int net_info;                 /* ADR 0421: SvNetInfoMode: the connection while two play online: 0 off, 1 simple (default), 2 advanced */
   int canvas_shadows, canvas_reflections, canvas_detail; /* SvCanvasQuality; detail from SV_CANVAS_LOW */
   int canvas_glow, canvas_field; /* percent of what the mod asks for */
   int canvas_style;             /* SvCanvasStyle */
