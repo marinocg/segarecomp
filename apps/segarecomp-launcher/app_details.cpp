@@ -1392,7 +1392,7 @@ float App::draw_online(LibraryEntry &entry, const StatusInfo &info, float w) {
   ImGui::SetCursorScreenPos(ImVec2(a.x + pad, a.y + ctx_.u(38.0F)));
   paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::dim, inner,
             "Two players at two computers with the same game, version and mods. One hosts and starts playing; the other joins with the host's address and becomes player 2. "
-            "Outside your own network the host has to forward UDP port 41976, or both use a private network (VPN). The code is optional: with one, only who knows it can join.");
+            "Outside your own network the host has to forward UDP port 41976, or both use a private network (VPN). The code is optional: with one, only someone who knows it can join.");
   float y = ImGui::GetCursorScreenPos().y + ctx_.u(4.0F);
   const float code_w = std::min(ctx_.u(220.0F), inner - bw - gap);
   ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));

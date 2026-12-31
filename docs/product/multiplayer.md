@@ -24,7 +24,7 @@ Segarecomp --build game.md --run --join 192.168.1.20
 |---|---|
 | `--host [port]` | waits for player 2 on this UDP port (41976) |
 | `--join <address[:port]>` | joins the game there |
-| `--net-code <word>` | only who gives the same word can join (up to 32 characters) |
+| `--net-code <word>` | only someone who gives the same word can join (up to 32 characters) |
 | `--net-delay <frames>` | the host's choice, 0 to 8, default 2: frames between a button and its effect. More delay means fewer corrections on a slow connection |
 
 A built program reads the same from `SEGARECOMP_NET_HOST`, `SEGARECOMP_NET_JOIN`, `SEGARECOMP_NET_CODE` and `SEGARECOMP_NET_DELAY`.
