@@ -35,7 +35,7 @@ picker is also used when no system file chooser exists, for example under WSL). 
 
 * `file_picker_test`: the picker's model (containment, `../` and prefix-sibling escapes, symlinks, filtering, truncation, choose-time re-check).
 * `launcher_gamepad_journey_test.py` (real window, SDL dummy video driver, virtual joystick; **no mouse event is injected**; run at 1080x740 and 720x520): first preparation
-  (Install starts at once, no question; the welcome's Choose files / Look around first); empty library -> picker -> tick two ROMs -> import, plus back/cancel/root confinement; library toolbar (drop-down popup,
+  (Install starts at once, no question; the welcome's Choose files / Look around first); empty library -> picker -> tick two ROMs -> import (also with the review opening in the frame the picker closes), plus back/cancel/root confinement; library toolbar (drop-down popup,
   view switch, search field entered and left), grid hops, card menu (favorite, Details) and Back with focus restoration; Details -> Build -> Cancel build, a second game
   queued and removed from the queue (focus follows Install -> Cancel -> Install); the playable earlier build's Play and Recompile; Settings (tabs or the narrow
   section drop-down, a long tab scrolled to its last control, restore-defaults confirmed/cancelled with focus returning to the control); Storage cleanup confirm/cancel;

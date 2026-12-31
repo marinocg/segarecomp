@@ -803,6 +803,7 @@ const char *App::verdict_name(ReviewItem::Verdict v) {
 
 // Inspected files become review items. The catalog is NOT touched here: a file is only added when the user confirms the review.
 void App::poll_import() {
+  if (import_job_.valid() && SDL_getenv("SEGARECOMP_GUI_IMPORT_AT_ONCE") != nullptr) import_job_.wait();   // test seam: the inspection is done by the first frame after the picker closes
   if (!import_job_.valid() || import_job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
   auto inspected = import_job_.get();
   for (auto &[path, rom] : inspected) {

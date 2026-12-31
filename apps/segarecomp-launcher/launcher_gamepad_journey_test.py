@@ -163,6 +163,9 @@ def import_journey(r, tmp, exe, fake_cli, fake_game, size):
     script += seek("pk_cancel", "dpad_down", 3) + seek("pk_ok", "dpad_right", 3) + press("south") + ["wait_import", "frames 10"] + expect(picker=0, library_size=0, page="import", review="valid,valid")   # inspected, not added yet
     script += seek("review_add", "dpad_right", 8) + press("south") + ["frames 20"] + expect(library_size=2, page="library", build_count=0, playing=0) + ["quit"]   # Add only: no build, no launch
     r.check("import via picker", p.run(script, env, size), counted(script))
+    # the same with the review opening in the very frame the picker closes: focus must start on the new page, not return to the Library's button that opened the picker
+    q = Profile(tmp, "import-at-once", exe, fake_cli, fake_game, games=0)
+    r.check("import inspected at once", q.run(script, dict(env, SEGARECOMP_GUI_IMPORT_AT_ONCE="1"), size), counted(script))
     # back / cancel semantics and root confinement: East goes up, then to the locations, then closes; nothing is imported
     script = START + ["page import", "frames 8"] + press("dpad_down") + seek("dz_browse", "dpad_right", 6) + press("south") + expect(picker=1)
     script += press("south") + expect(picker_level="root")
