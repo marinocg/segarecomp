@@ -13,9 +13,10 @@ Releases are published on the [Releases](../../releases) page. This file records
 * A Genesis mod may declare up to 32768 bytes of cartridge data to read (`m68k.rom`), as on the Master System; it was 4096 (ADR 0321).
 * **Genesis games need much less processor time** (ADR 0417): between 2.5 and 4 times less per frame in the games measured, with and without mods, in widescreen and with Smooth Motion. The slowest frames, the ones a weak computer
   drops, gain the most. Picture, sound, saved states and recordings are the same as before. Choose **Update** once on an installed game to get it. Numbers: [performance-genesis-fast-paths.md](docs/testing/performance-genesis-fast-paths.md).
-* **CRT Television** (Video & Display, off by default; ADR 0418): the picture as a television made it of the console's signal. Colours side by side run together, so dots and stripes become the shades they stand for, and each line is
-  drawn by a beam on a tube with phosphor stripes and slightly bulged glass. **Television Scaling** off keeps only the blended colours, on square pixels, and **TV sharpness** sets how much fine detail comes back. Dither blending and the CRT presets rest while it does their work.
-  It needs Vulkan (Windows, Linux) or Metal (macOS); only Linux with a software driver was tested.
+* **CRT Television** (Video & Display, off by default; ADR 0418): the dots and stripes artists drew for a television blend into the shades they stand for, while text, lines and edges stay sharp, on a tube with scanlines, phosphors and
+  slightly bulged glass. Five looks, from **Clean** to **Old Set**, and a **Television Options** page beside the running game with softness, colour bleed, scanlines, three phosphor patterns, glow, curvature, brightness, colour and warmth.
+  **F9** changes the look in the game, **Shift+F9** compares it with the untouched picture. Dither blending and the CRT presets rest while it does their work. It needs Vulkan (Windows, Linux) or Metal (macOS); only Linux with a
+  software driver was tested.
 * **Smooth Motion at high rates** costs a half to a third of what it did: 480 pictures a second in widescreen now also fits the heaviest case measured.
 
 ## v0.14.0 (2026-12-28)

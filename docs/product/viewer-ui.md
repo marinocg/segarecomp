@@ -173,17 +173,38 @@ profile uses the launcher's defaults.
 
 ## CRT Television
 
-A filter for every console, off by default, that shows the picture as a television did instead of as square pixels ([ADR 0418](../decisions/0418-crt-television-filter.md)). It is in the *CRT effect* section of Video & Display and needs
-a graphics processor with Vulkan (Windows, Linux) or Metal (macOS). While it is on, Dither Blending and Saturn's Dither Blend rest, because the television already blends dots and stripes.
+A filter for every console, off by default, that blends the dots and stripes artists drew for a television into the shades they stand for, and shows the picture on a tube ([ADR 0418](../decisions/0418-crt-television-filter.md)). The
+switch and the **Look** are in the *CRT effect* section of Video & Display and in Quick Settings; **Television Options** opens a page with everything else, beside the picture, which changes at once. It needs a graphics processor with Vulkan
+(Windows, Linux) or Metal (macOS). While it is on, Dither Blending and Saturn's Dither Blend rest, because the television already blends dots and stripes.
+
+In the game **F9** goes from off through the looks and back to off (after a mix of your own it only switches it off and on), and **Shift+F9** splits the view: the console's own pixels at the left, the television at the right. Keys you have bound
+to the game keep their use.
+
+| Look | What it does |
+|---|---|
+| **Sharp Television** (default) | Only dots and stripes blend; everything else stays sharp, on a tube with fine lines |
+| **Clean** | The same without lines and phosphors |
+| **Living Room** | The whole picture is softened, as a good set at home did |
+| **Arcade Monitor** | Sharp, with strong lines, round phosphors and some glow |
+| **Old Set** | Worn and warm, very soft, with bulging glass and a wide glow |
+| **Custom** | Any other mix of the options below |
 
 | Entry | Saved key | Values |
 |---|---|---|
 | **CRT Television** | `video.tv` | `0` off (default), `1` on |
+| **Split View** | not saved | the untouched picture beside the television |
 | **Television Scaling** | `video.tv_scaling` | `1` (default) the tube at the size of the window, in place of the CRT presets; `0` only the colours are blended, and Scaling and the presets work as usual |
-| **TV sharpness** | `video.tv_sharpness` | `0` to `100` (default 50): how much detail wider than a dither pattern comes back; dots and stripes blend at every value |
-| **TV scanlines** | `video.tv_scanlines` | `0` to `100` (default 60): how dark it is between the lines |
-| **TV phosphors** | `video.tv_mask` | `0` to `100` (default 30): the red, green and blue stripes |
-| **TV curvature** | `video.tv_curvature` | `0` to `100` (default 10): how far the glass bulges |
+| **Dots and Stripes** | `video.tv_dots` | `0` to `100` (default 100): how far patterns blend |
+| **Softness** | `video.tv_softness` | `0` to `100` (default 0): how soft everything else is; 100 is a television |
+| **Colour Bleed** | `video.tv_bleed` | `0` to `100` (default 0): how far colours run into each other everywhere |
+| **Scanlines** | `video.tv_scanlines` | `0` to `100` (default 60): how dark it is between the lines |
+| **Phosphor Pattern** | `video.tv_phosphors` | `0` stripes (default), `1` slots, `2` dots |
+| **Phosphors** | `video.tv_mask` | `0` to `100` (default 30): how visible red, green and blue are |
+| **Glow** | `video.tv_glow` | `0` to `100` (default 0): light around bright things |
+| **Curvature** | `video.tv_curvature` | `0` to `100` (default 10): how far the glass bulges |
+| **Brightness** | `video.tv_brightness` | `50` to `150` percent (default 100) |
+| **Colour** | `video.tv_colour` | `0` to `200` percent (default 100); 0 is black and white |
+| **Warmth** | `video.tv_warmth` | `-100` bluish to `100` yellowish (default 0) |
 
 ## Enhancements (Genesis)
 

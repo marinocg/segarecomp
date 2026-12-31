@@ -40,7 +40,7 @@ static PageClass page_class(int page_id) {
 static void page_widths(int page_id, int *want, int *least) {
   switch (page_id) {
     case PAGE_MAIN: *want = 500; *least = 330; break;
-    case PAGE_QUICK: case PAGE_CANVAS: *want = 460; *least = 330; break;
+    case PAGE_QUICK: case PAGE_CANVAS: case PAGE_TV: *want = 460; *least = 330; break;
     case PAGE_VIDEO: case PAGE_HARDWARE: *want = 840; *least = 460; break;
     case PAGE_CONTROLS: *want = 700; *least = 460; break;
     case PAGE_AUDIO: *want = 600; *least = 400; break;
@@ -821,6 +821,7 @@ void sv_pages_draw(SvHost *h, int out_w, int out_h) {
   stateui = page->page_id == PAGE_STATE_SAVE || page->page_id == PAGE_STATE_LOAD;   /* SEG-131: slot list at the left, the focused slot's thumbnail at the right */
   page_widths(page->page_id, &want, &least);
   while (u > 1 && least * u > out_w - 16 * u) --u;
+  if (page->page_id == PAGE_TV) while (u > 1 && want * u * 5 > out_w * 2) --u;   /* ADR 0418: the picture is what one looks at here: at least three fifths of the window */
   s_first_bind = -1;
   for (k = 0; k < page->count; ++k) if (page->items[k].kind == SV_ITEM_BINDING) { s_first_bind = k; break; }
   h->ui_rows = 0;
@@ -892,6 +893,7 @@ layout_retry:
   y = (out_h - panel_h) / 2;
   if (y < 6 * u) y = 6 * u;
   if (preview && !video && panel_w < out_w * 2 / 3) x = 16 * u;  /* Quick Settings: anchored left, the picture stays visible beside it */
+  h->ui_panel_right = preview && !video && x == 16 * u ? x + panel_w : 0;
   sv_ui_frame(h, x, y, panel_w, panel_h, u, K_PANEL, K_EDGE, K_LIGHT, 1);
   body_y = y + head_h + pad;
   draw_header(h, x, y, panel_w, u, page->title);

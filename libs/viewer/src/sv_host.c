@@ -513,7 +513,9 @@ static void crt_state_destroy(SvCrtState *c) {
   if (c->rt != NULL) SDL_DestroyTexture(c->rt);
   if (c->scan_tex != NULL) SDL_DestroyTexture(c->scan_tex);
   if (c->mask_tex != NULL) SDL_DestroyTexture(c->mask_tex);
-  if (c->signal != NULL) SDL_DestroyTexture(c->signal);
+  if (c->tv.pattern != NULL) SDL_DestroyTexture(c->tv.pattern);
+  if (c->tv.signal != NULL) SDL_DestroyTexture(c->tv.signal);
+  if (c->tv.glow != NULL) SDL_DestroyTexture(c->tv.glow);
   memset(c, 0, sizeof *c);
 }
 
@@ -573,7 +575,7 @@ static SDL_Texture *volume_picture(SvHost *h, const SDL_FRect *src, SDL_FRect d,
  * nearest-neighbour copy; every other preset renders through a destination-sized target with real scanline, mask, bloom, brightness and curvature
  * passes. `src_rows` is the number of source lines `d` covers (it sets the scanline period). The main picture and the Video page's live preview share this
  * path and differ only in the target state `c`, the source crop and the destination. */
-static void render_picture(SvHost *h, SvCrtState *c, const SDL_FRect *src, SDL_FRect d, int src_rows) {
+static void render_whole(SvHost *h, SvCrtState *c, const SDL_FRect *src, SDL_FRect d, int src_rows) {
   const SvVideoSettings *v = &h->settings.video;
   const int cols = src != NULL ? (int)src->w : h->last_w + (h->fine_tex != NULL ? 2 * h->fine_side : 0);   /* console pixels shown */
   SDL_FRect scaled;
@@ -590,15 +592,15 @@ static void render_picture(SvHost *h, SvCrtState *c, const SDL_FRect *src, SDL_F
   dest.x = (int)d.x; dest.y = (int)d.y; dest.w = (int)d.w; dest.h = (int)d.h;
   SDL_SetTextureColorMod(tex, 255, 255, 255);
   SDL_SetTextureAlphaMod(tex, 255);
-  if (sv_host_tv_active(h) && tv_draw_signal(h->renderer, &h->tv, tex, src, cols, src_rows, v->tv_scaling ? dest.w : cols, v->tv_sharpness, &c->signal)) {   /* ADR 0418 */
-    if (v->tv_scaling && tv_draw_tube(h->renderer, &h->tv, c->signal, d, v)) return;
-    tex = c->signal;   /* without scaling its pixels take the place of the console's in all that follows */
+  if (!h->tv_original && sv_host_tv_active(h) && tv_draw_signal(h->renderer, &h->tv, tex, src, cols, src_rows, v->tv_scaling ? dest.w : cols, v->tv_scaling, v, &c->tv)) {   /* ADR 0418 */
+    if (v->tv_scaling && tv_draw_tube(h->renderer, &h->tv, c->tv.signal, d, v)) return;
+    tex = c->tv.signal;   /* without scaling its pixels take the place of the console's in all that follows */
     src = NULL;
     still = SDL_SCALEMODE_NEAREST;
   }
   SDL_SetTextureScaleMode(tex, still);
   SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
-  if (sv_crt_is_identity(&h->settings.video)) {
+  if (h->tv_original || sv_crt_is_identity(&h->settings.video)) {
     SDL_RenderTexture(h->renderer, tex, src, &d);
     return;
   }
@@ -673,6 +675,23 @@ static void render_picture(SvHost *h, SvCrtState *c, const SDL_FRect *src, SDL_F
       }
     SDL_RenderGeometry(h->renderer, c->rt, verts, (N + 1) * (N + 1), indices, n);
   }
+}
+
+/* The same, and with the television's split view the console's own pixels over the left half (ADR 0418). */
+static void render_picture(SvHost *h, SvCrtState *c, const SDL_FRect *src, SDL_FRect d, int src_rows) {
+  const float covered = h->menu.depth > 0 && c == &h->crt ? (float)h->ui_panel_right - d.x : 0.0f;   /* a menu at the left: halve what it leaves free */
+  SDL_Rect half;
+  render_whole(h, c, src, d, src_rows);
+  if (!h->tv_split || !sv_host_tv_active(h)) return;
+  half.x = (int)d.x; half.y = (int)d.y; half.w = (int)((d.w + (covered > 0.0f && covered < d.w ? covered : 0.0f)) * 0.5f); half.h = (int)d.h;
+  SDL_SetRenderClipRect(h->renderer, &half);
+  h->tv_original = 1;
+  render_whole(h, c, src, d, src_rows);
+  h->tv_original = 0;
+  SDL_SetRenderClipRect(h->renderer, NULL);
+  SDL_SetRenderDrawBlendMode(h->renderer, SDL_BLENDMODE_NONE);
+  SDL_SetRenderDrawColor(h->renderer, 255, 255, 255, 255);
+  { const SDL_FRect line = {d.x + (float)half.w - 1.0f, d.y, 2.0f, d.h}; SDL_RenderFillRect(h->renderer, &line); }
 }
 
 /* ADR 0401: where the finer drawing goes, with what it shows beside the picture */
@@ -1124,7 +1143,20 @@ int sv_host_tv_ready(SvHost *h) {
   if (h->last_w > 0) { ensure_texture(h, h->last_w + 2 * h->ext_side, h->last_h); (void)upload_picture(h); }
   return tv_make(h->renderer, &h->tv);
 }
-int sv_host_tv_active(const SvHost *h) { return h != NULL && h->settings.video.tv && h->tv.signal != NULL; }
+void sv_host_tv_next(SvHost *h) {
+  SvVideoSettings *v = &h->settings.video;
+  const int now = (int)sv_tv_preset(v);
+  char text[80];
+  if (!v->tv) {   /* on again as it was left */
+    v->tv = 1;
+    if (!sv_host_tv_ready(h)) { v->tv = 0; sv_host_toast(h, "CRT Television needs a graphics processor: Vulkan or Metal was not found"); return; }
+  } else if (now + 1 < SV_TV_CUSTOM) sv_tv_preset_apply(v, (SvTvPreset)(now + 1));
+  else { v->tv = 0; if (now != SV_TV_CUSTOM) sv_tv_preset_apply(v, SV_TV_SHARP); }   /* an own mix is kept for the next time */
+  snprintf(text, sizeof text, "CRT Television: %s", v->tv ? sv_tv_preset_name(sv_tv_preset(v)) : "off");
+  sv_host_toast(h, text);
+  sv_host_mark_dirty(h);
+}
+int sv_host_tv_active(const SvHost *h) { return h != NULL && h->settings.video.tv && h->tv.ready; }
 SvBlendMode sv_host_blend(const SvHost *h) { return h == NULL || sv_host_tv_active(h) ? SV_BLEND_OFF : h->settings.video.blend; }
 
 SvHost *sv_host_open(const SvHostConfig *cfg) {
@@ -2737,6 +2769,11 @@ void sv_host_service(SvHost *h, SvSample *out) {
         h->settings.video.hardware = !h->settings.video.hardware;
         sv_host_mark_dirty(h);
         sv_host_toast(h, h->settings.video.hardware ? "Renderer: hardware" : "Renderer: software");
+      }
+      else if (sc == SDL_SCANCODE_F9 && !key_is_bound(h, sc)) {   /* ADR 0418: the looks in the running game */
+        if ((e.key.mod & SDL_KMOD_SHIFT) == 0) sv_host_tv_next(h);
+        else if (sv_host_tv_active(h)) { h->tv_split = !h->tv_split; sv_host_toast(h, h->tv_split ? "Split view: original | television" : "Split view off"); }
+        else sv_host_toast(h, "Split view needs CRT Television (F9)");
       }
       else if (sc == SDL_SCANCODE_F3 && h->perf != NULL) {   /* SEG-125: cycle the performance overlay without leaving the game */
         static const char *const names[] = {"Performance overlay: off", "Performance overlay: player", "Performance overlay: developer"};

@@ -78,6 +78,65 @@ static void quiet(SvHost *h) { sv_host_toast(h, ""); }
 #define MIXED_DOTS 0x807080u
 #define MIXED_COLUMNS 0x306080u
 
+/* What the search for patterns must find, and what it must leave alone. */
+static uint8_t scene[W * H * 3];
+static void set(int x, int y, uint8_t v) { memset(scene + (y * W + x) * 3, v, 3); }
+static void shapes(SvHost *h, SvSettings *s) {
+  SDL_Surface *now;
+  int x, y, dots = 0, kept = 1;
+  memset(scene, 40, sizeof scene);
+  for (y = 0; y < H; ++y) {
+    for (x = 8; x < 72; ++x) if ((x + (y & 1) * 2) % 4 == 0) set(x, y, 200);   /* one dot in four, staggered */
+    for (x = 80; x < 144; ++x) if (x % 4 == 0) set(x, y, 200);                 /* a fence */
+    set(160, y, 200);                                                         /* a line */
+    set(170 + y % 40, y, 200);                                                /* a slanted line */
+    for (x = 224; x < 288; ++x) if (x % 8 < 4) set(x, y, 200);                 /* wide stripes */
+  }
+  s->video.tv_dots = 100;
+  sv_host_apply_settings(h, s);
+  sv_host_present(h, scene, W, H, W * 3);
+  now = shot(h, "shapes");
+  if (now == NULL) return;
+  for (y = 4; y < H - 4; ++y) {
+    for (x = 16; x < 64; ++x) { const int d = abs((int)at(now, x * 4 + 1, y * 4 + 1)[1] - 80); if (d > dots) dots = d; }
+    for (x = 80; x < W; ++x) if (memcmp(at(now, x * 4 + 1, y * 4 + 1), scene + (y * W + x) * 3, 3) != 0) kept = 0;
+  }
+  CHECK(dots <= 2, "one dot in four becomes its shade");
+  CHECK(kept, "a fence, lines, slanted lines and wide stripes stay as they are");
+  SDL_DestroySurface(now);
+}
+
+/* The page, the looks and F9. */
+static void menu(SvHost *h) {
+  SvVideoSettings *v = &h->settings.video;
+  const SvVideoSettings before = *v;
+  const SvPage *p;
+  int k, found = 0;
+  sv_pages_open_main(h);
+  sv_pages_apply(h, (SvMenuEvent){SV_EVENT_ACTIVATE, I_GO_TV, 0});
+  p = sv_menu_top(&h->menu);
+  CHECK(p != NULL && p->page_id == PAGE_TV && sv_pages_wants_preview(h), "the options have a page with the picture beside it");
+  for (k = 0; p != NULL && k < p->count; ++k) found += p->items[k].id == I_TV_PRESET || p->items[k].id == I_TV_WARMTH || p->items[k].id == I_TV_GLOW;
+  CHECK(found == 3 && p->count < SV_MENU_MAX_ITEMS, "and all of them fit");
+  for (k = 0; k < SV_TV_CUSTOM; ++k) {
+    sv_pages_apply(h, (SvMenuEvent){SV_EVENT_CHANGED, I_TV_PRESET, k});
+    CHECK((int)sv_tv_preset(v) == k, "every look is recognised as itself");
+  }
+  sv_pages_apply(h, (SvMenuEvent){SV_EVENT_CHANGED, I_TV_GLOW, 5});
+  CHECK(sv_tv_preset(v) == SV_TV_CUSTOM && v->tv_glow == 5, "one change makes it the player's own");
+  sv_host_tv_next(h);
+  CHECK(!v->tv && v->tv_glow == 5, "F9 after an own mix switches off and keeps it");
+  sv_host_tv_next(h);
+  CHECK(v->tv && v->tv_glow == 5, "and brings it back");
+  sv_tv_preset_apply(v, SV_TV_SHARP);
+  for (k = 1; k < SV_TV_CUSTOM; ++k) { sv_host_tv_next(h); CHECK(v->tv && (int)sv_tv_preset(v) == k, "F9 goes through the looks"); }
+  sv_host_tv_next(h);
+  CHECK(!v->tv, "and then switches off");
+  sv_pages_close(h);
+  *v = before;
+  quiet(h);
+}
+
 static void drawing(const char *settings) {
   SvHost *h = open_host();
   SvSettings s;
@@ -109,15 +168,32 @@ static void drawing(const char *settings) {
     CHECK(darkest(now, 228, 252, 9) > 0.299 * 0x60 + 0.587 * 0x90 + 0.114 * 0xB0 - 1.5, "an edge has no halo");
     SDL_DestroySurface(now);
   }
-  for (k = 0; k <= 100; k += 100) {
-    s.video.tv_sharpness = k;
+  for (k = 0; k <= 100; k += 50) {
+    s.video.tv_softness = s.video.tv_bleed = k;
     sv_host_apply_settings(h, &s);
-    now = shot(h, k ? "sharpest" : "softest");
+    now = shot(h, k == 0 ? "sharpest" : k == 50 ? "between" : "softest");
     if (now == NULL) continue;
-    CHECK(off(now, 0, 76, 0, H, MIXED_DOTS) <= 2 && off(now, 84, 156, 0, H, MIXED_COLUMNS) <= 2, "the patterns blend at every sharpness");
-    CHECK(darkest(now, 228, 252, 9) > 0.299 * 0x60 + 0.587 * 0x90 + 0.114 * 0xB0 - 1.5, "and no sharpness makes a halo");
+    CHECK(off(now, 0, 76, 0, H, MIXED_DOTS) <= 2 && off(now, 84, 156, 0, H, MIXED_COLUMNS) <= 2, "the patterns blend at every softness");
+    CHECK(darkest(now, 228, 252, 9) > 0.299 * 0x60 + 0.587 * 0x90 + 0.114 * 0xB0 - 1.5, "and no softness makes a halo");
     SDL_DestroySurface(now);
   }
+  s.video.tv_softness = s.video.tv_bleed = 0;
+  shapes(h, &s);
+  sv_host_present(h, picture, W, H, W * 3);
+  s.video.tv_dots = 0;
+  sv_host_apply_settings(h, &s);
+  now = shot(h, "untouched");
+  if (now != NULL && plain != NULL) CHECK(same(now, plain), "with nothing to blend and nothing softened the pixels are the console's");
+  if (now != NULL) SDL_DestroySurface(now);
+  s.video.tv_dots = 100; s.video.tv_colour = 0;
+  sv_host_apply_settings(h, &s);
+  now = shot(h, "grey");
+  if (now != NULL) { const uint8_t *c = at(now, 200 * 4, 9); CHECK(abs(c[0] - c[1]) <= 1 && abs(c[1] - c[2]) <= 1, "without colour the picture is grey"); SDL_DestroySurface(now); }
+  s.video.tv_colour = 100; s.video.tv_warmth = 100; s.video.tv_brightness = 80;
+  sv_host_apply_settings(h, &s);
+  now = shot(h, "warm");
+  if (now != NULL) { const uint8_t *c = at(now, 280 * 4, 9); CHECK(c[0] > c[1] && c[1] > c[2] && c[1] == 204, "warmer and darker white"); SDL_DestroySurface(now); }
+  s.video.tv_warmth = 0; s.video.tv_brightness = 100;
 
   s.video.tv_scaling = 1; s.video.tv_scanlines = s.video.tv_mask = s.video.tv_curvature = 0;
   sv_host_apply_settings(h, &s);
@@ -139,6 +215,31 @@ static void drawing(const char *settings) {
     }
     SDL_DestroySurface(now);
   }
+  for (k = SV_TV_SLOTS; k < SV_TV_PHOSPHORS; ++k) {
+    int c;
+    s.video.tv_phosphors = k; s.video.tv_glow = 100;
+    sv_host_apply_settings(h, &s);
+    now = shot(h, k == SV_TV_SLOTS ? "slots" : "dots");
+    if (now == NULL) continue;
+    for (c = 0; c < 3; ++c) CHECK(fabs(light(now, 170, 230, 24, 200, 0x6090B0u, c) - 1.0) < 0.08, "every phosphor pattern and the glow keep the light of an even area");
+    SDL_DestroySurface(now);
+  }
+  s.video.tv_phosphors = SV_TV_STRIPES; s.video.tv_glow = 0;
+
+  s.video.tv_curvature = 0;
+  h->tv_split = 1;
+  sv_host_apply_settings(h, &s);
+  now = shot(h, "split");
+  if (now != NULL && plain != NULL) {
+    int y, equal = 1;
+    for (y = 0; y < H * 4; ++y) equal &= memcmp(at(now, 0, y), at(plain, 0, y), (size_t)(W * 2 - 1) * 3u) == 0;
+    CHECK(equal && at(now, W * 2, 9)[0] == 255, "split view: the console's own pixels at the left, then a line");
+    CHECK(off(now, 164, 236, 16, 208, 0x6090B0u) > 40, "and the television at the right");
+  }
+  if (now != NULL) SDL_DestroySurface(now);
+  h->tv_split = 0;
+  menu(h);
+  s.video.tv_softness = 35;
 
   s.video.tv_curvature = 100;
   sv_host_apply_settings(h, &s);
@@ -162,7 +263,7 @@ static void drawing(const char *settings) {
   sv_host_close(h);
 
   h = open_host();   /* the choice is kept, and the window is on the graphics processor from the start */
-  CHECK(h != NULL && sv_host_tv_active(h) && sv_host_settings(h)->video.tv_curvature == 100 && sv_host_settings(h)->video.tv_sharpness == 100, "kept for the next start");
+  CHECK(h != NULL && sv_host_tv_active(h) && sv_host_settings(h)->video.tv_curvature == 100 && sv_host_settings(h)->video.tv_softness == 35, "kept for the next start");
   if (h != NULL) sv_host_close(h);
   if (plain != NULL) SDL_DestroySurface(plain);
   remove(settings);

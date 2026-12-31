@@ -51,10 +51,7 @@ void sv_video_defaults(SvVideoSettings *v) {
   v->canvas_field = 100;
   v->canvas_style = SV_CANVAS_NATURAL;
   v->tv_scaling = 1;   /* ADR 0418 */
-  v->tv_sharpness = SV_TV_SHARPNESS_DEFAULT;
-  v->tv_scanlines = SV_TV_SCANLINES_DEFAULT;
-  v->tv_mask = SV_TV_MASK_DEFAULT;
-  v->tv_curvature = SV_TV_CURVATURE_DEFAULT;
+  sv_tv_preset_apply(v, SV_TV_SHARP);
 }
 
 void sv_apply_crt_preset(SvVideoSettings *v, SvCrtPreset preset) {
@@ -136,10 +133,17 @@ void sv_settings_sanitize(SvSettings *s) {
   v->brightness = clampi(v->brightness, 50, 150);
   v->tv = v->tv != 0;
   v->tv_scaling = v->tv_scaling != 0;
-  v->tv_sharpness = clampi(v->tv_sharpness, 0, 100);
+  v->tv_dots = clampi(v->tv_dots, 0, 100);
+  v->tv_softness = clampi(v->tv_softness, 0, 100);
+  v->tv_bleed = clampi(v->tv_bleed, 0, 100);
+  v->tv_brightness = clampi(v->tv_brightness, 50, 150);
+  v->tv_colour = clampi(v->tv_colour, 0, 200);
+  v->tv_warmth = clampi(v->tv_warmth, -100, 100);
   v->tv_scanlines = clampi(v->tv_scanlines, 0, 100);
   v->tv_mask = clampi(v->tv_mask, 0, 100);
   v->tv_curvature = clampi(v->tv_curvature, 0, 100);
+  v->tv_glow = clampi(v->tv_glow, 0, 100);
+  v->tv_phosphors = clampi(v->tv_phosphors, SV_TV_STRIPES, SV_TV_PHOSPHORS - 1);
   v->vsync = v->vsync != 0;
   v->show_fps = v->show_fps != 0;
   v->perf_overlay = clampi(v->perf_overlay, 0, 2);
@@ -263,10 +267,17 @@ static int apply_pair(SvSettings *s, const char *key, const char *value) {
   else if (strcmp(key, "video.curvature") == 0) s->video.curvature = v;
   else if (strcmp(key, "video.tv") == 0) s->video.tv = v;
   else if (strcmp(key, "video.tv_scaling") == 0) s->video.tv_scaling = v;
-  else if (strcmp(key, "video.tv_sharpness") == 0) s->video.tv_sharpness = v;
+  else if (strcmp(key, "video.tv_dots") == 0) s->video.tv_dots = v;
+  else if (strcmp(key, "video.tv_softness") == 0) s->video.tv_softness = v;
+  else if (strcmp(key, "video.tv_bleed") == 0) s->video.tv_bleed = v;
+  else if (strcmp(key, "video.tv_brightness") == 0) s->video.tv_brightness = v;
+  else if (strcmp(key, "video.tv_colour") == 0) s->video.tv_colour = v;
+  else if (strcmp(key, "video.tv_warmth") == 0) s->video.tv_warmth = v;
   else if (strcmp(key, "video.tv_scanlines") == 0) s->video.tv_scanlines = v;
   else if (strcmp(key, "video.tv_mask") == 0) s->video.tv_mask = v;
   else if (strcmp(key, "video.tv_curvature") == 0) s->video.tv_curvature = v;
+  else if (strcmp(key, "video.tv_glow") == 0) s->video.tv_glow = v;
+  else if (strcmp(key, "video.tv_phosphors") == 0) s->video.tv_phosphors = v;
   else if (strcmp(key, "video.bloom") == 0) s->video.bloom = v;
   else if (strcmp(key, "video.brightness") == 0) s->video.brightness = v;
   else if (strcmp(key, "video.vsync") == 0) s->video.vsync = v;
@@ -365,10 +376,21 @@ size_t sv_settings_format(const SvSettings *s, char *out, size_t cap) {
   if (s->video.blend != SV_BLEND_OFF) EMIT("video.blend=%d\n", (int)s->video.blend);
   if (s->video.tv != 0) EMIT("video.tv=1\n");   /* ADR 0418 */
   if (s->video.tv_scaling != 1) EMIT("video.tv_scaling=%d\n", s->video.tv_scaling);
-  if (s->video.tv_sharpness != SV_TV_SHARPNESS_DEFAULT) EMIT("video.tv_sharpness=%d\n", s->video.tv_sharpness);
-  if (s->video.tv_scanlines != SV_TV_SCANLINES_DEFAULT) EMIT("video.tv_scanlines=%d\n", s->video.tv_scanlines);
-  if (s->video.tv_mask != SV_TV_MASK_DEFAULT) EMIT("video.tv_mask=%d\n", s->video.tv_mask);
-  if (s->video.tv_curvature != SV_TV_CURVATURE_DEFAULT) EMIT("video.tv_curvature=%d\n", s->video.tv_curvature);
+  { /* what differs from the first look */
+    SvVideoSettings first = s->video;
+    sv_tv_preset_apply(&first, SV_TV_SHARP);
+    if (s->video.tv_dots != first.tv_dots) EMIT("video.tv_dots=%d\n", s->video.tv_dots);
+    if (s->video.tv_softness != first.tv_softness) EMIT("video.tv_softness=%d\n", s->video.tv_softness);
+    if (s->video.tv_bleed != first.tv_bleed) EMIT("video.tv_bleed=%d\n", s->video.tv_bleed);
+    if (s->video.tv_brightness != first.tv_brightness) EMIT("video.tv_brightness=%d\n", s->video.tv_brightness);
+    if (s->video.tv_colour != first.tv_colour) EMIT("video.tv_colour=%d\n", s->video.tv_colour);
+    if (s->video.tv_warmth != first.tv_warmth) EMIT("video.tv_warmth=%d\n", s->video.tv_warmth);
+    if (s->video.tv_scanlines != first.tv_scanlines) EMIT("video.tv_scanlines=%d\n", s->video.tv_scanlines);
+    if (s->video.tv_mask != first.tv_mask) EMIT("video.tv_mask=%d\n", s->video.tv_mask);
+    if (s->video.tv_curvature != first.tv_curvature) EMIT("video.tv_curvature=%d\n", s->video.tv_curvature);
+    if (s->video.tv_glow != first.tv_glow) EMIT("video.tv_glow=%d\n", s->video.tv_glow);
+    if (s->video.tv_phosphors != first.tv_phosphors) EMIT("video.tv_phosphors=%d\n", s->video.tv_phosphors);
+  }
   if (s->cpu_speed != 0) EMIT("system.cpu_speed=%d\n", s->cpu_speed);
   EMIT("video.widescreen=%s\n", widescreen_keys[(unsigned)s->video.widescreen < SV_WIDESCREEN_COUNT ? s->video.widescreen : SV_WIDESCREEN_ORIGINAL]);
   EMIT("video.widescreen_side_style=%s\n", side_style_keys[(unsigned)s->video.widescreen_side_style < SV_SIDE_COUNT ? s->video.widescreen_side_style : SV_SIDE_COMFORT]);
@@ -770,6 +792,38 @@ SvHardwarePreset sv_hardware_preset(const SvVideoSettings *v) {
   return SV_HW_CUSTOM;
 }
 const char *sv_hardware_preset_name(SvHardwarePreset p) { return (unsigned)p < (unsigned)SV_HW_CUSTOM ? k_hw_presets[p].name : "Custom"; }
+
+/* ADR 0418 */
+static const struct { const char *name; int softness, bleed, dots, scanlines, mask, phosphors, glow, curvature, brightness, colour, warmth; } k_tv_presets[SV_TV_CUSTOM] = {
+  {"Sharp Television", 0, 0, 100, 60, 30, SV_TV_STRIPES, 0, 10, 100, 100, 0},
+  {"Clean", 0, 0, 100, 0, 0, SV_TV_STRIPES, 0, 0, 100, 100, 0},
+  {"Living Room", 65, 100, 100, 50, 30, SV_TV_SLOTS, 15, 15, 100, 100, 0},
+  {"Arcade Monitor", 10, 10, 100, 90, 50, SV_TV_DOTS, 25, 20, 105, 110, 0},
+  {"Old Set", 100, 100, 100, 40, 40, SV_TV_SLOTS, 55, 45, 100, 85, 40},
+};
+void sv_tv_preset_apply(SvVideoSettings *v, SvTvPreset p) {
+  if ((unsigned)p >= (unsigned)SV_TV_CUSTOM) return;
+  v->tv_softness = k_tv_presets[p].softness;
+  v->tv_bleed = k_tv_presets[p].bleed;
+  v->tv_dots = k_tv_presets[p].dots;
+  v->tv_scanlines = k_tv_presets[p].scanlines;
+  v->tv_mask = k_tv_presets[p].mask;
+  v->tv_phosphors = k_tv_presets[p].phosphors;
+  v->tv_glow = k_tv_presets[p].glow;
+  v->tv_curvature = k_tv_presets[p].curvature;
+  v->tv_brightness = k_tv_presets[p].brightness;
+  v->tv_colour = k_tv_presets[p].colour;
+  v->tv_warmth = k_tv_presets[p].warmth;
+}
+SvTvPreset sv_tv_preset(const SvVideoSettings *v) {
+  int p;
+  for (p = 0; p < SV_TV_CUSTOM; ++p)
+    if (v->tv_softness == k_tv_presets[p].softness && v->tv_bleed == k_tv_presets[p].bleed && v->tv_dots == k_tv_presets[p].dots && v->tv_scanlines == k_tv_presets[p].scanlines &&
+        v->tv_mask == k_tv_presets[p].mask && v->tv_phosphors == k_tv_presets[p].phosphors && v->tv_glow == k_tv_presets[p].glow && v->tv_curvature == k_tv_presets[p].curvature &&
+        v->tv_brightness == k_tv_presets[p].brightness && v->tv_colour == k_tv_presets[p].colour && v->tv_warmth == k_tv_presets[p].warmth) return (SvTvPreset)p;
+  return SV_TV_CUSTOM;
+}
+const char *sv_tv_preset_name(SvTvPreset p) { return (unsigned)p < (unsigned)SV_TV_CUSTOM ? k_tv_presets[p].name : "Custom"; }
 
 /* ADR 0419 */
 static const struct { int resolution, antialias, shadows, reflections, detail, glow, style; } k_canvas_presets[SV_CANVAS_PRESET_CUSTOM] = {
