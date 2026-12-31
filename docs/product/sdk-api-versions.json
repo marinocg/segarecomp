@@ -57,6 +57,9 @@
     },
     {
      "path": "platforms/saturn/sdk/segarecomp_mod_saturn.h"
+    },
+    {
+     "path": "platforms/sdk/segarecomp_mod_canvas.h"
     }
    ],
    "history": [
@@ -157,6 +160,13 @@
      "sha256": "b4a11f623ec1000d382efa22ba03003b7c095d7ea3d65fa40a7314567ec47ac0",
      "change": "additive",
      "note": "Sega CD minor 8 also adds output.rumble (SegaCdFeatures::rumble) and memory.write.sub.prg_ram (ADR 0406)"
+    },
+    {
+     "revision": 15,
+     "tier": "stable-additive",
+     "sha256": "e84ca1d0844b1488c653aedf39570277e2b3523ad3a47820898337feeb625246",
+     "change": "additive",
+     "note": "ADR 0419: ABI minor 9 appends SegaGenesisFeatures::canvas and the header segarecomp_mod_canvas.h (meshes, textures, cameras, lights, instances, flat elements and player options of a picture the host draws on the graphics processor) and capability id 23 (render.canvas). Nothing changes for providers of an older minor."
     }
    ]
   },
@@ -285,6 +295,13 @@
      "sha256": "1cf6ffc80383b474a41552b92c06eb5959d3d63e373616b6bc226e62eb1ddd00",
      "change": "additive",
      "note": "memory.write.sub.prg_ram; output.rumble on Sega CD (ADR 0406)"
+    },
+    {
+     "revision": 9,
+     "tier": "beta",
+     "sha256": "f4c14005c16756770e861fea85462adcc31fdadad6f05d8619c0d0c581ac5a44",
+     "change": "additive",
+     "note": "ADR 0419: render.canvas (id 23), Genesis experimental, native only: a picture of the mod's own, drawn on the graphics processor."
     }
    ]
   },

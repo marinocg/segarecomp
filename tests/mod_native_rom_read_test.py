@@ -2,7 +2,7 @@
 """SEG-152-T018 (ADR 0321): a native provider reads manifest-declared `m68k.rom` ranges of the EFFECTIVE image in `render`. Everything here uses the FABRICATED gameplay fixture image (project-authored, no
 commercial bytes). Proves: (1) the provider reads widths 1/2/4 big-endian and the values equal the fixture image's bytes; (2) the generated artifact contains exactly the declared bytes and no others;
 (3) each violation (undeclared, straddling, odd word, wrong phase, per-callback budget) is a stable cause that faults only the mod while the guest still runs to its own stop; (4) a range past the image is
-refused at build with E_MEMORY_RANGE and no executable; (5) the declaration rules (read-only, named revision, non-empty, 4096-byte limit) are stable package classes; (6) `mod inspect` lists the ranges.
+refused at build with E_MEMORY_RANGE and no executable; (5) the declaration rules (read-only, named revision, non-empty, 32768-byte limit) are stable package classes; (6) `mod inspect` lists the ranges.
 usage: mod_native_rom_read_test.py <segarecomp-cli> <C compiler> <source root> <SDL3 prefix>"""
 import importlib.util
 import json
@@ -232,17 +232,17 @@ def main():
         declared("read-write-access", "E_MEMORY_ACCESS", good.replace('access = "read"', 'access = "read-write"', 1))
         declared("no-revision", "E_MEMORY_REVISION", good.replace('revision = "fixture"\nspace = "m68k.rom"', 'space = "m68k.rom"', 1))
         declared("empty", "E_MEMORY_RANGE", manifest(image_sha, [(0x100, 0)]))
-        budget_doc = declared("budget", "E_MEMORY_ROM_BUDGET", manifest(image_sha, [(0x0, 2048), (0x1000, 2049)]))
-        check("4097" in str(budget_doc.get("error")) and "4096" in str(budget_doc.get("error")), f"the budget diagnostic states the declared total and the limit: {budget_doc.get('error')}")
+        budget_doc = declared("budget", "E_MEMORY_ROM_BUDGET", manifest(image_sha, [(0x0, 2048), (0x1000, 30721)]))
+        check("32769" in str(budget_doc.get("error")) and "32768" in str(budget_doc.get("error")), f"the budget diagnostic states the declared total and the limit: {budget_doc.get('error')}")
         declared("no-capability", "E_CAPABILITY_INCONSISTENT", manifest(image_sha, RANGES, caps='"host.log"'))
-        r, doc, _ = pack(project("limit", ranges=[(0x0, 2048), (0x1000, 2048)]))
-        check(r.returncode == 0 and doc.get("ok"), f"exactly 4096 ROM bytes are accepted: {r.stdout[:200]}")
+        r, doc, _ = pack(project("limit", ranges=[(0x0, 2048), (0x1000, 30720)]))
+        check(r.returncode == 0 and doc.get("ok"), f"exactly 32768 ROM bytes are accepted: {r.stdout[:200]}")
 
         # ---- (6) mod inspect lists the ranges and the total ----
         r = h.run_cli("mod", "inspect", "--json", pkg)
         doc = json.loads(r.stdout)
         rr = doc.get("rom_read", {})
-        check(r.returncode == 0 and rr.get("limit_bytes") == 4096 and rr.get("ranges") == [{"revision": "fixture", "offset": 256, "length": 16}, {"revision": "fixture", "offset": 384, "length": 8}] and
+        check(r.returncode == 0 and rr.get("limit_bytes") == 32768 and rr.get("ranges") == [{"revision": "fixture", "offset": 256, "length": 16}, {"revision": "fixture", "offset": 384, "length": 8}] and
               rr.get("totals") == [{"revision": "fixture", "bytes": 24}], f"mod inspect lists the ROM ranges and the total: {rr}")
         if h.failures:
             print(len(h.failures), "failure(s)")

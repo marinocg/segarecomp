@@ -44,6 +44,9 @@ void genesis_sdl3_viewer_native_compat_stats(const GenesisSdl3Viewer *viewer, Ge
 /* ADR 0377: offers the presentation effects (stereo views, pictures between two guest frames, dither blending) in the video menu. The caller then reports every frame it rendered from per-line state through
  * genesis_sdl3_viewer_frame_rendered, inside its raster producer (the state must still be valid). Without the attach nothing changes. Presentation only: a guest, a replay or a state never depends on it. */
 void genesis_sdl3_viewer_attach_effects(GenesisSdl3Viewer *viewer);
+/* ADR 0419: the picture the program's mod draws itself (sv_canvas_store.h); NULL = none. The store must live until it is replaced. */
+struct SvCanvasStore;
+void genesis_sdl3_viewer_set_canvas(GenesisSdl3Viewer *viewer, const struct SvCanvasStore *store);
 /* The same, offering dither blending only: the Sega CD, whose other effects are not proven (ADR 0406). */
 void genesis_sdl3_viewer_attach_blend(GenesisSdl3Viewer *viewer);
 void genesis_sdl3_viewer_frame_rendered(GenesisSdl3Viewer *viewer, const uint8_t vram[GENESIS_VDP_VRAM_BYTES], const GenesisRasterFrameState *raster, const GenesisFrameArtifact *native);

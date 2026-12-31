@@ -5,6 +5,12 @@ Releases are published on the [Releases](../../releases) page. This file records
 
 ## Unreleased
 
+* **Mods can draw a game anew on the graphics processor (experimental, Genesis).** A native mod with the new capability `render.canvas` describes a scene of models, cameras and light, and the viewer draws it at
+  the window's resolution in place of the game's picture (ADR 0419). **F2** switches between the two at any time, **Shift+F2** shows them side by side, **F4** changes the camera and **F6** opens a photo
+  mode. **Video & Display > Mod Picture Options** has the mod's own options, presets, resolution, anti-aliasing, shadows, reflections, detail, glow, field of view and colours, saved for each game. Smooth
+  Motion works on it. It needs Vulkan or Metal; without, the game's own picture is shown. Only a software Vulkan was tested so far. Guide: [canvas mods](docs/product/canvas-mods.md).
+* **Native ABI 2 minor 9** adds the header `segarecomp_mod_canvas.h`. Older mods build and run unchanged.
+* A Genesis mod may declare up to 32768 bytes of cartridge data to read (`m68k.rom`), as on the Master System; it was 4096 (ADR 0321).
 * **Genesis games need much less processor time** (ADR 0417): between 2.5 and 4 times less per frame in the games measured, with and without mods, in widescreen and with Smooth Motion. The slowest frames, the ones a weak computer
   drops, gain the most. Picture, sound, saved states and recordings are the same as before. Choose **Update** once on an installed game to get it. Numbers: [performance-genesis-fast-paths.md](docs/testing/performance-genesis-fast-paths.md).
 * **CRT Television** (Video & Display, off by default; ADR 0418): the picture as a television made it of the console's signal. Colours side by side run together, so dots and stripes become the shades they stand for, and each line is

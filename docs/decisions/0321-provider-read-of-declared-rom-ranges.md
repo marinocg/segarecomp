@@ -25,3 +25,10 @@ The build already derives the EFFECTIVE image (original verified by digest, type
 
 Native providers are trusted host code (not sandboxed): the declaration, capability and budget rules make accesses explicit, bounded and reproducible. A later record may widen the phases. The changed existing expectation: `mod_package_test.py` previously used
 `m68k.rom` as its example of a space the platform does not expose; it now uses `z80.ram`.
+
+## Amendment: the budget of one revision is 32768 bytes
+
+The sum of one revision's `m68k.rom` ranges was at most 4096 bytes. That fits single tables. A provider that draws a whole scene of its own needs the lists the game lays its course or level out from, before the game itself reaches them,
+and such lists take some 10 KiB; without them the scene can only grow as the guest reveals it. The bound is now 32768 bytes, the same as the Master System's (ADR 0357). All other rules stand: at most 16 ranges, read-only, `render` only,
+4096 reads and 8192 bytes per callback (a provider that needs more reads it over several frames), and no byte outside a declared range in the program. No header or capability changes; a package that declares more than 4096 bytes is refused by an
+older host with `E_MEMORY_ROM_BUDGET`.
