@@ -17,6 +17,8 @@ Releases are published on the [Releases](../../releases) page. This file records
   slightly bulged glass. Five looks, from **Clean** to **Old Set**, and a **Television Options** page beside the running game with softness, colour bleed, scanlines, three phosphor patterns, glow, curvature, brightness, colour and warmth.
   **F9** changes the look in the game, **Shift+F9** compares it with the untouched picture. Dither blending and the CRT presets rest while it does their work. It needs Vulkan (Windows, Linux) or Metal (macOS); only Linux with a
   software driver was tested.
+* **Freeze and Inspect** (F10, every console; ADR 0420) holds the game, goes on one picture at a time with **N**, and magnifies the pixels under the mouse with their colours. With CRT Television on it also shows what the filter made of
+  them and why, and **Shift+F10** colours the whole picture by what blends and what does not while you play.
 * **Smooth Motion at high rates** costs a half to a third of what it did: 480 pictures a second in widescreen now also fits the heaviest case measured.
 
 ## v0.14.0 (2026-12-28)

@@ -64,6 +64,10 @@ typedef struct SvReplacement {
   int need_l, need_r;                        /* extension columns the producer made left / right of the picture */
 } SvReplacement;
 
+/* ADR 0420: what the inspector says about one pixel */
+enum { SV_INSPECT_NONE, SV_INSPECT_STRIPES, SV_INSPECT_DOTS, SV_INSPECT_GAP, SV_INSPECT_SMALL };
+typedef struct SvInspected { int x, y, what; Uint8 raw[3], shown[3]; } SvInspected;
+
 struct SvHost {
   SvVolume volume;             /* ADR 0379 */
   const uint8_t *ranks_next[3];   /* one frame's: picture, picture without replaced sprites, wide surface */
@@ -90,6 +94,16 @@ struct SvHost {
   uint64_t picture_serial;     /* counts the presented pictures' contents */
   int canvas_split, canvas_broken, canvas_told;
   int tv_split, tv_original;  /* ADR 0418: the untouched picture over the left half, for this session; the second while it is drawn */
+  int tv_marks;               /* ADR 0420: what the search for patterns decided, in colours, in place of the television; for this session */
+  int want_inspect;            /* the Freeze and Inspect row */
+  struct {
+    int open, cells;           /* cells = console pixels across the magnifier */
+    uint64_t from;             /* pictures presented when the game last went on: with the next one it is held again */
+    SDL_FRect shown;           /* the shown part of frame_tex, empty = another picture is shown */
+    SvCrtState look, marks;
+    SDL_Texture *probe;
+    SvInspected last;          /* the pixel under the mouse, as last drawn */
+  } inspect;
   struct { int open, moved, hints, taking; float yaw, pitch, zoom, pan[2], stick[4]; } photo;
   int keep_only;               /* sv_host_keep_picture is running */
   int tex_w, tex_h;
@@ -236,7 +250,7 @@ enum {
 };
 enum {
   I_RESUME = 1, I_GO_QUICK, I_GO_VIDEO, I_GO_CONTROLS, I_GO_AUDIO, I_GO_SYSTEM, I_QUIT,
-  I_FULLSCREEN, I_SCALE, I_ASPECT, I_WIDESCREEN, I_WS_WIDTH, I_WS_RATIO, I_WS_CUSTOM, I_SIDE_STYLE, I_TV, I_GO_TV, I_TV_PRESET, I_TV_SPLIT, I_TV_SCALING, I_TV_DOTS, I_TV_SOFTNESS, I_TV_BLEED, I_TV_SCANLINES, I_TV_MASK, I_TV_PHOSPHORS, I_TV_GLOW, I_TV_CURVE, I_TV_BRIGHTNESS, I_TV_COLOUR, I_TV_WARMTH, I_PRESET, I_VSYNC, I_FPS, I_PERF, I_FPS_TARGET, I_RENDERER, I_RESOLUTION, I_GO_HARDWARE, I_HW_PRESET, I_ANTIALIAS, I_POLYGONS, I_SPRITES, I_LAYERS, I_MESH, I_FADES, I_CPU, I_BLEND, I_VOLUME3D, I_STEREO, I_STEREO_DEPTH, I_SCANLINES, I_MASK, I_CURVE, I_BLOOM, I_BRIGHT, I_VIDEO_DEFAULTS,
+  I_FULLSCREEN, I_SCALE, I_ASPECT, I_WIDESCREEN, I_WS_WIDTH, I_WS_RATIO, I_WS_CUSTOM, I_SIDE_STYLE, I_TV, I_GO_TV, I_TV_PRESET, I_TV_SPLIT, I_TV_MARKS, I_INSPECT, I_TV_SCALING, I_TV_DOTS, I_TV_SOFTNESS, I_TV_BLEED, I_TV_SCANLINES, I_TV_MASK, I_TV_PHOSPHORS, I_TV_GLOW, I_TV_CURVE, I_TV_BRIGHTNESS, I_TV_COLOUR, I_TV_WARMTH, I_PRESET, I_VSYNC, I_FPS, I_PERF, I_FPS_TARGET, I_RENDERER, I_RESOLUTION, I_GO_HARDWARE, I_HW_PRESET, I_ANTIALIAS, I_POLYGONS, I_SPRITES, I_LAYERS, I_MESH, I_FADES, I_CPU, I_BLEND, I_VOLUME3D, I_STEREO, I_STEREO_DEPTH, I_SCANLINES, I_MASK, I_CURVE, I_BLOOM, I_BRIGHT, I_VIDEO_DEFAULTS,
   I_CANVAS, I_GO_CANVAS, I_CANVAS_PRESET, I_CANVAS_SHADOWS, I_CANVAS_REFLECTIONS, I_CANVAS_DETAIL, I_CANVAS_GLOW, I_CANVAS_FIELD, I_CANVAS_STYLE, I_CANVAS_SPLIT, I_PHOTO,
   I_VOLUME, I_MUTE, I_AUDIO_NOTE, I_AUDIO_DEFAULTS,
   I_SHOT, I_RESET, I_INFO, I_REWIND_PICTURES,

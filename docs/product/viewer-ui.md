@@ -171,6 +171,23 @@ behind the pause menu, works with all three side styles, never stretches or crop
 Presentation and Width are saved per game** (platform + the game's SHA-256, in `viewer-widescreen/` next to the settings file); everything else stays global, and a game with no
 profile uses the launcher's defaults.
 
+## Freeze and Inspect
+
+**F10** in the game, or **Freeze and Inspect** on the System page, holds the game and magnifies the pixels under the mouse ([ADR 0420](../decisions/0420-freeze-and-inspect.md)). With CRT Television on, the magnifier shows the console's pixels, what
+the television makes of them, and what it decided, with both colours and the decision in words.
+
+| Key | While the game is held |
+|---|---|
+| **N** | one more picture; hold it to go on slowly. Buttons of the game that are held down count |
+| **V** | Pattern View on or off |
+| Mouse wheel | closer or further |
+| **F9**, **Shift+F9** | the look, the split view |
+| **F12** | screenshot |
+| **F10**, **Esc** or the gamepad's Back | play |
+
+**Pattern View** (**Shift+F10** in the game) colours the whole picture by what CRT Television found: green stripes and checkerboards, blue sparse dots and yellow gaps blend; red looks like a pattern but is too small to be sure of, and stays.
+The magnifier is not shown while a mod draws its own picture.
+
 ## CRT Television
 
 A filter for every console, off by default, that blends the dots and stripes artists drew for a television into the shades they stand for, and shows the picture on a tube ([ADR 0418](../decisions/0418-crt-television-filter.md)). The
@@ -193,6 +210,7 @@ to the game keep their use.
 |---|---|---|
 | **CRT Television** | `video.tv` | `0` off (default), `1` on |
 | **Split View** | not saved | the untouched picture beside the television |
+| **Pattern View** | not saved | what the filter found, in colours (see below) |
 | **Television Scaling** | `video.tv_scaling` | `1` (default) the tube at the size of the window, in place of the CRT presets; `0` only the colours are blended, and Scaling and the presets work as usual |
 | **Dots and Stripes** | `video.tv_dots` | `0` to `100` (default 100): how far patterns blend |
 | **Softness** | `video.tv_softness` | `0` to `100` (default 0): how soft everything else is; 100 is a television |

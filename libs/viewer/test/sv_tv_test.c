@@ -136,6 +136,109 @@ static void letters(SvHost *h, SvSettings *s) {
   SDL_DestroySurface(now);
 }
 
+/* ADR 0420: the inspector, driven by the events of a mouse and a keyboard. */
+typedef struct Script { int step, x, y; SvInspected seen[8]; int opened[8]; } Script;
+static void key(SDL_Scancode sc, SDL_Keymod mod) {
+  SDL_Event e;
+  SDL_zero(e);
+  e.type = SDL_EVENT_KEY_DOWN; e.key.scancode = sc; e.key.mod = mod; e.key.down = true;
+  SDL_PushEvent(&e);
+  e.type = SDL_EVENT_KEY_UP; e.key.down = false;
+  SDL_PushEvent(&e);
+}
+static void mouse(SvHost *h, int x, int y) {   /* to the middle of a console pixel */
+  SDL_Event e;
+  SDL_zero(e);
+  e.type = SDL_EVENT_MOUSE_MOTION; e.motion.windowID = SDL_GetWindowID(h->window); e.motion.x = (float)x * 4.0f + 1.5f; e.motion.y = (float)y * 4.0f + 1.5f;
+  SDL_PushEvent(&e);
+}
+static int look_around(void *ctx, SvHost *h, int iteration) {
+  static const int at_x[6] = {24, 112, 176, 21, 244, 300}, at_y[6] = {100, 100, 143, 23, 40, 200};
+  Script *s = (Script *)ctx;
+  if (iteration > 0 && s->step < 7) s->seen[s->step - 1] = h->inspect.last;
+  if (s->step < 6) mouse(h, at_x[s->step], at_y[s->step]);
+  else key(SDL_SCANCODE_F10, SDL_KMOD_NONE);
+  ++s->step;
+  return s->step > 20;
+}
+static int one_step(void *ctx, SvHost *h, int iteration) {
+  (void)h; (void)iteration;
+  ++*(int *)ctx;
+  key(SDL_SCANCODE_N, SDL_KMOD_NONE);
+  return *(int *)ctx > 20;
+}
+static int leave(void *ctx, SvHost *h, int iteration) {
+  (void)h; (void)iteration;
+  ++*(int *)ctx;
+  key(SDL_SCANCODE_ESCAPE, SDL_KMOD_NONE);
+  return *(int *)ctx > 20;
+}
+static void inspector(SvHost *h, int television) {   /* `scene` as letters() left it, with the staggered dots beside it */
+  SvSample sample;
+  Script s;
+  int k, x, y, held = 0;
+  const uint8_t *px;
+  memset(&s, 0, sizeof s);
+  if (television) for (y = 80; y < 140; ++y) for (x = 8; x < 60; ++x) set(x, y, (x + (y & 1) * 2) % 4 == 0 ? 200 : 40);
+  sv_host_present(h, scene, W, H, W * 3);
+  SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
+  sv_host_set_loop_hook(h, look_around, &s);
+  key(SDL_SCANCODE_F10, SDL_KMOD_NONE);
+  sv_host_service(h, &sample);
+  CHECK(s.step == 7 && !h->inspect.open && !h->menu_open && sample.menu_was_open && !sample.quit, "F10 holds the game and lets it go again");
+  for (k = 0; k < 6; ++k) {
+    static const int want[6] = {SV_INSPECT_DOTS, SV_INSPECT_STRIPES, SV_INSPECT_STRIPES, SV_INSPECT_SMALL, SV_INSPECT_STRIPES, SV_INSPECT_NONE};
+    px = scene + (s.seen[k].y * W + s.seen[k].x) * 3;
+    CHECK(memcmp(s.seen[k].raw, px, 3) == 0 && s.seen[k].x + s.seen[k].y > 0, "the pixel under the mouse is the console's");
+    if (television && s.seen[k].what != want[k]) { ++failures; printf("FAIL: pixel %d is judged %d, not %d\n", k, s.seen[k].what, want[k]); }
+  }
+  SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);   /* also SDL's mark of an unfinished round, which would put the next key off to the service after */
+  if (television) {
+    CHECK(abs(s.seen[4].shown[1] - 145) <= 2 && memcmp(s.seen[3].shown, s.seen[3].raw, 3) == 0, "and what the television makes of it is said too");
+    sv_host_set_loop_hook(h, NULL, NULL);
+    key(SDL_SCANCODE_F10, SDL_KMOD_LSHIFT);
+    sv_host_service(h, &sample);
+    quiet(h);
+    CHECK(h->tv_marks && !h->inspect.open, "Shift+F10 shows the patterns while the game runs");
+    { SDL_Surface *now = shot(h, "marks");
+      SDL_Surface *whole = sv_host_capture_output(h);
+      Uint8 c[4] = {0, 0, 0, 0};
+      CHECK(whole != NULL && SDL_ReadSurfacePixel(whole, 260 * 4 + 1, 40 * 4 + 1, &c[0], &c[1], &c[2], &c[3]) && c[3] >= 251, "a screenshot of it is not see-through");
+      SDL_DestroySurface(whole);
+      if (now != NULL) {
+        const uint8_t *green = at(now, 260 * 4 + 1, 40 * 4 + 1), *red = at(now, 21 * 4 + 1, 23 * 4 + 1), *plain = at(now, 300 * 4 + 1, 200 * 4 + 1);
+        CHECK(green[1] > green[0] + 60 && red[0] > red[1] + 60 && plain[0] == plain[1], "green blends, red stays, the rest is grey");
+        SDL_DestroySurface(now);
+      } }
+    key(SDL_SCANCODE_F10, SDL_KMOD_LSHIFT);
+    sv_host_service(h, &sample);
+    CHECK(!h->tv_marks, "and again: off");
+  }
+  sv_host_set_loop_hook(h, one_step, &held);
+  h->settings.bind[SV_SYSTEM_GENESIS].key[0][SV_ACT_BUTTON1] = SDL_SCANCODE_N;
+  h->key_held[SDL_SCANCODE_RIGHT] = 1;
+  key(SDL_SCANCODE_F10, SDL_KMOD_NONE);
+  sv_host_service(h, &sample);
+  CHECK(held == 1 && h->inspect.open && (sample.pad[0] & SV_ACTION_BIT(SV_ACT_BUTTON1)) == 0, "N lets the game go on, and is no button of it");
+  CHECK((sample.pad[0] & SV_ACTION_BIT(SV_ACT_RIGHT)) != 0, "with the buttons that are held down");
+  sv_host_service(h, &sample);
+  CHECK(held == 1, "a program that asks several times in one picture is not held in the middle of it");
+  sv_host_present(h, scene, W, H, W * 3);
+  sv_host_service(h, &sample);
+  CHECK(held == 2 && h->inspect.open, "after one picture it is held again");
+  sv_host_present(h, scene, W, H, W * 3);
+  held = 0;
+  sv_host_set_loop_hook(h, leave, &held);
+  sv_host_service(h, &sample);
+  CHECK(held == 1 && !h->inspect.open && !h->menu_open, "Escape goes on playing and opens no menu");
+  sv_host_present(h, scene, W, H, W * 3);
+  sv_host_service(h, &sample);
+  CHECK(held == 1, "and then nothing holds it");
+  h->key_held[SDL_SCANCODE_RIGHT] = 0;
+  sv_host_set_loop_hook(h, NULL, NULL);
+  quiet(h);
+}
+
 /* The page, the looks and F9. */
 static void menu(SvHost *h) {
   SvVideoSettings *v = &h->settings.video;
@@ -210,6 +313,7 @@ static void drawing(const char *settings) {
   s.video.tv_softness = s.video.tv_bleed = 0;
   shapes(h, &s);
   letters(h, &s);
+  inspector(h, 1);
   sv_host_present(h, picture, W, H, W * 3);
   s.video.tv_dots = 0;
   sv_host_apply_settings(h, &s);
@@ -324,6 +428,8 @@ static void without(const char *settings) {
   if (plain != NULL) SDL_DestroySurface(plain);
   if (now != NULL) SDL_DestroySurface(now);
   h->settings.video.tv = 0;
+  memset(scene, 70, sizeof scene);
+  inspector(h, 0);
   sv_pages_open_main(h);
   sv_pages_apply(h, (SvMenuEvent){SV_EVENT_CHANGED, I_TV, 1});
   CHECK(h->settings.video.tv == 0, "the menu does not pretend it is on");

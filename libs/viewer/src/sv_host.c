@@ -593,6 +593,12 @@ static void render_whole(SvHost *h, SvCrtState *c, const SDL_FRect *src, SDL_FRe
   dest.x = (int)d.x; dest.y = (int)d.y; dest.w = (int)d.w; dest.h = (int)d.h;
   SDL_SetTextureColorMod(tex, 255, 255, 255);
   SDL_SetTextureAlphaMod(tex, 255);
+  if (!h->tv_original && h->tv_marks && sv_host_tv_active(h) && tv_draw_patterns(h->renderer, &h->tv, tex, src, cols, src_rows, v->tv_dots, 1, &c->tv)) {   /* ADR 0420 */
+    SDL_SetTextureScaleMode(c->tv.patch, SDL_SCALEMODE_NEAREST);
+    SDL_SetTextureBlendMode(c->tv.patch, SDL_BLENDMODE_NONE);
+    SDL_RenderTexture(h->renderer, c->tv.patch, NULL, &d);
+    return;
+  }
   if (!h->tv_original && sv_host_tv_active(h) && tv_draw_signal(h->renderer, &h->tv, tex, src, cols, src_rows, v->tv_scaling ? dest.w : cols, v->tv_scaling, v, &c->tv)) {   /* ADR 0418 */
     if (v->tv_scaling && tv_draw_tube(h->renderer, &h->tv, c->tv.signal, d, v)) return;
     tex = c->tv.signal;   /* without scaling its pixels take the place of the console's in all that follows */
@@ -724,10 +730,13 @@ static void render_original(SvHost *h, int out_w, int out_h) {
   }
   d.x = (float)dest.x; d.y = (float)dest.y; d.w = (float)dest.w; d.h = (float)dest.h;
   h->game_rect.x = dest.x; h->game_rect.y = dest.y; h->game_rect.w = dest.w; h->game_rect.h = dest.h;
+  if (!use_src) { src.x = -(float)(h->fine_tex != NULL ? h->fine_side : 0); src.y = 0.0f; src.w = (float)h->last_w - 2.0f * src.x; src.h = (float)h->last_h; }
+  if (src.x >= 0.0f) h->inspect.shown = src;
   render_picture(h, &h->crt, use_src ? &src : NULL, d, h->last_h);
 }
 
 static void render_game(SvHost *h, int out_w, int out_h) {
+  h->inspect.shown.w = 0.0f;
   if (sv_canvas_view_prepare(h, out_w, out_h)) render_original(h, out_w, out_h);   /* ADR 0419 */
   sv_canvas_view_show(h, out_w, out_h);
 }
@@ -886,19 +895,13 @@ static void draw_hud(SvHost *h, int out_w, int out_h) {
   }
 }
 
+static void draw_scene(SvHost *h, int overlay);
+#include "sv_inspect.h"
+
 static void draw_photo_hints(SvHost *h, int out_w, int out_h) {
-  const int u = sv_host_ui_scale(out_w, out_h), lh = sv_ui_line_h(SV_FONT_BODY, u);
   const char *text = h->last_input_pad ? "Left: turn   Right: move   Triggers: zoom   A: take photo   X: hide this   Y: reset   B: back"
                                        : "Arrows: turn   WASD: move   + -: zoom   Space: take photo   H: hide this   R: reset   Esc: back";
-  int start[4], len[4], n, k, truncated = 0;
-  if (h->photo.hints) return;
-  n = sv_font_wrap(SV_FONT_BODY, text, u, out_w - 24 * u, 3, start, len, &truncated);
-  sv_host_fill(h, 0, out_h - n * lh - 12 * u, out_w, n * lh + 12 * u, (SDL_Color){4, 8, 20, 170});
-  for (k = 0; k < n; ++k) {
-    char line[200];
-    snprintf(line, sizeof line, "%.*s", len[k] < 190 ? len[k] : 190, text + start[k]);
-    sv_ui_text(h, SV_FONT_BODY, u, (out_w - sv_ui_text_w(SV_FONT_BODY, u, line)) / 2, out_h - (n - k) * lh - 6 * u, (SDL_Color){232, 240, 255, 255}, line);
-  }
+  if (!h->photo.hints) (void)draw_key_bar(h, out_w, out_h, text);
 }
 
 static void draw_scene(SvHost *h, int overlay) {
@@ -917,6 +920,7 @@ static void draw_scene(SvHost *h, int overlay) {
     sv_pages_draw(h, out_w, out_h);
   }
   if (h->photo.open) draw_photo_hints(h, out_w, out_h);
+  if (h->inspect.open) draw_inspector(h, out_w, out_h);
   if (h->rewind != NULL) sv_draw_rewind(h, out_w, out_h);   /* SEG-131: the rewind surface owns the whole window while it is open */
   if (!h->menu_open && !h->stop_screen) (void)sv_draw_rewind_hint(h, out_w, out_h);
   draw_hud(h, out_w, out_h);
@@ -1092,6 +1096,10 @@ static void drop_renderer(SvHost *h) {
   volume_textures_destroy(&h->volume);
   crt_state_destroy(&h->crt);
   crt_state_destroy(&h->crt_preview);
+  crt_state_destroy(&h->inspect.look);
+  crt_state_destroy(&h->inspect.marks);
+  if (h->inspect.probe != NULL) SDL_DestroyTexture(h->inspect.probe);
+  h->inspect.probe = NULL;
   tv_destroy(h->renderer, &h->tv);
   if (h->slot_tex != NULL) SDL_DestroyTexture(h->slot_tex);
   h->slot_tex = NULL;
@@ -2744,7 +2752,7 @@ static void auto_save(SvHost *h) {
 
 void sv_host_service(SvHost *h, SvSample *out) {
   SDL_Event e;
-  int open_menu = 0, p, want_rewind = 0, want_photo = 0;
+  int open_menu = 0, p, want_rewind = 0, want_photo = 0, want_inspect = 0;
   memset(out, 0, sizeof *out);
   auto_resume(h);
   while (SDL_PollEvent(&e)) {
@@ -2776,6 +2784,10 @@ void sv_host_service(SvHost *h, SvSample *out) {
         else if (sv_host_tv_active(h)) { h->tv_split = !h->tv_split; sv_host_toast(h, h->tv_split ? "Split view: original | television" : "Split view off"); }
         else sv_host_toast(h, "Split view needs CRT Television (F9)");
       }
+      else if (sc == SDL_SCANCODE_F10) {   /* ADR 0420 */
+        if ((e.key.mod & SDL_KMOD_SHIFT) != 0) inspect_marks(h); else want_inspect = 1;
+        inspect_key_used(h, sc);
+      }
       else if (sc == SDL_SCANCODE_F3 && h->perf != NULL) {   /* SEG-125: cycle the performance overlay without leaving the game */
         static const char *const names[] = {"Performance overlay: off", "Performance overlay: player", "Performance overlay: developer"};
         h->settings.video.perf_overlay = (h->settings.video.perf_overlay + 1) % 3;
@@ -2798,6 +2810,7 @@ void sv_host_service(SvHost *h, SvSample *out) {
     run_menu(h);
     out->menu_was_open = 1;
     if (h->want_photo) { want_photo = 1; h->want_photo = 0; }
+    if (h->want_inspect) { want_inspect = 1; h->want_inspect = 0; }
     if (h->want_rewind) { want_rewind = 1; h->want_rewind = 0; }   /* the Rewind row of the pause menu: open the surface once the menu is gone */
     sv_perf_resync(h->perf, paused_from);   /* a pause is not a slow frame: the interval clock restarts and the pause is reported separately */
   }
@@ -2817,6 +2830,13 @@ void sv_host_service(SvHost *h, SvSample *out) {
   if (want_photo && !h->quit) {
     const uint64_t paused_from = sv_perf_span_begin(h->perf);
     if (sv_host_open_photo(h)) out->menu_was_open = 1;
+    sv_perf_resync(h->perf, paused_from);
+  }
+  if (h->inspect.open) inspect_key_used(h, SDL_SCANCODE_N);   /* repeated while a picture was made */
+  if ((want_inspect || (h->inspect.open && h->frames_presented != h->inspect.from)) && !h->quit && h->last_w > 0) {
+    const uint64_t paused_from = sv_perf_span_begin(h->perf);
+    inspect_run(h);
+    out->menu_was_open = 1;
     sv_perf_resync(h->perf, paused_from);
   }
   perf_sync(h);

@@ -175,6 +175,7 @@ static void build_tv(SvHost *h, SvPage *p) {
   if (!sv_host_tv_active(h)) { add_note(p, "CRT Television is off."); return; }
   add_tv_look(p, v);
   add_toggle(p, I_TV_SPLIT, "Split View", h->tv_split, "The console's own pixels at the left, the television at the right. Shift+F9 in the game.");
+  add_toggle(p, I_TV_MARKS, "Pattern View", h->tv_marks, "What the filter found, in colours. Green, blue and yellow blend; red looks like a pattern but is too small to be sure of, and stays. Shift+F10 in the game.");
   add_toggle(p, I_TV_SCALING, "Television Scaling", v->tv_scaling, "On: the tube draws the picture at the size of the window, with lines and phosphors. Off: only the colours are blended; the pixels stay square.");
   section(p, "Signal");
   add_slider(p, I_TV_DOTS, "Dots and Stripes", v->tv_dots, 0, 100, 5, "%", "How far the dots and stripes of fake transparency and shading blend into the shades they stand for.");
@@ -560,6 +561,8 @@ static void build_system(SvHost *h, SvPage *p) {
   /* left column: the actions (all real); right column: the information */
   item = sv_page_add(p, SV_ITEM_BUTTON, I_SHOT, "Take Screenshot");
   if (item != NULL) { sv_item_set_icon(item, "screenshot"); sv_item_set_hint(item, h->last_screenshot[0] != '\0' ? h->last_screenshot : "Saves the game picture (without menus or effects) as an image."); }
+  item = sv_page_add(p, SV_ITEM_BUTTON, I_INSPECT, "Freeze and Inspect");
+  if (item != NULL) { sv_item_set_icon(item, "info"); sv_item_set_hint(item, "Holds the game, goes on one picture at a time and magnifies the pixels under the mouse. F10 in the game."); }
   item = sv_page_add(p, SV_ITEM_BUTTON, I_RESET, "Reset Game");
   if (item != NULL) sv_item_set_icon(item, "reset");
   if (item != NULL && !h->cfg.can_reset) sv_item_disable(item, "Not available: this console's viewer has no proven reset seam.");
@@ -919,6 +922,7 @@ void sv_pages_apply(SvHost *h, SvMenuEvent ev) {
       case I_GO_CANVAS: open_page(h, PAGE_CANVAS, "MOD PICTURE"); return;
       case I_GO_TV: open_page(h, PAGE_TV, "TELEVISION"); return;
       case I_PHOTO: sv_pages_close(h); h->want_photo = 1; return;
+      case I_INSPECT: sv_pages_close(h); h->want_inspect = 1; return;
       case I_GO_HARDWARE: open_page(h, PAGE_HARDWARE, "HARDWARE RENDERER"); return;
       case I_GO_CONTROLS: open_page(h, PAGE_CONTROLS, "CONTROLS"); return;
       case I_GO_PADSTATUS: open_page(h, PAGE_PADSTATUS, "CONTROLLER STATUS"); return;
@@ -1073,6 +1077,7 @@ void sv_pages_apply(SvHost *h, SvMenuEvent ev) {
     case I_TV_SCALING: v->tv_scaling = ev.value; sv_pages_rebuild(h); break;
     case I_TV_PRESET: sv_tv_preset_apply(v, (SvTvPreset)ev.value); sv_pages_rebuild(h); break;
     case I_TV_SPLIT: h->tv_split = ev.value; return;   /* for this session */
+    case I_TV_MARKS: h->tv_marks = ev.value; return;
     case I_TV_DOTS: v->tv_dots = ev.value; sv_pages_rebuild(h); break;
     case I_TV_SOFTNESS: v->tv_softness = ev.value; sv_pages_rebuild(h); break;
     case I_TV_BLEED: v->tv_bleed = ev.value; sv_pages_rebuild(h); break;

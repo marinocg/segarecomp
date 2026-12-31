@@ -96,20 +96,25 @@ static int tv_pass(SDL_Renderer *r, const SvTv *tv, int pass, SDL_Texture *tex, 
   return ok;
 }
 
+/* The first two passes. `show` = in t->patch what they decided, in colours (255 less its alpha: 0 nothing, 1 stripes or a checkerboard, 2 dots in four, 3 a closed gap, 4 a pattern too small to be sure of), whatever `dots` is. */
+static int tv_draw_patterns(SDL_Renderer *r, const SvTv *tv, SDL_Texture *tex, const SDL_FRect *src, int cols, int rows, int dots, int show, SvTvTargets *t) {
+  const float w = (float)cols, h = (float)rows;
+  float pattern[8] = {0.0f, 0.0f, 1.0f, 1.0f};   /* struct Pattern of pattern.frag */
+  const float patch[4] = {w, h, show ? 1.0f : (float)dots / 100.0f, show ? 1.0f : 0.0f};
+  if (src != NULL) { pattern[0] = src->x / (float)tex->w; pattern[1] = src->y / (float)tex->h; pattern[2] = src->w / (float)tex->w; pattern[3] = src->h / (float)tex->h; }
+  pattern[4] = w; pattern[5] = h;
+  return tv_pass(r, tv, TV_PATTERN, tex, src, &t->pattern, cols, rows, NULL, pattern, sizeof pattern) && tv_pass(r, tv, TV_PATCH, t->pattern, NULL, &t->patch, cols, rows, NULL, patch, sizeof patch);
+}
+
 /* The part `src` (NULL = all) of `tex`, `cols` console pixels wide and `rows` lines high, as signal into the upper half of `t->signal`, `width` pixels wide with one row a line; `tube` = the glow into the lower half.
  * Without a tube the target is the signal alone. */
 static int tv_draw_signal(SDL_Renderer *r, const SvTv *tv, SDL_Texture *tex, const SDL_FRect *src, int cols, int rows, int width, int tube, const SvVideoSettings *v, SvTvTargets *t) {
   const float w = (float)cols, h = (float)rows;
-  float pattern[8] = {0.0f, 0.0f, 1.0f, 1.0f};   /* struct Pattern of pattern.frag */
-  const float patch[4] = {w, h, (float)v->tv_dots / 100.0f, 0.0f};
   const float signal[8] = {w, h, (float)v->tv_softness / 100.0f, (float)v->tv_bleed / 100.0f, (float)v->tv_brightness / 100.0f, (float)v->tv_colour / 100.0f, (float)v->tv_warmth / 100.0f, 0.0f};
   const float glow[4] = {w, h, 0.5f, 0.0f};
   const SDL_FRect upper = {0.0f, 0.0f, (float)width, h}, lower = {0.0f, h, (float)width, h};
   bool ok;
-  if (src != NULL) { pattern[0] = src->x / (float)tex->w; pattern[1] = src->y / (float)tex->h; pattern[2] = src->w / (float)tex->w; pattern[3] = src->h / (float)tex->h; }
-  pattern[4] = w; pattern[5] = h;
-  if (!tv_pass(r, tv, TV_PATTERN, tex, src, &t->pattern, cols, rows, NULL, pattern, sizeof pattern) ||
-      !tv_pass(r, tv, TV_PATCH, t->pattern, NULL, &t->patch, cols, rows, NULL, patch, sizeof patch) ||
+  if (!tv_draw_patterns(r, tv, tex, src, cols, rows, v->tv_dots, 0, t) ||
       !tv_pass(r, tv, TV_SIGNAL, t->patch, NULL, &t->signal, width, tube ? rows * 2 : rows, &upper, signal, sizeof signal)) return 0;
   if (!tube || v->tv_glow <= 0) return 1;
   if (!tv_pass(r, tv, TV_GLOW, t->signal, &upper, &t->glow, cols, rows, NULL, glow, sizeof glow)) return 0;
