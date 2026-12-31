@@ -529,6 +529,7 @@ std::optional<Rejection> scan_includes(const std::string &path, const std::strin
       continue;
     }
     if (name == "segarecomp_mod.h" || name == "stdint.h" || name == "stddef.h" || name == adapter.sdk_header) continue;
+    if (name == "segarecomp_mod_view.h" && adapter.platform == "genesis") continue;   // ADR 0420: drawing helpers in source form
     for (const Adapter &other : adapters()) if (name == other.sdk_header) return Rejection{"E_ABI_PLATFORM", path + ": <" + name + "> belongs to another platform than " + std::string(adapter.platform)};
     if (name == "segarecomp_genesis_patch.h") return Rejection{"E_ABI_MIXED", path + ": the ABI 1 header cannot be mixed into an ABI 2 package"};
     return forbid("<" + name + "> is outside the SDK allowlist");

@@ -8,6 +8,8 @@
 
 #include "genesis_audio_format.h"
 #include "sv_host.h"
+#include "sv_players.h"
+#include "sv_players_store.h"
 #include "sv_perf.h"
 #include "sv_layout.h"
 #include "vdp_render.h"
@@ -46,6 +48,8 @@ struct GenesisSdl3Viewer {
   uint64_t fx_start_ns, fx_period_ns, fx_sequence;
   unsigned fx_w, fx_h;
   SvExtendedSurface fx_surface;
+  const SvPlayersStore *(*players)(void);   /* ADR 0420 */
+  int local;
 };
 
 /* the runtime's and the viewer library's bounds must agree (the runtime does not depend on the viewer) */
@@ -366,6 +370,34 @@ void genesis_sdl3_viewer_frame_rendered(GenesisSdl3Viewer *v, const uint8_t vram
   if (fx_active(v->fx) && (!v->ext_attached || v->ext.request == 0U)) fx_produce(v->fx, vram, raster, native, NULL, NULL);   /* otherwise the extension's own production follows and does it */
 }
 
+void genesis_sdl3_viewer_set_players(GenesisSdl3Viewer *v, const SvPlayersStore *(*players)(void)) {
+  if (v == NULL) return;
+  v->players = players != NULL && players() != NULL ? players : NULL;
+  if (v->players != NULL) sv_host_offer_players(v->host);
+}
+void genesis_sdl3_viewer_set_local(GenesisSdl3Viewer *v, int local) { if (v != NULL) v->local = local; }
+
+/* ADR 0420: gives the host the other player's picture and, where this player has one of their own, or both stand side by side, the first one too. 1 = the game's own picture is the first: present it as always. */
+static int present_players(GenesisSdl3Viewer *v, const uint8_t *game, int w, int hgt) {
+  const SvPlayersStore *store = v->players != NULL ? v->players() : NULL;
+  SvPlayerPicture has[2];
+  SvPlayersPicture own;
+  const SvPlayersPicture *first, *second;
+  SvPlayersPlan plan;
+  int i;
+  if (store == NULL) return 1;
+  own.rgb = game; own.w = w; own.h = hgt; own.secret = 0;
+  for (i = 0; i < 2; ++i) { has[i].drawn = store->picture[i].rgb != NULL; has[i].secret = store->picture[i].secret; }
+  plan = sv_players_plan(has, v->local, (SvOtherPlayer)sv_host_settings(v->host)->video.other_player);
+  first = plan.main == SV_PICTURE_GAME ? &own : &store->picture[plan.main];
+  second = plan.second == SV_PICTURE_NONE ? NULL : plan.second == SV_PICTURE_GAME ? &own : &store->picture[plan.second];
+  sv_host_set_second(v->host, second != NULL ? second->rgb : NULL, second != NULL ? second->w : 0, second != NULL ? second->h : 0, second != NULL ? second->w * 3 : 0, plan.beside);
+  if (plan.main == SV_PICTURE_GAME && !plan.beside) return 1;
+  v->fx_count = 0;   /* no in-between pictures of the game's own */
+  if (v->fx != NULL) v->fx->ready = 0;
+  return sv_host_present(v->host, first->rgb, first->w, first->h, first->w * 3);
+}
+
 static int sdl_present(void *ctx, const GenesisFrameArtifact *frame) {
   GenesisSdl3Viewer *v = (GenesisSdl3Viewer *)ctx;
   static uint8_t rgb[GENESIS_FRAME_MAX_WIDTH * GENESIS_FRAME_MAX_HEIGHT * 3];
@@ -376,6 +408,10 @@ static int sdl_present(void *ctx, const GenesisFrameArtifact *frame) {
     const uint64_t t_rgb = sv_perf_span_begin(v->perf);
     if (genesis_vdp_frame_rgb888(frame, rgb, (size_t)width * 3U) != 0) return -1;
     sv_perf_span_end(v->perf, SV_SPAN_RGB_CONVERT, t_rgb);
+  }
+  {
+    const int rc = present_players(v, rgb, (int)width, (int)height);
+    if (rc <= 0) return rc;
   }
   if (v->ext_attached && v->frame_sequence != NULL) {
     const GenesisExtensionResult *r = &v->ext.result;
@@ -620,6 +656,7 @@ GenesisSdl3Viewer *genesis_sdl3_viewer_open_platform(const char *title, int scal
   const char *profile = SDL_getenv("SEGARECOMP_PROFILE_ID");
   GenesisSdl3Viewer *v = (GenesisSdl3Viewer *)calloc(1, sizeof(*v));
   if (v == NULL) return NULL;
+  v->local = -1;
   memset(&cfg, 0, sizeof cfg);
   cfg.system = SV_SYSTEM_GENESIS;
   cfg.title = title ? title : "segarecomp";

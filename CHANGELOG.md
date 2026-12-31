@@ -5,6 +5,12 @@ Releases are published on the [Releases](../../releases) page. This file records
 
 ## Unreleased
 
+* **Two players online, with rollback (experimental, Genesis).** One hosts, the other joins the running game with the host's address: **Settings > Play Online** on the game's page, or `--host` and `--join` (ADR 0420).
+  Mods work online when their state can be saved. The computers connect directly, so over the internet the host forwards a UDP port or both use a VPN. Tried between two programs on one Linux computer
+  so far. Guide: [playing together online](docs/product/multiplayer.md).
+* **A picture for each player.** A native Genesis mod with the new capability `render.players` draws what player 1 or player 2 sees. Online everyone has their own picture with the other's small in the corner, on one
+  screen the two stand side by side; **Video & Display > Other Player** changes it. Guide: [multiplayer mods](docs/product/multiplayer-mods.md).
+* **Native ABI 2 minor 10** adds the headers `segarecomp_mod_players.h` and `segarecomp_mod_view.h`. Older mods build and run unchanged.
 * **Mods can draw a game anew on the graphics processor (experimental, Genesis).** A native mod with the new capability `render.canvas` describes a scene of models, cameras and light, and the viewer draws it at
   the window's resolution in place of the game's picture (ADR 0419). **F2** switches between the two at any time, **Shift+F2** shows them side by side, **F4** changes the camera and **F6** opens a photo
   mode. **Video & Display > Mod Picture Options** has the mod's own options, presets, resolution, anti-aliasing, shadows, reflections, detail, glow, field of view and colours, saved for each game. Smooth

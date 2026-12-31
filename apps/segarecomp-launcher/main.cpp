@@ -72,6 +72,8 @@ int headless(int argc, char **argv) {
   std::vector<fs::path> imports;       // --import <rom>: add to the library without building
   fs::path record_arg, replay_arg;     // SEG-146-T006: --record / --replay <file> (Genesis, with --run): the shared session recorder, power-on to Stop recording
   bool allow_variant_arg = false;      // --allow-variant: replay against a different effective image / package
+  std::vector<std::pair<std::string, std::string>> net;   // ADR 0420: --host [port] / --join <address> and --net-delay, --net-code (Genesis, with --run)
+  bool host_arg = false, join_arg = false;
   bool run = false;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
@@ -89,10 +91,22 @@ int headless(int argc, char **argv) {
     else if (arg == "--record" && i + 1 < argc) record_arg = from_u8(argv[++i]);
     else if (arg == "--replay" && i + 1 < argc) replay_arg = from_u8(argv[++i]);
     else if (arg == "--allow-variant") allow_variant_arg = true;
-    else { std::fprintf(stderr, "usage: Segarecomp [--import <rom>]... [--build <rom> [--mapper <sega|rom_only|lock_on|standard>] [--aot-policy <compatibility|optimized> [--aot-model <v1|gen2>]] [--recompilation-map <off|local|online>] [--hint-alias-discovery] [--run [--region <usa|japan|europe>] [--game-arg <arg>]... [--record <file> | --replay <file> [--allow-variant]]] [--report <file>]]\n"); return 2; }
+    else if (arg == "--host") {
+      const bool port = i + 1 < argc && argv[i + 1][0] >= '0' && argv[i + 1][0] <= '9';
+      host_arg = true;
+      net.emplace_back("SEGARECOMP_NET_HOST", port ? argv[++i] : "0");
+    }
+    else if (arg == "--join" && i + 1 < argc) { join_arg = true; net.emplace_back("SEGARECOMP_NET_JOIN", argv[++i]); }
+    else if (arg == "--net-delay" && i + 1 < argc) net.emplace_back("SEGARECOMP_NET_DELAY", argv[++i]);
+    else if (arg == "--net-code" && i + 1 < argc) net.emplace_back("SEGARECOMP_NET_CODE", argv[++i]);
+    else { std::fprintf(stderr, "usage: Segarecomp [--import <rom>]... [--build <rom> [--mapper <sega|rom_only|lock_on|standard>] [--aot-policy <compatibility|optimized> [--aot-model <v1|gen2>]] [--recompilation-map <off|local|online>] [--hint-alias-discovery] [--run [--region <usa|japan|europe>] [--game-arg <arg>]... [--record <file> | --replay <file> [--allow-variant] | (--host [port] | --join <address[:port]>) [--net-code <word>] [--net-delay <frames>]]] [--report <file>]]\n"); return 2; }
   }
   if (!record_arg.empty() && !replay_arg.empty()) { std::fprintf(stderr, "--record and --replay are exclusive\n"); return 2; }
   if (allow_variant_arg && replay_arg.empty()) { std::fprintf(stderr, "--allow-variant applies to --replay\n"); return 2; }
+  if (host_arg && join_arg) { std::fprintf(stderr, "--host and --join are exclusive\n"); return 2; }
+  if (!net.empty() && !host_arg && !join_arg) { std::fprintf(stderr, "--net-delay and --net-code apply to --host or --join\n"); return 2; }
+  if (!net.empty() && !run) { std::fprintf(stderr, "--host and --join apply to --run\n"); return 2; }
+  if (!net.empty() && (!record_arg.empty() || !replay_arg.empty())) { std::fprintf(stderr, "--record and --replay are for playing alone\n"); return 2; }
   if ((!record_arg.empty() || !replay_arg.empty()) && !run) { std::fprintf(stderr, "--record/--replay apply to --run\n"); return 2; }
   if (aot_model != "v1" && aot_policy != "optimized") { std::fprintf(stderr, "--aot-model requires --aot-policy optimized\n"); return 2; }
   if (!mapper.empty() && rom_path.empty()) { std::fprintf(stderr, "--mapper applies to --build\n"); return 2; }
@@ -197,6 +211,7 @@ int headless(int argc, char **argv) {
       if (entry.empty()) rc = 3;
       if (rom.supports_region()) emit("region=" + rom.region);
       if (rc == 0 && (!record_arg.empty() || !replay_arg.empty()) && rom.platform_id != "genesis") { emit("result=failed problem=--record/--replay apply to Genesis games (this is " + (rom.platform_id.empty() ? std::string("unsupported") : rom.platform_id) + ")"); rc = 2; }
+      if (rc == 0 && !net.empty() && rom.platform_id != "genesis") { emit("result=failed problem=--host and --join apply to Genesis games (this is " + (rom.platform_id.empty() ? std::string("unsupported") : rom.platform_id) + ")"); rc = 2; }
       if (rc == 0 && !replay_arg.empty() && !fs::is_regular_file(replay_arg)) { emit("result=failed problem=--replay file not found: " + u8s(replay_arg)); rc = 2; }
       if (rc != 0) {}
       else if (run && !launch_refusal(rom).empty()) { emit("run=refused reason=" + launch_refusal(rom)); rc = 5; }
@@ -205,7 +220,7 @@ int headless(int argc, char **argv) {
         RomView current = rom;
         bool restarted = false;
         for (;;) {
-          std::vector<std::pair<std::string, std::string>> session_env;   // SEG-146-T006
+          std::vector<std::pair<std::string, std::string>> session_env = net;   // SEG-146-T006
           if (!record_arg.empty()) session_env.emplace_back("SEGARECOMP_RECORD", u8s(fs::absolute(record_arg)));
           if (!replay_arg.empty()) { session_env.emplace_back("SEGARECOMP_REPLAY", u8s(fs::absolute(replay_arg))); if (allow_variant_arg) session_env.emplace_back("SEGARECOMP_ALLOW_VARIANT", "1"); }
           const auto game_run = session_env.empty() ? std::make_unique<GameRun>(current, layout, entry, game_args)

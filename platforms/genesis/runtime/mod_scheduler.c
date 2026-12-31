@@ -27,7 +27,7 @@ void genesis_mod_scheduler_supported(uint64_t out[2]) {
   out[0] = cap_bit(SEGA_MOD_CAP_HOST_LOG) | cap_bit(SEGA_MOD_CAP_FRAME_WORK_RAM) | cap_bit(SEGA_MOD_CAP_MEMORY_READ) | cap_bit(SEGA_MOD_CAP_MEMORY_WRITE) | cap_bit(SEGA_MOD_CAP_INPUT_READ) |
            cap_bit(SEGA_MOD_CAP_INPUT_INTERCEPT) | cap_bit(SEGA_MOD_CAP_HOOK_FUNCTION) | cap_bit(SEGA_MOD_CAP_STATE_MOD) |
            cap_bit(SEGA_MOD_CAP_AUDIO_COMMAND_SEND) | cap_bit(SEGA_MOD_CAP_AUDIO_EVENT_READ) |
-           cap_bit(SEGA_MOD_CAP_SCENERY_WORDS) | cap_bit(SEGA_MOD_CAP_OVERLAY_RGBA) | cap_bit(SEGA_MOD_CAP_FRAME_VDP) | cap_bit(SEGA_MOD_CAP_OUTPUT_RUMBLE) | cap_bit(SEGA_MOD_CAP_RENDER_CANVAS);   /* render.canvas: ADR 0419; output.rumble: SEG-153-T085 (ADR 0355) */ /* frame.vdp (ADR 0320): REQUIRED-only, it selects the exact-frame callback; scenery.words (SEG-140-T011) is output of the same kind: */ /* presentation output of `render`: collected by the provider adapter and presented by the host, not a scheduler service */
+           cap_bit(SEGA_MOD_CAP_SCENERY_WORDS) | cap_bit(SEGA_MOD_CAP_OVERLAY_RGBA) | cap_bit(SEGA_MOD_CAP_FRAME_VDP) | cap_bit(SEGA_MOD_CAP_OUTPUT_RUMBLE) | cap_bit(SEGA_MOD_CAP_RENDER_CANVAS) | cap_bit(SEGA_MOD_CAP_RENDER_PLAYERS);   /* render.canvas: ADR 0419; output.rumble: SEG-153-T085 (ADR 0355) */ /* frame.vdp (ADR 0320): REQUIRED-only, it selects the exact-frame callback; scenery.words (SEG-140-T011) is output of the same kind: */ /* presentation output of `render`: collected by the provider adapter and presented by the host, not a scheduler service */
   out[1] = 0;
 }
 
@@ -685,6 +685,7 @@ int genesis_mod_scheduler_present(GenesisModScheduler *s, const GenesisModExactF
   ++s->exact_calls;
   observe_audio(s, f->work_ram);
   run_phase(s, SEGA_MOD_PHASE_RENDER, s->runtime->virtual_frame_count - 1U);
+  --s->callbacks_run;   /* ADR 0420: `exact_calls` counts these. How often a picture is made is this computer's affair, and `callbacks_run` is part of the saved state, which two computers that play together compare */
   s->audio_observed_valid = 0U;
   s->features.frame = NULL;
   s->render_copy_valid = 0U;
@@ -865,6 +866,7 @@ int genesis_mod_scheduler_attach(GenesisModScheduler *s, GenesisRuntime *rt, con
   }
   s->features.asset = config->asset_count != 0U ? service_asset : NULL;   /* SEG-153-T085 (ADR 0355) */
   s->features.rumble = granted(s, SEGA_MOD_CAP_OUTPUT_RUMBLE) ? service_rumble : NULL;
+  s->features.players = granted(s, SEGA_MOD_CAP_RENDER_PLAYERS) ? config->players_api : NULL;   /* ADR 0420 */
   s->features.canvas = granted(s, SEGA_MOD_CAP_RENDER_CANVAS) ? config->canvas_api : NULL;   /* ADR 0419: recorded by the adapter, as `render` is */
   s->host.platform_features = &s->features;
   s->host.platform_features_size = (uint32_t)sizeof(SegaGenesisFeatures);

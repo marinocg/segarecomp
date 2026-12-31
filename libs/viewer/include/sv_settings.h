@@ -111,6 +111,7 @@ typedef struct SvVideoSettings {
   SvVolumeMode volume;          /* ADR 0379: solid layers with sides, shadows and light */
   /* ADR 0419: a mod's own picture (render.canvas); resolution, antialias and fps_target above serve it too */
   int canvas;                   /* 1 (default) = shown where the mod draws one, 0 = the game's own picture */
+  int other_player;             /* ADR 0420: SvOtherPlayer: where the other player's picture goes, when a mod draws one for each */
   int canvas_shadows, canvas_reflections, canvas_detail; /* SvCanvasQuality; detail from SV_CANVAS_LOW */
   int canvas_glow, canvas_field; /* percent of what the mod asks for */
   int canvas_style;             /* SvCanvasStyle */

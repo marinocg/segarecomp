@@ -60,6 +60,12 @@
     },
     {
      "path": "platforms/sdk/segarecomp_mod_canvas.h"
+    },
+    {
+     "path": "platforms/sdk/segarecomp_mod_players.h"
+    },
+    {
+     "path": "platforms/genesis/sdk/segarecomp_mod_view.h"
     }
    ],
    "history": [
@@ -167,6 +173,13 @@
      "sha256": "e84ca1d0844b1488c653aedf39570277e2b3523ad3a47820898337feeb625246",
      "change": "additive",
      "note": "ADR 0419: ABI minor 9 appends SegaGenesisFeatures::canvas and the header segarecomp_mod_canvas.h (meshes, textures, cameras, lights, instances, flat elements and player options of a picture the host draws on the graphics processor) and capability id 23 (render.canvas). Nothing changes for providers of an older minor."
+    },
+    {
+     "revision": 16,
+     "tier": "stable-additive",
+     "sha256": "7464363e419654d8018d65c0c2b6ea574327f5db956df74cfd6949fdd27319c2",
+     "change": "additive",
+     "note": "ADR 0420: ABI minor 10 appends SegaGenesisFeatures::players and the headers segarecomp_mod_players.h (a picture for each of two players, and whether they play online) and segarecomp_mod_view.h (inline drawing helpers), and capability id 24 (render.players). Nothing changes for providers of an older minor."
     }
    ]
   },
@@ -302,6 +315,13 @@
      "sha256": "f4c14005c16756770e861fea85462adcc31fdadad6f05d8619c0d0c581ac5a44",
      "change": "additive",
      "note": "ADR 0419: render.canvas (id 23), Genesis experimental, native only: a picture of the mod's own, drawn on the graphics processor."
+    },
+    {
+     "revision": 10,
+     "tier": "beta",
+     "sha256": "f140b98ab1c348e8304dafb61535cbf5b00151a8b771553096940afc265944b4",
+     "change": "additive",
+     "note": "ADR 0420: render.players (id 24), Genesis experimental, native only: a picture for each of two players."
     }
    ]
   },

@@ -5,6 +5,7 @@
 #include <segarecomp_mod.h>
 
 #include <segarecomp_mod_canvas.h>
+#include <segarecomp_mod_players.h>
 
 #include "segarecomp_mod_genesis_vdp.h" /* SEG-148-T015: the render API, exact-frame view and VDP helpers (shared with the Sega CD table: the same VDP); it includes segarecomp_genesis_vsprite.h */
 
@@ -66,6 +67,12 @@ typedef struct SegaGenesisFeatures {
   const void *e_abi_minor_9_required_canvas;
 #else
   const SegaModCanvasApi *canvas;
+#endif
+  /* Appended by ADR 0420 (ABI minor 10; declare abi.minor = 10 and required_minor = 10, and read it only when `size` covers it): a picture for each player. NULL unless render.players was granted. */
+#if defined(SEGA_MOD_TARGET_ABI_MINOR) && (SEGA_MOD_TARGET_ABI_MINOR < 10)
+  const void *e_abi_minor_10_required_players;
+#else
+  const SegaModPlayersApi *players;
 #endif
 } SegaGenesisFeatures;
 

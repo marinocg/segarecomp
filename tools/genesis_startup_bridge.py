@@ -1223,7 +1223,7 @@ def _compile_viewer_executable(compile_flags: list[str], sdl3: tuple[list[str], 
     includes = ["-I", str(runtime_dir), "-I", str(viewer_dir), "-I", str(sv_dir / "include"), "-I", str(sv_dir / "src")] + sdl3[0]
     others = [runtime_dir / "runtime.c", runtime_dir / "vdp_render.c", runtime_dir / "virtual_sprite.c", runtime_dir / "genesis_persistence.c", runtime_dir / "genesis_snapshot.c", viewer_dir / "genesis_viewer_state.c", viewer_dir / "viewer.c",
               viewer_dir / "viewer_sdl3.c", viewer_dir / "viewer_main_hook.c"] + \
-             [sv_dir / "src" / n for n in ("sv_settings.c", "sv_layout.c", "sv_menu.c", "sv_rewind.c", "sv_state_store.c", "sv_state_service.c", "sv_input_state.c", "sv_input_diag.c", "sv_font.c", "sv_font_data.c", "sv_ui.c", "sv_host.c", "sv_pages.c", "sv_draw.c", "sv_canvas.c", "sv_canvas_view.c")]
+             [sv_dir / "src" / n for n in ("sv_settings.c", "sv_layout.c", "sv_menu.c", "sv_rewind.c", "sv_state_store.c", "sv_state_service.c", "sv_input_state.c", "sv_input_diag.c", "sv_font.c", "sv_font_data.c", "sv_ui.c", "sv_host.c", "sv_pages.c", "sv_draw.c", "sv_net.c", "sv_rollback.c", "sv_canvas.c", "sv_canvas_view.c")]
     with tempfile.TemporaryDirectory() as tmp:
         # sources[0] is the main TU (the only one whose main() calls genesis_runtime_run).
         jobs = [(sources[0], ["-Dgenesis_runtime_run=genesis_viewer_hook_run"])] + [(u, ["-I", str(sources[0].parent)]) for u in sources[1:]] \
@@ -1233,7 +1233,7 @@ def _compile_viewer_executable(compile_flags: list[str], sdl3: tuple[list[str], 
         if failure is not None:
             sys.stderr.write(failure)
             return 2, None, None
-        link = subprocess.run([compile_flags[0], "-o", str(executable)] + objects + sdl3[1] + ([] if os.name == "nt" else ["-lm"]),
+        link = subprocess.run([compile_flags[0], "-o", str(executable)] + objects + sdl3[1] + (["-lws2_32"] if os.name == "nt" else ["-lm"]),
                               text=True, capture_output=True, cwd=root)
         if link.returncode != 0:
             sys.stderr.write(link.stderr)

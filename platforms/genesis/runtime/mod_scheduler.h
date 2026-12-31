@@ -113,6 +113,7 @@ typedef struct GenesisModConfig {
   uint32_t asset_count;
   GenesisModAssetLoader asset_load; /* required when asset_count != 0 */
   void *asset_ctx;
+  const SegaModPlayersApi *players_api; /* ADR 0420: the same for render.players (sv_players_record.hpp) */
   const SegaModCanvasApi *canvas_api; /* ADR 0419: the host adapter's recorder (sv_canvas_record.hpp); published as SegaGenesisFeatures::canvas only when render.canvas is granted; NULL = none */
   GenesisModRumbleSink rumble_sink; /* SEG-153-T085: committed rumble requests; NULL = discarded (headless programs) */
   void *rumble_ctx;

@@ -707,9 +707,65 @@ static void render_original(SvHost *h, int out_w, int out_h) {
   render_picture(h, &h->crt, use_src ? &src : NULL, d, h->last_h);
 }
 
+/* ADR 0420: the other player's picture into `area` of the window, through the same filters as the first one's when it is as large. */
+static void render_second(SvHost *h, SvRect area, int filtered) {
+  const SvVideoSettings *v = &h->settings.video;
+  const SvRect at = sv_layout_dest(area.w, area.h, h->second_w, h->second_h, v->aspect, filtered ? v->scale : SV_SCALE_FIT);
+  SDL_Texture *const frame = h->frame_tex, *const fine = h->fine_tex;
+  const SvVolumeMode volume = h->settings.video.volume;
+  SDL_FRect d, src;
+  d.x = (float)(area.x + at.x); d.y = (float)(area.y + at.y); d.w = (float)at.w; d.h = (float)at.h;
+  src.x = src.y = 0.0f; src.w = (float)h->second_w; src.h = (float)h->second_h;
+  if (!filtered) {
+    SDL_SetTextureScaleMode(h->second_tex, SDL_SCALEMODE_LINEAR);
+    SDL_SetTextureColorMod(h->second_tex, 255, 255, 255);
+    SDL_SetTextureAlphaMod(h->second_tex, 255);
+    SDL_SetTextureBlendMode(h->second_tex, SDL_BLENDMODE_NONE);
+    SDL_RenderTexture(h->renderer, h->second_tex, &src, &d);
+    return;
+  }
+  h->frame_tex = h->second_tex; h->fine_tex = NULL; h->settings.video.volume = SV_VOLUME_OFF;
+  render_picture(h, &h->crt_second, &src, d, h->second_h);
+  h->frame_tex = frame; h->fine_tex = fine; h->settings.video.volume = volume;
+}
+
 static void render_game(SvHost *h, int out_w, int out_h) {
+  if (h->second_w > 0 && h->second_beside && h->rewind == NULL && !h->photo.open) {
+    SvRect right;
+    const int half = out_w / 2;
+    right.x = out_w - half; right.y = 0; right.w = half; right.h = out_h;
+    render_original(h, half, out_h);
+    render_second(h, right, 1);
+    return;
+  }
   if (sv_canvas_view_prepare(h, out_w, out_h)) render_original(h, out_w, out_h);   /* ADR 0419 */
   sv_canvas_view_show(h, out_w, out_h);
+  if (h->second_w > 0 && h->rewind == NULL && !h->photo.open && h->game_rect.w > 0) {   /* a third of the picture at its lower right, in a thin frame */
+    const int u = sv_host_ui_scale(out_w, out_h);
+    SvRect box;
+    box.w = h->game_rect.w / 3; box.h = h->game_rect.h / 3;
+    {
+      const SvRect fit = sv_layout_dest(box.w, box.h, h->second_w, h->second_h, h->settings.video.aspect, SV_SCALE_FIT);
+      box.w = fit.w; box.h = fit.h;
+    }
+    box.x = h->game_rect.x + h->game_rect.w - box.w - 6 * u; box.y = h->game_rect.y + h->game_rect.h - box.h - 6 * u;
+    sv_host_fill(h, box.x - 2 * u, box.y - 2 * u, box.w + 4 * u, box.h + 4 * u, (SDL_Color){5, 12, 30, 255});
+    sv_host_fill(h, box.x - u, box.y - u, box.w + 2 * u, box.h + 2 * u, (SDL_Color){77, 103, 167, 255});
+    render_second(h, box, 0);
+  }
+}
+
+/* The standing line of online play, at the top centre. */
+static void draw_notice(SvHost *h, int out_w, int out_h) {
+  const SDL_Color text = {220, 232, 255, 255}, box = {5, 12, 30, 224}, edge = {35, 62, 120, 255}, light = {77, 103, 167, 255};
+  const int u = sv_host_ui_scale(out_w, out_h), lh = sv_ui_line_h(SV_FONT_BODY, u);
+  char line[128];
+  int w;
+  if (h->notice[0] == '\0' || h->menu_open || h->stop_screen) return;
+  sv_font_ellipsize(SV_FONT_BODY, h->notice, u, out_w - 32 * u, line, (int)sizeof line);
+  w = sv_ui_text_w(SV_FONT_BODY, u, line) + 20 * u;
+  sv_ui_frame(h, (out_w - w) / 2, 8 * u, w, lh + 12 * u, u, box, edge, light, 0);
+  sv_ui_text_shadow(h, SV_FONT_BODY, u, (out_w - w) / 2 + 10 * u, 14 * u, text, line);
 }
 
 /* The Video page's live preview: a centre crop of the picture (about 112 source pixels wide, so the scanlines and the mask are resolved) rendered with the
@@ -899,6 +955,7 @@ static void draw_scene(SvHost *h, int overlay) {
   if (h->photo.open) draw_photo_hints(h, out_w, out_h);
   if (h->rewind != NULL) sv_draw_rewind(h, out_w, out_h);   /* SEG-131: the rewind surface owns the whole window while it is open */
   if (!h->menu_open && !h->stop_screen) (void)sv_draw_rewind_hint(h, out_w, out_h);
+  draw_notice(h, out_w, out_h);
   draw_hud(h, out_w, out_h);
 }
 
@@ -939,6 +996,31 @@ static void push_toast(SvHost *h, const char *text, Uint64 ms) {
 }
 
 void sv_host_toast(SvHost *h, const char *text) { push_toast(h, text, 2600u); }
+
+/* ---- ADR 0420: online play ---- */
+void sv_host_set_notice(SvHost *h, const char *text) { if (h != NULL) snprintf(h->notice, sizeof h->notice, "%s", text != NULL ? text : ""); }
+void sv_host_set_idle(SvHost *h, void (*idle)(void *ctx), void *ctx) { if (h != NULL) { h->idle = idle; h->idle_ctx = ctx; } }
+void sv_host_offer_players(SvHost *h) { if (h != NULL) h->players_offered = 1; }
+void sv_host_set_online(SvHost *h, int online) { if (h != NULL) h->online = online != 0; }
+void sv_host_refresh(SvHost *h) {
+  if (h == NULL) return;
+  draw_scene(h, 0);
+  SDL_RenderPresent(h->renderer);
+}
+void sv_host_set_second(SvHost *h, const uint8_t *rgb, int w, int hgt, int pitch, int beside) {
+  void *to = NULL;
+  int to_pitch = 0, j;
+  if (h == NULL) return;
+  h->second_w = 0;
+  if (rgb == NULL || w <= 0 || hgt <= 0 || w > h->cfg.max_w || hgt > h->cfg.max_h || pitch < w * 3) return;
+  if (h->second_tex != NULL && (h->second_tex->w != w || h->second_tex->h != hgt)) { SDL_DestroyTexture(h->second_tex); h->second_tex = NULL; }
+  if (h->second_tex == NULL) h->second_tex = SDL_CreateTexture(h->renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, hgt);
+  if (h->second_tex == NULL || !SDL_LockTexture(h->second_tex, NULL, &to, &to_pitch)) return;
+  for (j = 0; j < hgt; ++j) tex_row((uint32_t *)(void *)((uint8_t *)to + (size_t)j * (size_t)to_pitch), rgb + (size_t)j * (size_t)pitch, w);
+  SDL_UnlockTexture(h->second_tex);
+  h->second_w = w; h->second_h = hgt; h->second_beside = beside != 0;
+}
+static void run_idle(SvHost *h) { if (h->idle != NULL) h->idle(h->idle_ctx); }
 
 /* ------------------------------------------------------------------------------------------------------------------ screenshots */
 
@@ -1072,6 +1154,10 @@ static void drop_renderer(SvHost *h) {
   volume_textures_destroy(&h->volume);
   crt_state_destroy(&h->crt);
   crt_state_destroy(&h->crt_preview);
+  crt_state_destroy(&h->crt_second);
+  if (h->second_tex != NULL) SDL_DestroyTexture(h->second_tex);
+  h->second_tex = NULL;
+  h->second_w = 0;
   tv_destroy(h->renderer, &h->tv);
   if (h->slot_tex != NULL) SDL_DestroyTexture(h->slot_tex);
   h->slot_tex = NULL;
@@ -2276,6 +2362,7 @@ static void run_menu(SvHost *h) {
   sv_pages_open_main(h);
   while (h->menu_open && !h->quit) {
     int got = SDL_WaitEventTimeout(&e, 16);
+    run_idle(h);
     while (got) {
       common_event(h, &e);
       if (e.type == SDL_EVENT_KEY_DOWN) {
@@ -2406,6 +2493,7 @@ int sv_host_open_photo(SvHost *h) {
   while (!done && !h->quit) {
     int got = SDL_WaitEventTimeout(&e, 8), i;
     float turn[2] = {0.0f, 0.0f}, move[2] = {0.0f, 0.0f}, zoom = 0.0f, dt;
+    run_idle(h);
     while (got) {
       common_event(h, &e);
       if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
@@ -2517,6 +2605,7 @@ int sv_host_open_rewind(SvHost *h) {
   while (!done && !h->quit) {
     int got = shots && settle < 16 ? 0 : SDL_WaitEventTimeout(&e, 16);
     int confirm = 0, cancel = 0;
+    run_idle(h);
     if (shots && settle < 16) SDL_Delay(16);
     while (got) {
       common_event(h, &e);

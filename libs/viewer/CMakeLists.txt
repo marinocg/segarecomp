@@ -9,7 +9,24 @@ if(NOT WIN32)
 endif()
 segarecomp_enable_warnings(segarecomp_viewer_core)
 
+# ADR 0420: online play: the UDP endpoint and the rollback session (no SDL, no console).
+add_library(segarecomp_viewer_net STATIC src/sv_net.c src/sv_rollback.c)
+add_library(segarecomp::viewer_net ALIAS segarecomp_viewer_net)
+target_include_directories(segarecomp_viewer_net PUBLIC include)
+if(WIN32)
+  target_link_libraries(segarecomp_viewer_net PUBLIC ws2_32)
+endif()
+set_target_properties(segarecomp_viewer_net PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+segarecomp_enable_warnings(segarecomp_viewer_net)
+
 if(BUILD_TESTING)
+  # ADR 0420: two machines on a bad line, refusals, hostile datagrams, loopback UDP; and which player's picture goes where.
+  add_executable(sv_rollback_test test/sv_rollback_test.c)
+  target_link_libraries(sv_rollback_test PRIVATE segarecomp::viewer_net)
+  set_target_properties(sv_rollback_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  segarecomp_enable_warnings(sv_rollback_test)
+  add_test(NAME sv_rollback_test COMMAND sv_rollback_test)
+  set_property(TEST sv_rollback_test APPEND PROPERTY LABELS full fast)
   # SEG-131: the SDL-free model and layout of the rewind surface.
   add_executable(sv_rewind_test test/sv_rewind_test.c)
   target_link_libraries(sv_rewind_test PRIVATE segarecomp::viewer_core)

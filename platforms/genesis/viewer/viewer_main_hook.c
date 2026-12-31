@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "genesis_netplay.h" /* ADR 0420 */
 #include "genesis_persistence.h"
 #include "genesis_session.h" /* SEG-146-T006: record / replay through the shared session recorder (libs/viewer/include/sv_session.h) */
 #include "genesis_session_machine.h"
@@ -39,6 +40,9 @@
 /* SEG-138-T010 (ADR 0305): a scheduled mod in the played program. mod_capture.cpp (compiled with -DSEGARECOMP_MOD_VIEWER) owns the ONE scheduler adapter shared with the headless capture. */
 int segarecomp_capture_mod_begin(GenesisRuntime *runtime);
 const struct SvCanvasStore *segarecomp_mod_canvas(void);   /* ADR 0419 */
+const struct SvPlayersStore *segarecomp_mod_players(void);   /* ADR 0420 */
+void segarecomp_mod_set_online(int online);
+void segarecomp_mod_set_again(int again);
 void segarecomp_capture_mod_end(GenesisRuntime *runtime);
 const GenesisSnapshotModState *segarecomp_scheduled_mod_snapshot(void);
 void segarecomp_mod_set_rumble_target(void (*target)(void *ctx, uint32_t port, uint32_t low, uint32_t high, uint32_t duration_ms), void *ctx);
@@ -64,9 +68,17 @@ static int g_discontinuity;
 static GenesisViewerState *g_state;              /* SEG-131: slot files and the rewind timeline of this session */
 static GenesisRasterCapture g_raster_capture; /* SEG-055: host-owned per-scanline capture buffer */
 
+static GenesisNetplay g_net;                     /* ADR 0420: online play */
+static int g_net_on;                             /* asked for: this program hosts or joined a game */
+
 #ifdef SEGARECOMP_MOD_VIEWER
 static void viewer_rumble(void *ctx, uint32_t port, uint32_t low, uint32_t high, uint32_t duration_ms) {
+  const int local = genesis_netplay_local(&g_net);
   (void)ctx;
+  if (local >= 0) {   /* online each player has the first gamepad of their own computer */
+    if ((int)port - 1 != local) return;
+    port = 1U;
+  }
   if (g_sdl != NULL) (void)sv_host_rumble(genesis_sdl3_viewer_sv_host(g_sdl), (int)port - 1, (uint16_t)low, (uint16_t)high, duration_ms);
 }
 #endif
@@ -101,7 +113,7 @@ static uint64_t perf_clock(void) { return g_inner.now_ns(g_inner.ctx); }
 static int perf_window_closed(void *ctx) {
   int closed = g_inner.window_closed(ctx);
   /* ADR 0378: the player's processor speed, taken between slices. A recorded or replayed session always runs at the hardware's speed, so its file means the same thing on every computer. */
-  g_runtime->m68k_cycle_ticks = g_session_on || g_sdl == NULL ? 0U : GENESIS_M68K_CYCLE_MASTER_TICKS - (uint32_t)sv_host_settings(genesis_sdl3_viewer_sv_host(g_sdl))->cpu_speed;
+  g_runtime->m68k_cycle_ticks = g_session_on || g_net_on || g_sdl == NULL ? 0U : GENESIS_M68K_CYCLE_MASTER_TICKS - (uint32_t)sv_host_settings(genesis_sdl3_viewer_sv_host(g_sdl))->cpu_speed;
   if (g_session_on && g_session.done) {   /* SEG-146-T006: a replay that reached its end (or diverged) ends the session; a recording that ended early keeps playing */
     if (g_session.mode == GENESIS_SESSION_REPLAY) closed = 1;
     else if (!g_session_announced) {
@@ -176,10 +188,10 @@ static void perf_after_slice(void *ctx, GenesisRuntime *runtime) {
   t = sv_perf_span_begin(&g_perf);
   viewer_after_slice(ctx, runtime);
   sv_perf_span_end(&g_perf, SV_SPAN_AUDIO_PRESENT, t);
-  genesis_viewer_state_after_slice(g_state);   /* SEG-131: the rewind cadence (a bounded in-memory snapshot every 500 ms of guest time), at the snapshot barrier */
+  if (!genesis_netplay_busy(&g_net)) genesis_viewer_state_after_slice(g_state);   /* SEG-131: the rewind cadence (a bounded in-memory snapshot every 500 ms of guest time), at the snapshot barrier */
 }
 #else
-static void perf_after_slice(void *ctx, GenesisRuntime *runtime) { (void)ctx; perf_slice_done(runtime); genesis_viewer_state_after_slice(g_state); }
+static void perf_after_slice(void *ctx, GenesisRuntime *runtime) { (void)ctx; perf_slice_done(runtime); if (!genesis_netplay_busy(&g_net)) genesis_viewer_state_after_slice(g_state); }
 #endif
 
 static void perf_write_report(const char *path, const char *status, const char *outcome, const GenesisViewerResult *r, const GenesisRuntime *runtime, const GenesisLiveFrameObserver *observer,
@@ -318,6 +330,7 @@ static int session_stop(void *ctx, char *message, size_t cap) {
 
 static const char *persist_dir(void) {
   const char *dir = getenv("SEGARECOMP_SAVE_DIR");
+  if (genesis_netplay_joining()) return NULL;   /* ADR 0420: the game of player 2 is the host's, battery memory included: nothing of it is written here */
   if (g_session_on_requested()) return NULL;   /* SEG-146-T006: a recording/replay starts from power-on and never reads or writes cartridge saves */
   if (dir == NULL || *dir == '\0') return NULL;
 #ifdef SEGARECOMP_SET_IDENTITY
@@ -329,6 +342,102 @@ static const char *persist_dir(void) {
 #else
   return dir;
 #endif
+}
+
+/* ---- ADR 0420: online play. What the session shows in the window, and what may not happen while two machines run together. ---- */
+static SvStateProvider g_states_alone;   /* the state service of this session as it is */
+static SvHost *net_window(void) { return genesis_sdl3_viewer_sv_host(g_sdl); }
+static void net_notice(void *ctx, const char *text) { (void)ctx; sv_host_set_notice(net_window(), text); }
+static void net_toast(void *ctx, const char *text) { (void)ctx; sv_host_toast(net_window(), text); }
+static void net_refresh(void *ctx) { (void)ctx; sv_host_refresh(net_window()); }
+static void net_idle(void *ctx) { genesis_netplay_idle((GenesisNetplay *)ctx); }
+static int net_no_load(void *ctx, int slot, char *error, size_t cap) {
+  (void)ctx;
+  (void)slot;
+  snprintf(error, cap, "not while two play online");
+  return -1;
+}
+static int net_no_rewind(void *ctx, char *why, size_t cap) {
+  (void)ctx;
+  snprintf(why, cap, "Rewind is not available while two play online.");
+  return 0;
+}
+static void net_session(void *ctx, int online) {
+  SvStateProvider p = g_states_alone;
+  (void)ctx;
+  if (online) { p.load_slot = net_no_load; p.rewind_available = net_no_rewind; }
+  if (g_state != NULL) sv_host_set_state_provider(net_window(), &p);
+  sv_host_set_online(net_window(), online);
+  genesis_sdl3_viewer_set_local(g_sdl, genesis_netplay_local(&g_net));
+#ifdef SEGARECOMP_MOD_VIEWER
+  segarecomp_mod_set_online(online);
+#endif
+  sv_host_rumble_stop(net_window());
+}
+static void net_again(void *ctx, int running) {
+  (void)ctx;
+#ifdef SEGARECOMP_MOD_VIEWER
+  segarecomp_mod_set_again(running);
+#else
+  (void)running;
+#endif
+}
+
+/* Opens what the environment asks for. A refusal is shown to the player and ends the program: a game that was to be played together never just starts alone. */
+static void net_open(const GenesisSnapshotMachine *machine, GenesisDispatchFunction dispatch, GenesisLiveFrameObserver *observer) {
+  GenesisNetplayView view;
+  GenesisSnapshotIdentity identity;
+  char error[240] = "";
+  int rc;
+  memset(&view, 0, sizeof view);
+  memset(&identity, 0, sizeof identity);
+  view.notice = net_notice;
+  view.toast = net_toast;
+  view.refresh = net_refresh;
+  view.session = net_session;
+  view.again = net_again;
+  (void)parse_hex32(getenv("SEGARECOMP_ROM_SHA256"), identity.source_sha256);
+#ifdef SEGARECOMP_SET_IDENTITY
+  (void)parse_hex32(SEGARECOMP_SET_IDENTITY, identity.variant_sha256);
+#else
+  (void)parse_hex32(getenv("SEGARECOMP_SAVE_VARIANT"), identity.variant_sha256);
+#endif
+  rc = genesis_netplay_open(&g_net, machine, &identity, dispatch, observer, &view, error, sizeof error);
+  if (rc < 0) {
+    fprintf(stderr, "netplay: %s\n", error);
+    genesis_sdl3_viewer_stop_screen(g_sdl, "Online play did not start", error);
+    genesis_sdl3_viewer_close(g_sdl);
+    exit(7);
+  }
+  if (rc == 0) return;
+  sv_host_set_idle(net_window(), net_idle, &g_net);
+  if (g_net.np.config.host) {
+    char text[96];
+    snprintf(text, sizeof text, "Player 2 can join: port %u", (unsigned)sv_net_port(g_net.net));
+    sv_host_toast(net_window(), text);
+    fprintf(stderr, "NETPLAY {\"event\":\"open\",\"port\":%u}\n", (unsigned)sv_net_port(g_net.net));
+  }
+}
+
+static GenesisViewerResult net_run(GenesisRuntime *runtime, GenesisDispatchFunction dispatch, const GenesisViewerOptions *options, const GenesisViewerHost *host, uint64_t allowance) {
+  int alone = 0;
+  GenesisViewerResult r = genesis_netplay_run(&g_net, host, &g_pacer, allowance, &alone);
+  if (alone && g_net.np.stats.sessions == 0U) {   /* never joined: there is nothing to go on with */
+    genesis_sdl3_viewer_stop_screen(g_sdl, "The game could not be joined", sv_netplay_end_text(g_net.np.last_end));
+    r.outcome = GENESIS_VIEWER_WINDOW_CLOSED;
+  } else if (alone) {
+    const GenesisViewerResult rest = genesis_viewer_run(runtime, dispatch, options, host, &g_pacer, allowance == UINT64_MAX ? allowance : allowance - r.dispatches);
+    r.outcome = rest.outcome;
+    r.transfer = rest.transfer;
+    r.dispatches += rest.dispatches;
+    r.slices += rest.slices;
+    r.frames_paced += rest.frames_paced;
+    r.frames_presented += rest.frames_presented;
+  }
+  sv_host_set_idle(net_window(), NULL, NULL);
+  genesis_netplay_summary(&g_net, stderr);
+  genesis_netplay_close(&g_net);
+  return r;
 }
 
 GenesisControlTransfer genesis_viewer_hook_run(GenesisRuntime *runtime, GenesisDispatchFunction dispatch,
@@ -348,6 +457,11 @@ GenesisControlTransfer genesis_viewer_hook_run(GenesisRuntime *runtime, GenesisD
   if (slice != NULL && *slice != '\0') { argv[argc++] = "--viewer-slice"; argv[argc++] = slice; }
   if (genesis_viewer_options_parse(argc, argv, &options) != 0) {
     fprintf(stderr, "viewer: malformed viewer options\n");
+    exit(3);
+  }
+  g_net_on = genesis_netplay_hosting() || genesis_netplay_joining();
+  if (g_net_on && g_session_on_requested()) {
+    fprintf(stderr, "viewer: a session is recorded or replayed alone, not online\n");
     exit(3);
   }
 #ifdef SEGARECOMP_GENESIS_SOUND
@@ -389,6 +503,7 @@ GenesisControlTransfer genesis_viewer_hook_run(GenesisRuntime *runtime, GenesisD
   if (segarecomp_capture_mod_begin(runtime) != 0) exit(5);
   segarecomp_mod_set_rumble_target(viewer_rumble, NULL);
   genesis_sdl3_viewer_set_canvas(sdl, segarecomp_mod_canvas());
+  genesis_sdl3_viewer_set_players(sdl, segarecomp_mod_players);
 #endif
   {  /* SEG-146-T006: installed after the scheduler (it wraps a scheduler's hooks) and before the first guest instruction: power-on recording / replay */
     char session_error[320];
@@ -485,6 +600,8 @@ GenesisControlTransfer genesis_viewer_hook_run(GenesisRuntime *runtime, GenesisD
     state_config.after_restore_context = runtime;
     if (g_session_on) {
       reason = "States and rewind are unavailable while a session is being recorded or replayed.";
+    } else if (genesis_netplay_joining()) {
+      reason = "This is the other player's game: they can save it, you cannot.";
     } else if (persist_dir() == NULL) {
       reason = "No save location is configured for this session: replays and recordings never use save states.";
     } else if (!parse_hex32(getenv("SEGARECOMP_ROM_SHA256"), state_config.identity.source_sha256)) {
@@ -507,7 +624,9 @@ GenesisControlTransfer genesis_viewer_hook_run(GenesisRuntime *runtime, GenesisD
     if (g_state != NULL) {
       genesis_viewer_state_provider(g_state, &provider);
       sv_host_set_state_provider(genesis_sdl3_viewer_sv_host(sdl), &provider);
+      g_states_alone = provider;
     }
+    if (g_net_on) net_open(&state_config.machine, dispatch, &observer);
   }
   if (g_session_on) {
     SvSessionControl control;
@@ -521,8 +640,8 @@ GenesisControlTransfer genesis_viewer_hook_run(GenesisRuntime *runtime, GenesisD
     sv_perf_enable(&g_perf);
     perf_write_report(perf_path, "incomplete", "running", NULL, runtime, &observer, &g_raster_capture, g_renderer, options.unthrottled, options.slice_dispatches, perf_privacy);   /* a killed session still leaves a marked report */
   }
-  GenesisViewerResult r = genesis_viewer_run(runtime, dispatch, &options, &host, &g_pacer,
-                                                dispatch_allowance == UINT32_MAX ? UINT64_MAX : dispatch_allowance);
+  const uint64_t allowance = dispatch_allowance == UINT32_MAX ? UINT64_MAX : dispatch_allowance;
+  GenesisViewerResult r = g_net_on ? net_run(runtime, dispatch, &options, &host, allowance) : genesis_viewer_run(runtime, dispatch, &options, &host, &g_pacer, allowance);
   sv_perf_pace_settle(&g_perf, g_pacer.sleep_calls, g_pacer.unthrottled); /* the last boundaries' pacer verdicts */
   sv_perf_finish(&g_perf); /* before the window closes: the session ends when the guest does, not when a stop screen is dismissed */
 #ifdef SEGARECOMP_VIEWER_FINAL_FRAME_SEAM
@@ -566,6 +685,7 @@ GenesisControlTransfer genesis_viewer_hook_run(GenesisRuntime *runtime, GenesisD
     if (canvas != SV_CANVAS_NONE) fprintf(stderr, "VIEWER_CANVAS {\"state\":\"%s\",\"chosen\":%s}\n", states[canvas], sv_host_settings(host)->video.canvas ? "true" : "false");
   }
   genesis_sdl3_viewer_set_canvas(sdl, NULL);
+  genesis_sdl3_viewer_set_players(sdl, NULL);
   segarecomp_mod_set_rumble_target(NULL, NULL);
   if (g_sdl != NULL) sv_host_rumble_stop(genesis_sdl3_viewer_sv_host(g_sdl));
   segarecomp_capture_mod_end(runtime);

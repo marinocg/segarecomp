@@ -1,0 +1,45 @@
+# Players example (ADR 0420): a second player for a fabricated one-player program, each with their own picture. The revision is the FIXTURE image of ../gameplay (not a game).
+# Native code is host code: installing it asks for the approval of this exact package identity.
+[mod]
+id = "players-example-native"
+author = "segarecomp examples"
+version = "0.1.0"
+name = "Players example (native)"
+license = "CC0-1.0"
+
+[target]
+platform = "genesis"
+
+[[target.revision]]
+label = "fixture"
+sha256 = "fc7126ee2497cfbc7e1e3337c230a967d21c4c98e44493a4dfd01ae3ff6a5a34"
+
+[[source]]
+kind = "native-c11"
+path = "src/provider.c"
+
+[abi]
+native = 2
+minor = 10
+
+[capabilities]
+required = ["frame.vdp", "frame.work_ram", "input.read", "memory.read.m68k.work_ram", "memory.write.m68k.work_ram", "render.players", "state.mod"]
+
+# Two players change the game: what the mod keeps is part of every save state, and online play saves and loads one many times a second.
+[state]
+schema = 1
+
+# The score word of the fixture program (both players collect into it) and, right after it, player 1's position.
+[[memory]]
+revision = "fixture"
+space = "m68k.work_ram"
+offset = 16
+length = 2
+access = "read-write"
+
+[[memory]]
+revision = "fixture"
+space = "m68k.work_ram"
+offset = 18
+length = 2
+access = "read"

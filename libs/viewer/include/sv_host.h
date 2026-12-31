@@ -164,6 +164,19 @@ int sv_host_quick_save(SvHost *host);
 int sv_host_quick_load(SvHost *host);
 /* Transient on-screen message (screenshot saved, binding changed, ...). */
 void sv_host_toast(SvHost *host, const char *text);
+/* ADR 0420: online play. A line that stays over the picture (and the menu) until it is replaced; NULL or "" = none. */
+void sv_host_set_notice(SvHost *host, const char *text);
+/* Shows the last picture and whatever lies over it once more: a game that waits for the other player still has a living window. */
+void sv_host_refresh(SvHost *host);
+/* Called about sixty times a second while a menu holds the game (pause menu, rewind, photo mode): the connection must not fall silent. NULL removes it. */
+void sv_host_set_idle(SvHost *host, void (*idle)(void *ctx), void *ctx);
+/* The other player's picture for the NEXT presented one: `w` x `hgt` RGB24 (at most the configured size), small in a corner, or with `beside` != 0 next to the presented one, each with half the window. It is copied, and
+ * stays until the next call; NULL = none. */
+void sv_host_set_second(SvHost *host, const uint8_t *rgb24, int w, int hgt, int pitch, int beside);
+/* A mod of this program draws a picture for each player: the menu then offers where the other one goes. */
+void sv_host_offer_players(SvHost *host);
+/* Online the two pictures are at two computers (the menu's words). */
+void sv_host_set_online(SvHost *host, int online);
 const SvSettings *sv_host_settings(const SvHost *host);
 /* SEG-153-T085 (ADR 0355): rumbles the gamepad assigned to `player` (0 or 1): low/high-frequency motor strengths 0..65535 for duration_ms (0 stops). Presentation-only: nothing
  * happens when the player switched rumble off (settings.rumble), no pad is assigned or the pad cannot rumble. Returns 1 when a pad accepted the request. */

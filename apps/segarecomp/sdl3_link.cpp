@@ -11,7 +11,13 @@ namespace segarecomp_cli {
 namespace fs = std::filesystem;
 
 namespace {
-std::vector<std::string> plain_arguments(const fs::path &lib) { return {"-L" + lib.string(), "-lSDL3", "-lm"}; }
+std::vector<std::string> plain_arguments(const fs::path &lib) {
+  std::vector<std::string> arguments{"-L" + lib.string(), "-lSDL3", "-lm"};
+#ifdef _WIN32
+  arguments.push_back("-lws2_32");   // ADR 0420: online play (sv_net.c)
+#endif
+  return arguments;
+}
 
 #ifndef _WIN32
 bool has_shared_sdl3(const fs::path &lib) {

@@ -1,4 +1,5 @@
 #include "sv_settings.h"
+#include "sv_players.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -153,6 +154,7 @@ void sv_settings_sanitize(SvSettings *s) {
   v->mesh_blend = v->mesh_blend != 0;
   v->smooth_fades = v->smooth_fades != 0;
   v->canvas = v->canvas != 0;
+  v->other_player = clampi(v->other_player, SV_OTHER_AUTO, SV_OTHER_COUNT - 1);
   v->canvas_shadows = clampi(v->canvas_shadows, SV_CANVAS_OFF, SV_CANVAS_HIGH);
   v->canvas_reflections = clampi(v->canvas_reflections, SV_CANVAS_OFF, SV_CANVAS_MEDIUM);
   v->canvas_detail = clampi(v->canvas_detail, SV_CANVAS_LOW, SV_CANVAS_HIGH);
@@ -281,6 +283,7 @@ static int apply_pair(SvSettings *s, const char *key, const char *value) {
   else if (strcmp(key, "video.smooth_layers") == 0) s->video.smooth_layers = v;
   else if (strcmp(key, "video.mesh_blend") == 0) s->video.mesh_blend = v;
   else if (strcmp(key, "video.smooth_fades") == 0) s->video.smooth_fades = v;
+  else if (strcmp(key, "video.other_player") == 0) s->video.other_player = v;
   else if (strcmp(key, "video.canvas") == 0) s->video.canvas = v;
   else if (strcmp(key, "video.canvas_shadows") == 0) s->video.canvas_shadows = v;
   else if (strcmp(key, "video.canvas_reflections") == 0) s->video.canvas_reflections = v;
@@ -351,6 +354,7 @@ size_t sv_settings_format(const SvSettings *s, char *out, size_t cap) {
   if (s->video.mesh_blend != 1) EMIT("video.mesh_blend=%d\n", s->video.mesh_blend);
   if (s->video.smooth_fades != 0) EMIT("video.smooth_fades=1\n");
   /* ADR 0419 */
+  if (s->video.other_player != SV_OTHER_AUTO) EMIT("video.other_player=%d\n", s->video.other_player);
   if (s->video.canvas != 1) EMIT("video.canvas=%d\n", s->video.canvas);
   if (s->video.canvas_shadows != SV_CANVAS_MEDIUM) EMIT("video.canvas_shadows=%d\n", s->video.canvas_shadows);
   if (s->video.canvas_reflections != SV_CANVAS_LOW) EMIT("video.canvas_reflections=%d\n", s->video.canvas_reflections);

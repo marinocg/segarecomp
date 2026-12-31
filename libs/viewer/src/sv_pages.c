@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "sv_internal.h"
+#include "sv_players.h"
 #include "sv_state_service.h"
 
 
@@ -113,6 +114,13 @@ static void build_hardware(SvHost *h, SvPage *p) {
   if (v->fps_target != SV_FPS_CONSOLE) add_toggle(p, I_FADES, "Smooth Fades", v->smooth_fades, "Colour fades move with Smooth Motion instead of stepping with the game.");
   add_note(p, sv_host_profile_active(h) ? "Saved for this game. F2 switches the renderer in the game." : "F2 switches the renderer in the game.");
 }
+/* ADR 0420: a mod that draws a picture for each player. */
+static void build_players_row(SvHost *h, SvPage *p) {
+  static const char *const where[] = {"Automatic", "Small picture", "Side by side", "Hidden"};
+  if (!h->players_offered) return;
+  add_choice(p, I_OTHER_PLAYER, "Other Player", h->settings.video.other_player, SV_OTHER_COUNT, where,
+             h->online ? "Where the other player's picture goes. Automatic: small, in the corner of yours." : "Where player 2's picture goes. Automatic: side by side here, small in the corner online.");
+}
 /* ADR 0419: the mod's own picture: the switch, and everything about how it is drawn. The panel stands beside the picture, which changes at once. */
 static void build_canvas_rows(SvHost *h, SvPage *p) {
   static const char *const which[] = {"Original game", "Mod"};
@@ -201,6 +209,7 @@ static void build_video_core(SvHost *h, SvPage *p, int full) {
   SvWidescreenCaps caps;
   int k;
   build_canvas_rows(h, p);   /* ADR 0419 */
+  build_players_row(h, p);   /* ADR 0420 */
   /* the picture and the window first, the CRT effect and its strengths after (a section of their own on the full page) */
   add_toggle(p, I_FULLSCREEN, "Fullscreen", v->fullscreen, "Borderless desktop fullscreen; no display mode change. F11 also toggles.");
   add_choice(p, I_SCALE, "Scaling", (int)v->scale, 2, scale, "Fit uses any size; Integer keeps whole-number pixel multiples when they fit.");
@@ -1039,6 +1048,7 @@ void sv_pages_apply(SvHost *h, SvMenuEvent ev) {
     case I_VSYNC: v->vsync = ev.value; sv_host_apply_video(h); break;
     case I_FPS: v->show_fps = ev.value; break;
     case I_PERF: v->perf_overlay = ev.value; break;
+    case I_OTHER_PLAYER: v->other_player = ev.value; break;
     case I_CANVAS: v->canvas = ev.value; h->canvas_broken = 0; sv_pages_rebuild(h); break;   /* ADR 0419 */
     case I_CANVAS_PRESET: sv_canvas_preset_apply(v, (SvCanvasPreset)ev.value); h->canvas_broken = 0; sv_pages_rebuild(h); break;
     case I_CANVAS_SHADOWS: v->canvas_shadows = ev.value; sv_pages_rebuild(h); break;

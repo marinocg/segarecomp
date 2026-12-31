@@ -985,7 +985,7 @@ GenesisSnapshotStatus genesis_snapshot_inspect_unsealed(const uint8_t *data, siz
 /* Everything about a container that can be decided without staging a single device: structure, integrity, identity, region, machine profile and
  * execution fingerprint. Shared by restore and by the slot lists (which must tell a usable state from a foreign one without mutating anything). */
 static GenesisSnapshotStatus precheck(const GenesisSnapshotMachine *machine, const GenesisSnapshotIdentity *identity, const uint8_t *data, size_t size,
-                                      GenesisSnapshotInfo *info, SectionView views[SEC_LAST + 1U]) {
+                                      GenesisSnapshotInfo *info, SectionView views[SEC_LAST + 1U], int sealed) {
   GenesisSnapshotStatus status;
   uint8_t fp[32];
   uint16_t flags;
@@ -996,7 +996,7 @@ static GenesisSnapshotStatus precheck(const GenesisSnapshotMachine *machine, con
 #ifndef SEGARECOMP_GENESIS_SOUND
   if (machine->z80 != NULL) return GENESIS_SNAPSHOT_BAD_ARGUMENT;
 #endif
-  status = parse_container(data, size, info, views, 1);
+  status = parse_container(data, size, info, views, sealed);
   if (status != GENESIS_SNAPSHOT_OK) return status;
   if (memcmp(info->source_sha256, identity->source_sha256, 32U) != 0 || memcmp(info->variant_sha256, identity->variant_sha256, 32U) != 0)
     return GENESIS_SNAPSHOT_WRONG_CARTRIDGE;
@@ -1070,18 +1070,18 @@ GenesisSnapshotStatus genesis_snapshot_adopt(const GenesisSnapshotMachine *machi
   return GENESIS_SNAPSHOT_OK;
 }
 
-static GenesisSnapshotStatus restore_impl(const GenesisSnapshotMachine *machine, const GenesisSnapshotIdentity *identity, const uint8_t *data, size_t size, int commit);
+static GenesisSnapshotStatus restore_impl(const GenesisSnapshotMachine *machine, const GenesisSnapshotIdentity *identity, const uint8_t *data, size_t size, int commit, int sealed);
 
 GenesisSnapshotStatus genesis_snapshot_validate(const GenesisSnapshotMachine *machine, const GenesisSnapshotIdentity *identity, const uint8_t *data, size_t size,
                                                 GenesisSnapshotInfo *info) {
   GenesisSnapshotInfo local;
   SectionView views[SEC_LAST + 1U];
-  const GenesisSnapshotStatus st = precheck(machine, identity, data, size, info != NULL ? info : &local, views);
+  const GenesisSnapshotStatus st = precheck(machine, identity, data, size, info != NULL ? info : &local, views, 1);
   if (st != GENESIS_SNAPSHOT_OK) return st;
-  return restore_impl(machine, identity, data, size, 0);   /* the same staged validation restore runs, without committing */
+  return restore_impl(machine, identity, data, size, 0, 1);   /* the same staged validation restore runs, without committing */
 }
 
-static GenesisSnapshotStatus restore_impl(const GenesisSnapshotMachine *machine, const GenesisSnapshotIdentity *identity, const uint8_t *data, size_t size, int commit) {
+static GenesisSnapshotStatus restore_impl(const GenesisSnapshotMachine *machine, const GenesisSnapshotIdentity *identity, const uint8_t *data, size_t size, int commit, int sealed) {
   GenesisSnapshotInfo info;
   SectionView views[SEC_LAST + 1U];
   GenesisSnapshotStatus status;
@@ -1097,7 +1097,7 @@ static GenesisSnapshotStatus restore_impl(const GenesisSnapshotMachine *machine,
   void *native_staged = NULL;
 #endif
 
-  status = precheck(machine, identity, data, size, &info, views);
+  status = precheck(machine, identity, data, size, &info, views, sealed);
   if (status != GENESIS_SNAPSHOT_OK) return status;
   flags = genesis_snapshot_machine_flags(machine);
 
@@ -1231,7 +1231,11 @@ done:
 }
 
 GenesisSnapshotStatus genesis_snapshot_restore(const GenesisSnapshotMachine *machine, const GenesisSnapshotIdentity *identity, const uint8_t *data, size_t size) {
-  return restore_impl(machine, identity, data, size, 1);
+  return restore_impl(machine, identity, data, size, 1, 1);
+}
+
+GenesisSnapshotStatus genesis_snapshot_restore_unsealed(const GenesisSnapshotMachine *machine, const GenesisSnapshotIdentity *identity, const uint8_t *data, size_t size) {
+  return restore_impl(machine, identity, data, size, 1, 0);
 }
 
 /* ---------------------------------------------------------------------------------------------------------------------------------- */

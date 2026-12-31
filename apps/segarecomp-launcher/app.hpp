@@ -748,6 +748,12 @@ private:
   [[nodiscard]] std::filesystem::path session_dir(const LibraryEntry &entry) const;
   [[nodiscard]] std::vector<std::filesystem::path> session_recordings(const LibraryEntry &entry) const;
   float draw_session_recordings(LibraryEntry &entry, const StatusInfo &info, float w);
+  // ADR 0420: playing with someone at another computer (Genesis). What the player typed is kept while the launcher is open.
+  enum class NetPlay { no, host, join };
+  NetPlay netplay_ = NetPlay::no;                       // one-shot: set by Host / Join, consumed by the next launch
+  char online_address_[160] = "";
+  char online_code_[32] = "";
+  float draw_online(LibraryEntry &entry, const StatusInfo &info, float w);
   // SEG-148-T016 (ADR 0359): the mods of a Sega CD game. Verifying or installing one hashes the whole disc, so both run on one worker with a copy of the entry; the result is merged here. Each job below
   // remembers the variant it was started for ("" = Vanilla), so its result can only reach that variant.
   struct ScdModResult { std::string id, package; bool install = false; PatchPreview preview; PatchInstall installed; LibraryEntry entry; };

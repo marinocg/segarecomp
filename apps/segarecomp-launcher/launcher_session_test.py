@@ -96,6 +96,21 @@ def main():
         check(done.returncode == 2 and "apply to Genesis games" in done.stdout and session_log.read_text() == before, "a Master System game is refused, not started: " + done.stdout)
 
 
+        # ---- ADR 0420: playing with someone at another computer ----
+        done = run("--build", str(rom), "--run", "--host", "42000", "--net-code", "moon", "--net-delay", "2")
+        check(done.returncode == 0 and "host=42000 join=- code=moon delay=2" in last_session(), "--host reaches the program: " + last_session() + done.stdout + done.stderr)
+        done = run("--build", str(rom), "--run", "--host")
+        check(done.returncode == 0 and "host=0 join=- code=- delay=-" in last_session(), "--host alone means the usual port")
+        done = run("--build", str(rom), "--run", "--join", "192.0.2.7:42000")
+        check(done.returncode == 0 and "host=- join=192.0.2.7:42000 code=- delay=-" in last_session(), "--join reaches the program")
+        before = session_log.read_text()
+        for args, reason in ((("--run", "--host", "--join", "a"), "exclusive"), (("--host",), "apply to --run"), (("--run", "--net-code", "x"), "apply to --host or --join"),
+                             (("--run", "--host", "--record", "a.rec"), "playing alone")):
+            done = run("--build", str(rom), *args)
+            check(done.returncode == 2 and reason in done.stderr, f"{args} is refused: {done.stderr}")
+        done = run("--build", str(sms), "--run", "--host")
+        check(done.returncode == 2 and "apply to Genesis games" in done.stdout and session_log.read_text() == before, "a Master System game is not hosted: " + done.stdout)
+
         # The window: the details page's "Record this session" switch, Play, and a Replay of the newest recording (the game double logs what it was handed).
         gui_dir = tmp / "gui"
         gui_dir.mkdir()
@@ -129,6 +144,11 @@ def main():
         lines = gui_log.read_text().splitlines()
         check(len(lines) == 2 and "replay=" in lines[1] and "session-1.rec" in lines[1] and "variant=1" in lines[1] and "record=-" in lines[1], "a Replay hands the newest recording and the variant flag to the program: " + repr(lines))
         check("session=replay allow_variant=1" in "\n".join(trace), "the replay is traced")
+        page = ["frames 10", "focus_card 0", "frames 4", "key Return", "frames 8", "expect page=details"]
+        trace = gui_run(page + ["session_record on", "online_code moon", "online_host", "wait_play_end", "online_join 192.0.2.7", "wait_play_end", "frames 4", "quit"])
+        lines = gui_log.read_text().splitlines()[2:]
+        check(len(lines) == 2 and "record=- replay=-" in lines[0] and "host=0 join=- code=moon" in lines[0] and "host=- join=192.0.2.7 code=moon" in lines[1], "Host and Join of the Play Online card: " + repr(lines))
+        check("online=host" in "\n".join(trace) and "online=join" in "\n".join(trace), "both are traced")
 
     if failures:
         print(len(failures), "failure(s)")
