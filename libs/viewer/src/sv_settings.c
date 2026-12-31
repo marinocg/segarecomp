@@ -43,6 +43,13 @@ void sv_video_defaults(SvVideoSettings *v) {
   v->stereo_depth = SV_STEREO_DEPTH_DEFAULT;
   v->antialias = SV_AA_4X;   /* ADR 0399: the Clean preset */
   v->mesh_blend = 1;
+  v->canvas = 1;
+  v->canvas_shadows = SV_CANVAS_MEDIUM;
+  v->canvas_reflections = SV_CANVAS_LOW;
+  v->canvas_detail = SV_CANVAS_HIGH;
+  v->canvas_glow = 100;
+  v->canvas_field = 100;
+  v->canvas_style = SV_CANVAS_NATURAL;
   v->tv_scaling = 1;   /* ADR 0418 */
   v->tv_scanlines = SV_TV_SCANLINES_DEFAULT;
   v->tv_mask = SV_TV_MASK_DEFAULT;
@@ -145,6 +152,14 @@ void sv_settings_sanitize(SvSettings *s) {
   v->smooth_layers = clampi(v->smooth_layers, SV_SMOOTH_OFF, SV_SMOOTH_COUNT - 1);
   v->mesh_blend = v->mesh_blend != 0;
   v->smooth_fades = v->smooth_fades != 0;
+  v->canvas = v->canvas != 0;
+  v->canvas_shadows = clampi(v->canvas_shadows, SV_CANVAS_OFF, SV_CANVAS_HIGH);
+  v->canvas_reflections = clampi(v->canvas_reflections, SV_CANVAS_OFF, SV_CANVAS_MEDIUM);
+  v->canvas_detail = clampi(v->canvas_detail, SV_CANVAS_LOW, SV_CANVAS_HIGH);
+  v->canvas_glow = clampi(v->canvas_glow, 0, 200);
+  v->canvas_field = clampi(v->canvas_field, SV_CANVAS_FIELD_MIN, SV_CANVAS_FIELD_MAX);
+  v->canvas_style = clampi(v->canvas_style, SV_CANVAS_NATURAL, SV_CANVAS_CONSOLE);
+  v->canvas_choices = clampi(v->canvas_choices, 0, 99999999);
   v->resolution = clampi(v->resolution, SV_RESOLUTION_WINDOW, SV_RESOLUTION_MAX);
   if ((unsigned)v->blend >= (unsigned)SV_BLEND_COUNT) v->blend = SV_BLEND_OFF;
   v->window_w = (v->window_w >= 160 && v->window_w <= 16384) ? v->window_w : 0;
@@ -179,7 +194,7 @@ static int parse_int(const char *text, int *out) {
   long v;
   if (*text == '\0') return 0;
   v = strtol(text, &end, 10);
-  if (end == text || *end != '\0' || v < -100000L || v > 100000L) return 0;
+  if (end == text || *end != '\0' || v < -99999999L || v > 99999999L) return 0;
   *out = (int)v;
   return 1;
 }
@@ -266,6 +281,14 @@ static int apply_pair(SvSettings *s, const char *key, const char *value) {
   else if (strcmp(key, "video.smooth_layers") == 0) s->video.smooth_layers = v;
   else if (strcmp(key, "video.mesh_blend") == 0) s->video.mesh_blend = v;
   else if (strcmp(key, "video.smooth_fades") == 0) s->video.smooth_fades = v;
+  else if (strcmp(key, "video.canvas") == 0) s->video.canvas = v;
+  else if (strcmp(key, "video.canvas_shadows") == 0) s->video.canvas_shadows = v;
+  else if (strcmp(key, "video.canvas_reflections") == 0) s->video.canvas_reflections = v;
+  else if (strcmp(key, "video.canvas_detail") == 0) s->video.canvas_detail = v;
+  else if (strcmp(key, "video.canvas_glow") == 0) s->video.canvas_glow = v;
+  else if (strcmp(key, "video.canvas_field") == 0) s->video.canvas_field = v;
+  else if (strcmp(key, "video.canvas_style") == 0) s->video.canvas_style = v;
+  else if (strcmp(key, "video.canvas_choices") == 0) s->video.canvas_choices = v;
   else if (strcmp(key, "video.blend") == 0) s->video.blend = (SvBlendMode)v;
   else if (strcmp(key, "video.window_w") == 0) s->video.window_w = v;
   else if (strcmp(key, "video.window_h") == 0) s->video.window_h = v;
@@ -327,6 +350,15 @@ size_t sv_settings_format(const SvSettings *s, char *out, size_t cap) {
   if (s->video.smooth_layers != SV_SMOOTH_OFF) EMIT("video.smooth_layers=%d\n", s->video.smooth_layers);
   if (s->video.mesh_blend != 1) EMIT("video.mesh_blend=%d\n", s->video.mesh_blend);
   if (s->video.smooth_fades != 0) EMIT("video.smooth_fades=1\n");
+  /* ADR 0419 */
+  if (s->video.canvas != 1) EMIT("video.canvas=%d\n", s->video.canvas);
+  if (s->video.canvas_shadows != SV_CANVAS_MEDIUM) EMIT("video.canvas_shadows=%d\n", s->video.canvas_shadows);
+  if (s->video.canvas_reflections != SV_CANVAS_LOW) EMIT("video.canvas_reflections=%d\n", s->video.canvas_reflections);
+  if (s->video.canvas_detail != SV_CANVAS_HIGH) EMIT("video.canvas_detail=%d\n", s->video.canvas_detail);
+  if (s->video.canvas_glow != 100) EMIT("video.canvas_glow=%d\n", s->video.canvas_glow);
+  if (s->video.canvas_field != 100) EMIT("video.canvas_field=%d\n", s->video.canvas_field);
+  if (s->video.canvas_style != SV_CANVAS_NATURAL) EMIT("video.canvas_style=%d\n", s->video.canvas_style);
+  if (s->video.canvas_choices != 0) EMIT("video.canvas_choices=%d\n", s->video.canvas_choices);
   if (s->video.blend != SV_BLEND_OFF) EMIT("video.blend=%d\n", (int)s->video.blend);
   if (s->video.tv != 0) EMIT("video.tv=1\n");   /* ADR 0418 */
   if (s->video.tv_scaling != 1) EMIT("video.tv_scaling=%d\n", s->video.tv_scaling);
@@ -652,6 +684,14 @@ static const struct { const char *name, *key; unsigned bit; OptionValue values[1
   {NULL, "video.smooth_layers=", SV_OPT_LAYERS, {{NULL, 0}}},
   {NULL, "video.mesh_blend=", SV_OPT_MESH, {{NULL, 0}}},
   {NULL, "video.smooth_fades=", SV_OPT_FADES, {{NULL, 0}}},
+  {NULL, "video.canvas=", SV_OPT_CANVAS, {{NULL, 0}}},   /* ADR 0419 */
+  {NULL, "video.canvas_shadows=", SV_OPT_CANVAS_SHADOWS, {{NULL, 0}}},
+  {NULL, "video.canvas_reflections=", SV_OPT_CANVAS_REFLECTIONS, {{NULL, 0}}},
+  {NULL, "video.canvas_detail=", SV_OPT_CANVAS_DETAIL, {{NULL, 0}}},
+  {NULL, "video.canvas_glow=", SV_OPT_CANVAS_GLOW, {{NULL, 0}}},
+  {NULL, "video.canvas_field=", SV_OPT_CANVAS_FIELD, {{NULL, 0}}},
+  {NULL, "video.canvas_style=", SV_OPT_CANVAS_STYLE, {{NULL, 0}}},
+  {NULL, "video.canvas_choices=", SV_OPT_CANVAS_CHOICES, {{NULL, 0}}},
 };
 #define K_OPTIONS (sizeof k_options / sizeof k_options[0])
 
@@ -669,6 +709,14 @@ static int option_get(const SvSettings *s, unsigned bit) {
     case SV_OPT_LAYERS: return s->video.smooth_layers;
     case SV_OPT_MESH: return s->video.mesh_blend;
     case SV_OPT_FADES: return s->video.smooth_fades;
+    case SV_OPT_CANVAS: return s->video.canvas;
+    case SV_OPT_CANVAS_SHADOWS: return s->video.canvas_shadows;
+    case SV_OPT_CANVAS_REFLECTIONS: return s->video.canvas_reflections;
+    case SV_OPT_CANVAS_DETAIL: return s->video.canvas_detail;
+    case SV_OPT_CANVAS_GLOW: return s->video.canvas_glow;
+    case SV_OPT_CANVAS_FIELD: return s->video.canvas_field;
+    case SV_OPT_CANVAS_STYLE: return s->video.canvas_style;
+    case SV_OPT_CANVAS_CHOICES: return s->video.canvas_choices;
     default: return (int)s->video.volume;
   }
 }
@@ -686,6 +734,14 @@ static void option_set(SvSettings *s, unsigned bit, int v) {
     case SV_OPT_LAYERS: s->video.smooth_layers = v; break;
     case SV_OPT_MESH: s->video.mesh_blend = v; break;
     case SV_OPT_FADES: s->video.smooth_fades = v; break;
+    case SV_OPT_CANVAS: s->video.canvas = v; break;
+    case SV_OPT_CANVAS_SHADOWS: s->video.canvas_shadows = v; break;
+    case SV_OPT_CANVAS_REFLECTIONS: s->video.canvas_reflections = v; break;
+    case SV_OPT_CANVAS_DETAIL: s->video.canvas_detail = v; break;
+    case SV_OPT_CANVAS_GLOW: s->video.canvas_glow = v; break;
+    case SV_OPT_CANVAS_FIELD: s->video.canvas_field = v; break;
+    case SV_OPT_CANVAS_STYLE: s->video.canvas_style = v; break;
+    case SV_OPT_CANVAS_CHOICES: s->video.canvas_choices = v; break;
     default: s->video.volume = (SvVolumeMode)v; break;
   }
 }
@@ -710,6 +766,37 @@ SvHardwarePreset sv_hardware_preset(const SvVideoSettings *v) {
   return SV_HW_CUSTOM;
 }
 const char *sv_hardware_preset_name(SvHardwarePreset p) { return (unsigned)p < (unsigned)SV_HW_CUSTOM ? k_hw_presets[p].name : "Custom"; }
+
+/* ADR 0419 */
+static const struct { int resolution, antialias, shadows, reflections, detail, glow, style; } k_canvas_presets[SV_CANVAS_PRESET_CUSTOM] = {
+  {1, SV_AA_4X, SV_CANVAS_MEDIUM, SV_CANVAS_LOW, SV_CANVAS_HIGH, 100, SV_CANVAS_CONSOLE},
+  {3, SV_AA_OFF, SV_CANVAS_LOW, SV_CANVAS_OFF, SV_CANVAS_LOW, 100, SV_CANVAS_NATURAL},
+  {SV_RESOLUTION_WINDOW, SV_AA_4X, SV_CANVAS_MEDIUM, SV_CANVAS_LOW, SV_CANVAS_HIGH, 100, SV_CANVAS_NATURAL},
+  {SV_RESOLUTION_WINDOW, SV_AA_16X, SV_CANVAS_HIGH, SV_CANVAS_MEDIUM, SV_CANVAS_HIGH, 100, SV_CANVAS_NATURAL},
+};
+void sv_canvas_preset_apply(SvVideoSettings *v, SvCanvasPreset p) {
+  if ((unsigned)p >= (unsigned)SV_CANVAS_PRESET_CUSTOM) return;
+  v->resolution = k_canvas_presets[p].resolution; v->antialias = k_canvas_presets[p].antialias; v->canvas_shadows = k_canvas_presets[p].shadows; v->canvas_reflections = k_canvas_presets[p].reflections;
+  v->canvas_detail = k_canvas_presets[p].detail; v->canvas_glow = k_canvas_presets[p].glow; v->canvas_style = k_canvas_presets[p].style;
+}
+SvCanvasPreset sv_canvas_preset(const SvVideoSettings *v) {
+  int p;
+  for (p = 0; p < SV_CANVAS_PRESET_CUSTOM; ++p)
+    if (v->resolution == k_canvas_presets[p].resolution && v->antialias == k_canvas_presets[p].antialias && v->canvas_shadows == k_canvas_presets[p].shadows && v->canvas_reflections == k_canvas_presets[p].reflections &&
+        v->canvas_detail == k_canvas_presets[p].detail && v->canvas_glow == k_canvas_presets[p].glow && v->canvas_style == k_canvas_presets[p].style) return (SvCanvasPreset)p;
+  return SV_CANVAS_PRESET_CUSTOM;
+}
+static int digit_at(int option) { int d = 1; while (--option > 0) d *= 10; return d; }
+int sv_canvas_choice(const SvVideoSettings *v, int option, int count, int initial) {
+  const int kept = option >= 1 && option <= SV_CANVAS_OPTIONS ? v->canvas_choices / digit_at(option) % 10 : 0;
+  return kept >= 1 && kept <= count ? kept - 1 : initial;
+}
+void sv_canvas_choose(SvVideoSettings *v, int option, int choice) {
+  int d;
+  if (option < 1 || option > SV_CANVAS_OPTIONS || choice < 0 || choice > 7) return;
+  d = digit_at(option);
+  v->canvas_choices += (choice + 1 - v->canvas_choices / d % 10) * d;
+}
 
 void sv_options_copy(SvSettings *to, const SvSettings *from, unsigned options) {
   size_t i;
@@ -789,7 +876,7 @@ int sv_profile_save(const SvVideoSettings *video, const char *path) {
 }
 
 int sv_profile_save_options(const SvSettings *settings, const char *path, unsigned options) {
-  char text[512], temporary[1100];
+  char text[1024], temporary[1100];
   int n;
   size_t i;
   FILE *f;

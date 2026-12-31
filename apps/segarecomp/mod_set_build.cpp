@@ -35,7 +35,7 @@ std::string named(const mod::Package &p) { return "\"" + p.manifest.id + "\""; }
 
 // Presentation output: only one member of a built set may have any (the host composes one mod's picture; merging two is not defined).
 bool presents(const std::vector<std::string> &granted, const mod::Manifest &m) {
-  return has(granted, "overlay.rgba") || has(granted, "scenery.words") || has(granted, "frame.vdp") || has(granted, "present.transform") || !mod::geometry_declaration_text(m).empty();
+  return has(granted, "overlay.rgba") || has(granted, "scenery.words") || has(granted, "frame.vdp") || has(granted, "present.transform") || has(granted, "render.canvas") || !mod::geometry_declaration_text(m).empty();
 }
 
 std::uint32_t mode_bits(const std::string &mode) { return mode == "before" ? 1U : mode == "after" ? 2U : mode == "before-after" ? 3U : 4U; }   // GENESIS_HOOK_MODE_*

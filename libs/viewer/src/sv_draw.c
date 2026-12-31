@@ -40,7 +40,7 @@ static PageClass page_class(int page_id) {
 static void page_widths(int page_id, int *want, int *least) {
   switch (page_id) {
     case PAGE_MAIN: *want = 500; *least = 330; break;
-    case PAGE_QUICK: *want = 460; *least = 330; break;
+    case PAGE_QUICK: case PAGE_CANVAS: *want = 460; *least = 330; break;
     case PAGE_VIDEO: case PAGE_HARDWARE: *want = 840; *least = 460; break;
     case PAGE_CONTROLS: *want = 700; *least = 460; break;
     case PAGE_AUDIO: *want = 600; *least = 400; break;

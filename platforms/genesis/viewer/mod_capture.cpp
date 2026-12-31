@@ -11,6 +11,7 @@
 // after that guest frame; the run then continues, so equal final digests with and without it prove the restore lost nothing.
 #include "segarecomp/luau_api.hpp"
 #include "segarecomp/sha256.hpp"
+#include "sv_canvas_record.hpp"   // ADR 0419: render.canvas
 #include "mod_render_adapter.hpp"   // SEG-148-T015: the render-output adapter shared with the Sega CD mod host (render API, staging, the compatibility table)
 // SEG-141-T003 (ADR 0327): a program with several mods (SEGARECOMP_MOD_SET) links both provider kinds; a single-mod program links exactly the one it carries.
 #if defined(SEGARECOMP_MOD_NATIVE) || defined(SEGARECOMP_MOD_SET)
@@ -384,6 +385,15 @@ int load_asset(void *ctx, std::uint32_t index, const std::uint8_t **data, std::u
   return SEGA_MOD_OK;
 }
 
+// ADR 0419: the drawing mod's callback with both kinds of output around it: the canvas first, so that a picture it left incomplete faults the callback before the overlays are committed.
+bool wants_canvas(const SegarecompModMemberRow &row) { return (std::string(",") + row.capabilities + ",").find(",render.canvas,") != std::string::npos; }
+void canvas_phase(void *state, const SegaModHost *host) {
+  if (host->phase != SEGA_MOD_PHASE_RENDER) { g.native_phase_entry(state, host); return; }
+  canvas::begin();
+  g.native_phase_entry(state, host);
+  canvas::finish();
+}
+
 // Loads one member's provider and fills its scheduler configuration. False = refused (reported).
 bool configure(Member &m, bool lead, GenesisModConfig &c) {
   c = GenesisModConfig{};
@@ -398,6 +408,7 @@ bool configure(Member &m, bool lead, GenesisModConfig &c) {
       g.native_phase_entry = native->phase;
       m.native_table.phase = ra::wrapped_phase;
       c.render_api = ra::render_api();
+      if (wants_canvas(m.row)) { canvas::bind(canvas::Binding{bind_in_render, bind_fault, bind_callback_ok, bind_usable}); c.canvas_api = canvas::api(); }
     }
     c.provider = &m.native_table;
     c.provider_state = native_state;
@@ -507,7 +518,7 @@ bool configure(Member &m, bool lead, GenesisModConfig &c) {
 
 bool draws(const SegarecompModMemberRow &row) {
   const std::string names = std::string(",") + row.capabilities + ",";
-  return names.find(",overlay.rgba,") != std::string::npos || names.find(",scenery.words,") != std::string::npos || names.find(",frame.vdp,") != std::string::npos;
+  return names.find(",overlay.rgba,") != std::string::npos || names.find(",scenery.words,") != std::string::npos || names.find(",frame.vdp,") != std::string::npos || wants_canvas(row);
 }
 
 }  // namespace
@@ -519,6 +530,13 @@ void segarecomp_mod_set_rumble_target(void (*target)(void *ctx, std::uint32_t po
   g_rumble_target = target;
   g_rumble_target_ctx = ctx;
 }
+
+// ADR 0419: whether the program holds a mod that draws on the canvas (known before it is attached: the window is opened for it), and what it described last.
+int segarecomp_mod_has_canvas(void) {
+  for (const SegarecompModMemberRow &row : artifact_rows()) if (wants_canvas(row)) return 1;
+  return 0;
+}
+const SvCanvasStore *segarecomp_mod_canvas(void) { return canvas::store(); }
 
 // 0 = the mods are attached; nonzero = refused (the program must not run a half-configured mod: the caller exits).
 int segarecomp_capture_mod_begin(GenesisRuntime *runtime) {
@@ -542,7 +560,7 @@ int segarecomp_capture_mod_begin(GenesisRuntime *runtime) {
 #ifdef SEGARECOMP_MOD_HAS_LUAU
   g.provider = g.lead->luau.get();
 #endif
-  ra::bind(genesis_binding(), g.native_phase_entry);
+  ra::bind(genesis_binding(), canvas_phase);
   const char *why = "";
 #ifdef SEGARECOMP_MOD_SET
   std::uint8_t identity[32];
@@ -697,12 +715,12 @@ void segarecomp_capture_mod_end(GenesisRuntime *runtime) {
                 static_cast<unsigned long long>(g.checkpoint_frame), g.checkpoint_wanted ? (g.checkpoint_done ? g.checkpoint_status.c_str() : "not_reached") : "none", g.checkpoint_digest.c_str(), g.loaded_digest.c_str());
 #ifdef SEGARECOMP_MOD_SET
   std::string members;
-  for (const auto &m : g.members) members += std::string(members.empty() ? "{" : ",{") + member_summary(*m, m.get() == g.lead) + hook_summary(*m) + "}";
+  for (const auto &m : g.members) members += std::string(members.empty() ? "{" : ",{") + member_summary(*m, m.get() == g.lead) + (m.get() == g.lead ? canvas::report() : std::string()) + hook_summary(*m) + "}";
   std::fprintf(stderr, "MOD_SET_SUMMARY {\"set_identity\":\"%s\",\"members\":[%s],\"rumble_output\":{\"forwarded\":%llu,\"ignored_stops\":%llu},%s}\n", segarecomp_mod_set_identity, members.c_str(),
                static_cast<unsigned long long>(g_rumble_forwarded), static_cast<unsigned long long>(g_rumble_ignored_stops), state);
   genesis_mod_set_detach(g.set.get());
 #else
-  std::fprintf(stderr, "MOD_SUMMARY {%s,%s%s}\n", member_summary(*g.lead, true).c_str(), state, hook_summary(*g.lead).c_str());
+  std::fprintf(stderr, "MOD_SUMMARY {%s,%s%s}\n", (member_summary(*g.lead, true) + canvas::report()).c_str(), state, hook_summary(*g.lead).c_str());
   genesis_mod_scheduler_detach(g.scheduler);
 #endif
 }

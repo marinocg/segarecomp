@@ -898,14 +898,14 @@ void rom_read_service() {
     h.rom.clear();
     h.init(kAllPhases, kMemCaps);
     check(h.attach_result == 1 && std::string(h.rejection) == "E_RANGE_DECLARATION", "an empty ROM range is refused");
-    h.custom = {{R, 0U, 2048U, GENESIS_MOD_ACCESS_READ}, {R, 4096U, 2049U, GENESIS_MOD_ACCESS_READ}};
+    h.custom = {{R, 0U, 2048U, GENESIS_MOD_ACCESS_READ}, {R, 4096U, 30721U, GENESIS_MOD_ACCESS_READ}};
     h.rom.assign(4097U, 0U);
     h.init(kAllPhases, kMemCaps);
-    check(h.attach_result == 1 && std::string(h.rejection) == "E_RANGE_DECLARATION", "more than 4096 ROM bytes are refused");
-    h.custom = {{R, 0U, 2048U, GENESIS_MOD_ACCESS_READ}, {R, 4096U, 2048U, GENESIS_MOD_ACCESS_READ}};
-    h.rom.assign(4096U, 0U);
+    check(h.attach_result == 1 && std::string(h.rejection) == "E_RANGE_DECLARATION", "more than 32768 ROM bytes are refused");
+    h.custom = {{R, 0U, 2048U, GENESIS_MOD_ACCESS_READ}, {R, 4096U, 30720U, GENESIS_MOD_ACCESS_READ}};
+    h.rom.assign(32768U, 0U);
     h.init(kAllPhases, kMemCaps);
-    check(h.attach_result == 0, "exactly 4096 ROM bytes attach");
+    check(h.attach_result == 0, "exactly 32768 ROM bytes attach");
     h.init(kAllPhases, cap(SEGA_MOD_CAP_HOST_LOG));
     check(h.attach_result == 1 && std::string(h.rejection) == "E_RANGE_DECLARATION", "a ROM range without memory.read is refused");
   }

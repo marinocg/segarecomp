@@ -31,7 +31,7 @@ extern "C" {
 #define GENESIS_MOD_RANGES_MAX 16U
 #define GENESIS_MOD_WORK_RAM_BYTES 65536U
 /* SEG-152-T018 (ADR 0321): declared m68k.rom read ranges (SEGA_GEN_SPACE_M68K_ROM, GENESIS_MOD_ACCESS_READ only) are materialised from the effective image at build; bounds below. */
-#define GENESIS_MOD_ROM_BYTES_MAX 4096U         /* sum of the ROM ranges' lengths */
+#define GENESIS_MOD_ROM_BYTES_MAX 32768U        /* sum of the ROM ranges' lengths */
 #define GENESIS_MOD_ROM_READS_MAX 4096U         /* read operations per callback */
 #define GENESIS_MOD_ROM_READ_BYTES_MAX 8192U    /* bytes read per callback */
 
@@ -113,6 +113,7 @@ typedef struct GenesisModConfig {
   uint32_t asset_count;
   GenesisModAssetLoader asset_load; /* required when asset_count != 0 */
   void *asset_ctx;
+  const SegaModCanvasApi *canvas_api; /* ADR 0419: the host adapter's recorder (sv_canvas_record.hpp); published as SegaGenesisFeatures::canvas only when render.canvas is granted; NULL = none */
   GenesisModRumbleSink rumble_sink; /* SEG-153-T085: committed rumble requests; NULL = discarded (headless programs) */
   void *rumble_ctx;
 } GenesisModConfig;

@@ -109,6 +109,12 @@ typedef struct SvVideoSettings {
   int fps_target;               /* SV_FPS_CONSOLE, SV_FPS_DISPLAY or SV_FPS_MIN..MAX pictures per second */
   SvBlendMode blend;            /* dither blending */
   SvVolumeMode volume;          /* ADR 0379: solid layers with sides, shadows and light */
+  /* ADR 0419: a mod's own picture (render.canvas); resolution, antialias and fps_target above serve it too */
+  int canvas;                   /* 1 (default) = shown where the mod draws one, 0 = the game's own picture */
+  int canvas_shadows, canvas_reflections, canvas_detail; /* SvCanvasQuality; detail from SV_CANVAS_LOW */
+  int canvas_glow, canvas_field; /* percent of what the mod asks for */
+  int canvas_style;             /* SvCanvasStyle */
+  int canvas_choices;           /* the mod's options, a decimal digit each from option 1 on: 0 = as the mod starts, 1 = its first choice .. 8 */
   int window_w, window_h;                /* last windowed size in points, 0 = default */
 } SvVideoSettings;
 
@@ -211,7 +217,15 @@ int sv_patch_defaults_apply(SvSettings *settings, const char *widescreen, const 
 enum { SV_OPT_BLEND = 1, SV_OPT_CPU = 2, SV_OPT_FPS = 4, SV_OPT_STEREO = 8, SV_OPT_VOLUME = 16,
   /* ADR 0399: not a patch's: the hardware renderer's options, which belong to a game (its profile) */
   SV_OPT_HARDWARE = 32, SV_OPT_RESOLUTION = 64, SV_OPT_ANTIALIAS = 128, SV_OPT_POLYGONS = 256, SV_OPT_SPRITES = 512, SV_OPT_LAYERS = 1024, SV_OPT_MESH = 2048, SV_OPT_FADES = 4096,
-  SV_OPT_RENDERER = 4 | (8192 - 32) };
+  SV_OPT_RENDERER = 4 | (8192 - 32),
+  /* ADR 0419: a mod's own picture: they belong to the game's (the variant's) profile */
+  SV_OPT_CANVAS = 8192, SV_OPT_CANVAS_SHADOWS = 16384, SV_OPT_CANVAS_REFLECTIONS = 32768, SV_OPT_CANVAS_DETAIL = 65536, SV_OPT_CANVAS_GLOW = 131072, SV_OPT_CANVAS_FIELD = 262144, SV_OPT_CANVAS_STYLE = 524288,
+  SV_OPT_CANVAS_CHOICES = 1048576, SV_OPT_CANVAS_ALL = 4 | 64 | 128 | (2097152 - 8192) };
+void sv_canvas_preset_apply(SvVideoSettings *video, SvCanvasPreset preset);
+SvCanvasPreset sv_canvas_preset(const SvVideoSettings *video);
+/* A mod's option (from 1): the choice in effect, from 0, and changing it. */
+int sv_canvas_choice(const SvVideoSettings *video, int option, int count, int initial);
+void sv_canvas_choose(SvVideoSettings *video, int option, int choice);
 /* Sets every option a preset names (not `hardware` itself); SV_HW_CUSTOM changes nothing. The second tells which preset the settings are. */
 void sv_hardware_preset_apply(SvVideoSettings *video, SvHardwarePreset preset);
 SvHardwarePreset sv_hardware_preset(const SvVideoSettings *video);

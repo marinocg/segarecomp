@@ -70,7 +70,7 @@ namespace {
 
 // SEG-058 (ADR 0120): the shared SDL3 viewer foundation, one list for the Genesis and the Master System recipes (settings, layout/CRT math, menu
 // model, input state and diagnostics, host and pause pages), compiled as strict C11 next to the console adapter.
-constexpr const char *kViewerFoundationSources[] = {"sv_settings.c", "sv_layout.c", "sv_menu.c", "sv_rewind.c", "sv_state_store.c", "sv_state_service.c", "sv_input_state.c", "sv_input_diag.c", "sv_font.c", "sv_font_data.c", "sv_ui.c", "sv_host.c", "sv_pages.c", "sv_draw.c"};
+constexpr const char *kViewerFoundationSources[] = {"sv_settings.c", "sv_layout.c", "sv_menu.c", "sv_rewind.c", "sv_state_store.c", "sv_state_service.c", "sv_input_state.c", "sv_input_diag.c", "sv_font.c", "sv_font_data.c", "sv_ui.c", "sv_host.c", "sv_pages.c", "sv_draw.c", "sv_canvas.c", "sv_canvas_view.c"};
 
 using segarecomp_cli::Environment;
 using segarecomp_cli::kProcessTimedOut;
@@ -1511,7 +1511,13 @@ int build_genesis_program(Options &options, Log &log, const std::string &sha, co
     add(final_only, build.runtime / "virtual_sprite.c", "virtual-sprite");   // SEG-140-T008: the F14 compositor the played program's viewer adapter runs for a provider's virtual sprites
     for (const char *name : {"viewer.c", "viewer_sdl3.c"})
       add(final_only, build.viewer / name, std::string("viewer-") + name,
-          options.geometry_declaration.empty() || std::string_view(name) != "viewer_sdl3.c" ? std::vector<std::string>{} : std::vector<std::string>{"-DSEGARECOMP_GEOMETRY_DECLARATION=\"" + options.geometry_declaration + "\""});
+          [&] {
+            std::vector<std::string> f;
+            if (std::string_view(name) != "viewer_sdl3.c") return f;
+            if (!options.geometry_declaration.empty()) f.push_back("-DSEGARECOMP_GEOMETRY_DECLARATION=\"" + options.geometry_declaration + "\"");
+            if (options.mod_set || options.native_mod || (options.luau && options.luau_scheduled)) f.push_back("-DSEGARECOMP_MOD_VIEWER=1");   // ADR 0419: it asks the scheduler's host whether a mod draws on the canvas
+            return f;
+          }());
     add(final_only, build.runtime / "genesis_persistence.c", "genesis-persistence");  // SEG-131: SRAM / EEPROM persistence (plain C11), loaded and committed by the viewer hook
     add(final_only, build.runtime / "genesis_snapshot.c", "genesis-snapshot", {"-DSEGARECOMP_GENESIS_SOUND"});  // SEG-131: whole-machine snapshots (sound build: Z80, PSG, YM2612, mixer)
     add(final_only, build.viewer / "genesis_viewer_state.c", "viewer-state", {"-DSEGARECOMP_GENESIS_SOUND"});  // SEG-131: slot files / rewind behind the shared viewer's state provider

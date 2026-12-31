@@ -48,7 +48,7 @@ inline constexpr std::size_t kMaxDiscArchiveBytes = kMaxDiscPackageBytes + (1U <
 inline constexpr std::size_t kMaxBiosDigests = 8;
 inline constexpr std::uint64_t kMaxDiscOffset = 0x7FFFFFFFU;   // the manifest's integer limit; every CD image lies below it
 inline constexpr unsigned kNativeAbiMajor = 2;
-inline constexpr unsigned kNativeAbiMinor = 8;   // ADR 0320 decision 10: equals SEGA_MOD_ABI_MINOR; a manifest `abi.minor` above it is E_ABI_MINOR_TOO_NEW
+inline constexpr unsigned kNativeAbiMinor = 9;   // ADR 0320 decision 10: equals SEGA_MOD_ABI_MINOR; a manifest `abi.minor` above it is E_ABI_MINOR_TOO_NEW
 
 // ---- platform adapters (ADR 0280): a table of capability sets, never a class hierarchy ----
 enum class Support { unsupported, experimental, supported_with_limitations, supported_and_tested };
@@ -326,7 +326,7 @@ struct EditRanges {
 
 // Declaration check run by the reader and `mod check`: known space of the platform, non-empty and inside the space, 16/32-bit friendly (no alignment is imposed on the range itself), a declared revision label,
 // no exact duplicate, and an access backed by the declared `memory.read.<space>` / `memory.write.<space>` capability. Stable classes: E_MEMORY_RANGE, E_MEMORY_SPACE, E_MEMORY_ACCESS, E_MEMORY_REVISION,
-// E_MEMORY_DUPLICATE, E_MEMORY_COUNT, E_CAPABILITY_INCONSISTENT, E_MEMORY_ROM_BUDGET (ADR 0321: `m68k.rom` ranges are read-only, revision-named, at most 4096 bytes per revision in total; ADR 0357: Master System `z80.rom` ranges likewise, at most 32768 bytes).
+// E_MEMORY_DUPLICATE, E_MEMORY_COUNT, E_CAPABILITY_INCONSISTENT, E_MEMORY_ROM_BUDGET (ADR 0321: `m68k.rom` ranges are read-only, revision-named, at most 32768 bytes per revision in total; ADR 0357: Master System `z80.rom` ranges likewise, at most 32768 bytes).
 [[nodiscard]] std::optional<Rejection> check_memory(const Manifest &manifest);
 // Declaration check run by the reader and `mod check` (SEG-139-T004): ratios are canonical decimal "N:M" (no leading zeros, terms 1..4096) inside 4:3..32:9 with min <= max; scenes require
 // `aspect_max`, are at most 32, have token ids in strictly ascending order and at least one component each, components from kGeometryComponents strictly ascending. A geometry object that

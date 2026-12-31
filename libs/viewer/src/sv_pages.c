@@ -113,6 +113,50 @@ static void build_hardware(SvHost *h, SvPage *p) {
   if (v->fps_target != SV_FPS_CONSOLE) add_toggle(p, I_FADES, "Smooth Fades", v->smooth_fades, "Colour fades move with Smooth Motion instead of stepping with the game.");
   add_note(p, sv_host_profile_active(h) ? "Saved for this game. F2 switches the renderer in the game." : "F2 switches the renderer in the game.");
 }
+/* ADR 0419: the mod's own picture: the switch, and everything about how it is drawn. The panel stands beside the picture, which changes at once. */
+static void build_canvas_rows(SvHost *h, SvPage *p) {
+  static const char *const which[] = {"Original game", "Mod"};
+  const int state = sv_host_canvas_state(h);
+  SvItem *item;
+  if (state == SV_CANVAS_NONE) return;
+  add_choice(p, I_CANVAS, "Picture", h->settings.video.canvas, 2, which, "This mod draws the game anew on the graphics processor. The game itself runs the same either way. F2 or a right stick click switches at any time.");
+  if (state == SV_CANVAS_NO_GPU) { if (p->count > 0) sv_item_disable(&p->items[p->count - 1], "The mod's picture needs a graphics processor with Vulkan or Metal; none was found."); return; }
+  if (!h->settings.video.canvas) return;
+  item = sv_page_add(p, SV_ITEM_BUTTON, I_GO_CANVAS, "Mod Picture Options");
+  if (item != NULL) { sv_item_set_icon(item, "settings"); sv_item_set_hint(item, "The mod's own options, resolution, anti-aliasing, shadows, reflections, detail, glow, field of view and photo mode."); }
+}
+static void build_canvas(SvHost *h, SvPage *p) {
+  static const char *const preset[] = {"Retro", "Light", "Balanced", "Ultra", "Custom"};
+  static const char *const lines[] = {"Window", "224 lines (console)", "448 lines", "672 lines", "896 lines", "1120 lines", "1344 lines", "1568 lines", "1792 lines"};
+  static const char *const aa[] = {"Off", "4x multisample", "4x + supersample"};
+  static const char *const quality[] = {"Off", "Low", "Medium", "High"}, *const bounce[] = {"Off", "Half resolution", "Full resolution"};
+  static const char *const style[] = {"Natural", "Vivid", "Console colours"};
+  const SvVideoSettings *v = &h->settings.video;
+  const int now = (int)sv_canvas_preset(v);
+  int option;
+  for (option = 1; option <= SV_CANVAS_OPTIONS; ++option) {
+    const char *names[8], *label;
+    int count = 0, at = 0;
+    if ((label = sv_canvas_option(h, option, names, &count, &at)) == NULL) continue;
+    if (option == 1) section(p, "This mod");
+    add_choice(p, I_CANVAS_OPTION + option, label, at, count, names, option == 1 ? "An option of this mod. F4 or a left stick click changes it in the game." : "An option of this mod.");
+  }
+  section(p, "Quality");
+  add_choice(p, I_CANVAS_PRESET, "Preset", now, now == SV_CANVAS_PRESET_CUSTOM ? 5 : 4, preset, "Retro draws it as the console could have shown it. Light suits built-in graphics, Balanced most computers, Ultra fast graphics cards.");
+  add_choice(p, I_RESOLUTION, "Resolution", v->resolution, SV_RESOLUTION_MAX + 1, lines, "How finely the scene is drawn. Window uses every pixel of the window. Texts and gauges are always sharp.");
+  add_choice(p, I_ANTIALIAS, "Anti-aliasing", v->antialias, SV_AA_COUNT, aa, "Smooth edges. Supersampling also calms fine patterns and reflections, at four times the work.");
+  add_choice(p, I_CANVAS_SHADOWS, "Shadows", v->canvas_shadows, SV_CANVAS_QUALITIES, quality, "How sharp and how soft-edged the sun's shadows are.");
+  add_choice(p, I_CANVAS_REFLECTIONS, "Reflections", v->canvas_reflections, 3, bounce, "The scene mirrored in water and wet ground, where the mod has any. Off mirrors only the sky.");
+  { static const char *const detail[] = {"Low", "Medium", "High"}; add_choice(p, I_CANVAS_DETAIL, "Scene Detail", v->canvas_detail - SV_CANVAS_LOW, 3, detail, "How much the mod draws: small things and distant scenery."); }
+  add_slider(p, I_CANVAS_GLOW, "Glow", v->canvas_glow, 0, 200, 10, "%", "Light that spills around the sun, lamps and other bright things.");
+  add_slider(p, I_CANVAS_FIELD, "Field of View", v->canvas_field, SV_CANVAS_FIELD_MIN, SV_CANVAS_FIELD_MAX, 5, "%", "Wider shows more and feels faster.");
+  add_choice(p, I_CANVAS_STYLE, "Colours", v->canvas_style, SV_CANVAS_STYLES, style, "Console colours uses the 512 colours of the original machine, with its dots in between.");
+  if ((h->effects & SV_FX_FPS) != 0u) add_fps(h, p);
+  section(p, "View");
+  add_toggle(p, I_CANVAS_SPLIT, "Split View", h->canvas_split, "The original at the left, the mod's picture at the right. Shift+F2 in the game.");
+  { SvItem *item = sv_page_add(p, SV_ITEM_BUTTON, I_PHOTO, "Photo Mode"); if (item != NULL) { sv_item_set_icon(item, "video"); sv_item_set_hint(item, "Stops the game and gives you the camera. F6 in the game."); } }
+}
+
 static void build_effects(SvHost *h, SvPage *p) {
   static const char *const blend[] = {"Off", "Checkerboard", "Checkerboard + lines"};
   static const char *const volume[] = {"Off", "Subtle", "Strong", "Extreme"};
@@ -156,6 +200,7 @@ static void build_video_core(SvHost *h, SvPage *p, int full) {
   const char *ws_status;
   SvWidescreenCaps caps;
   int k;
+  build_canvas_rows(h, p);   /* ADR 0419 */
   /* the picture and the window first, the CRT effect and its strengths after (a section of their own on the full page) */
   add_toggle(p, I_FULLSCREEN, "Fullscreen", v->fullscreen, "Borderless desktop fullscreen; no display mode change. F11 also toggles.");
   add_choice(p, I_SCALE, "Scaling", (int)v->scale, 2, scale, "Fit uses any size; Integer keeps whole-number pixel multiples when they fit.");
@@ -647,6 +692,7 @@ void sv_pages_rebuild(SvHost *h) {
     case PAGE_QUICK: build_video_core(h, p, 0); break;
     case PAGE_VIDEO: build_video_core(h, p, 1); break;
     case PAGE_HARDWARE: build_hardware(h, p); break;
+    case PAGE_CANVAS: build_canvas(h, p); break;
     case PAGE_CONTROLS: build_controls(h, p); break;
     case PAGE_PADSTATUS: build_padstatus(h, p); break;
     case PAGE_AUDIO: build_audio(h, p); break;
@@ -710,7 +756,7 @@ void sv_pages_back(SvHost *h) {
 
 int sv_pages_wants_preview(const SvHost *h) {
   const SvPage *p = h->menu.depth > 0 ? &h->menu.stack[h->menu.depth - 1] : NULL;
-  return p != NULL && (p->page_id == PAGE_VIDEO || p->page_id == PAGE_QUICK || p->page_id == PAGE_HARDWARE) && h->listen.kind == SV_LISTEN_NONE;
+  return p != NULL && (p->page_id == PAGE_VIDEO || p->page_id == PAGE_QUICK || p->page_id == PAGE_HARDWARE || p->page_id == PAGE_CANVAS) && h->listen.kind == SV_LISTEN_NONE;
 }
 
 /* ---- binding listener ---- */
@@ -832,6 +878,8 @@ void sv_pages_apply(SvHost *h, SvMenuEvent ev) {
       case I_REWIND: sv_pages_close(h); h->want_rewind = 1; return;   /* the rewind surface opens when the pause menu has closed (sv_host.c) */
       case I_GO_QUICK: open_page(h, PAGE_QUICK, "QUICK SETTINGS"); return;
       case I_GO_VIDEO: open_page(h, PAGE_VIDEO, "VIDEO & DISPLAY"); return;
+      case I_GO_CANVAS: open_page(h, PAGE_CANVAS, "MOD PICTURE"); return;
+      case I_PHOTO: sv_pages_close(h); h->want_photo = 1; return;
       case I_GO_HARDWARE: open_page(h, PAGE_HARDWARE, "HARDWARE RENDERER"); return;
       case I_GO_CONTROLS: open_page(h, PAGE_CONTROLS, "CONTROLS"); return;
       case I_GO_PADSTATUS: open_page(h, PAGE_PADSTATUS, "CONTROLLER STATUS"); return;
@@ -921,6 +969,12 @@ void sv_pages_apply(SvHost *h, SvMenuEvent ev) {
     return;
   }
   /* SV_EVENT_CHANGED */
+  if (ev.item_id > I_CANVAS_OPTION && ev.item_id <= I_CANVAS_OPTION + SV_CANVAS_OPTIONS) {   /* ADR 0419: the mod's own option */
+    sv_canvas_choose(v, ev.item_id - I_CANVAS_OPTION, ev.value);
+    sv_host_mark_dirty(h);
+    sv_pages_rebuild(h);
+    return;
+  }
   switch (ev.item_id) {
     case I_FULLSCREEN: v->fullscreen = ev.value; sv_host_apply_video(h); break;
     case I_SCALE: v->scale = (SvScaleMode)ev.value; break;
@@ -985,10 +1039,19 @@ void sv_pages_apply(SvHost *h, SvMenuEvent ev) {
     case I_VSYNC: v->vsync = ev.value; sv_host_apply_video(h); break;
     case I_FPS: v->show_fps = ev.value; break;
     case I_PERF: v->perf_overlay = ev.value; break;
+    case I_CANVAS: v->canvas = ev.value; h->canvas_broken = 0; sv_pages_rebuild(h); break;   /* ADR 0419 */
+    case I_CANVAS_PRESET: sv_canvas_preset_apply(v, (SvCanvasPreset)ev.value); h->canvas_broken = 0; sv_pages_rebuild(h); break;
+    case I_CANVAS_SHADOWS: v->canvas_shadows = ev.value; sv_pages_rebuild(h); break;
+    case I_CANVAS_REFLECTIONS: v->canvas_reflections = ev.value; sv_pages_rebuild(h); break;
+    case I_CANVAS_DETAIL: v->canvas_detail = ev.value + SV_CANVAS_LOW; sv_pages_rebuild(h); break;
+    case I_CANVAS_GLOW: v->canvas_glow = ev.value; break;
+    case I_CANVAS_FIELD: v->canvas_field = ev.value; break;
+    case I_CANVAS_STYLE: v->canvas_style = ev.value; sv_pages_rebuild(h); break;
+    case I_CANVAS_SPLIT: h->canvas_split = ev.value; return;   /* for this session */
     case I_RENDERER: v->hardware = ev.value; sv_pages_rebuild(h); repaint = 1; break;   /* its row appears and disappears with it */
     case I_HW_PRESET: sv_hardware_preset_apply(v, (SvHardwarePreset)ev.value); sv_pages_rebuild(h); repaint = 1; break;   /* ADR 0399 */
-    case I_RESOLUTION: v->resolution = ev.value; sv_pages_rebuild(h); repaint = 1; break;
-    case I_ANTIALIAS: v->antialias = ev.value; sv_pages_rebuild(h); repaint = 1; break;
+    case I_RESOLUTION: v->resolution = ev.value; h->canvas_broken = 0; sv_pages_rebuild(h); repaint = 1; break;
+    case I_ANTIALIAS: v->antialias = ev.value; h->canvas_broken = 0; sv_pages_rebuild(h); repaint = 1; break;
     case I_POLYGONS: v->smooth_polygons = ev.value; sv_pages_rebuild(h); repaint = 1; break;
     case I_SPRITES: v->smooth_sprites = ev.value; sv_pages_rebuild(h); repaint = 1; break;
     case I_LAYERS: v->smooth_layers = ev.value; sv_pages_rebuild(h); repaint = 1; break;

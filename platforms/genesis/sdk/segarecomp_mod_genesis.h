@@ -4,6 +4,8 @@
 
 #include <segarecomp_mod.h>
 
+#include <segarecomp_mod_canvas.h>
+
 #include "segarecomp_mod_genesis_vdp.h" /* SEG-148-T015: the render API, exact-frame view and VDP helpers (shared with the Sega CD table: the same VDP); it includes segarecomp_genesis_vsprite.h */
 
 #define SEGA_MOD_PLATFORM SEGA_MOD_PLATFORM_GENESIS
@@ -58,6 +60,12 @@ typedef struct SegaGenesisFeatures {
    * committed with the callback (the latest request per port wins); the host drives the player's gamepad only when the player enabled rumble and the pad supports it, and never feeds anything back:
    * it is presentation-only output, not guest state, not saved, and a request is not an error when nothing rumbles. Out-of-range arguments are a range fault. NULL unless output.rumble was granted. */
   int (*rumble)(uint32_t port, uint32_t low, uint32_t high, uint32_t duration_ms);
+#endif
+  /* Appended by ADR 0419 (ABI minor 9; declare abi.minor = 9 and required_minor = 9, and read it only when `size` covers it): the hardware canvas. NULL unless render.canvas was granted. */
+#if defined(SEGA_MOD_TARGET_ABI_MINOR) && (SEGA_MOD_TARGET_ABI_MINOR < 9)
+  const void *e_abi_minor_9_required_canvas;
+#else
+  const SegaModCanvasApi *canvas;
 #endif
 } SegaGenesisFeatures;
 
