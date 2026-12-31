@@ -12,9 +12,11 @@
 extern "C" {
 #endif
 
-#define SEGA_MOD_PLAYERS_VIEW_MAX_WIDTH 320U
+#define SEGA_MOD_PLAYERS_VIEW_WIDTH 320U      /* up to here a picture is shown whole wherever it stands */
+#define SEGA_MOD_PLAYERS_VIEW_MAX_WIDTH 1664U /* a wider one is a widescreen picture: its middle 320 columns are the picture, the rest lies beside it; an even width */
 #define SEGA_MOD_PLAYERS_VIEW_MAX_HEIGHT 240U
 #define SEGA_MOD_PLAYERS_SECRET 1U /* only that player may see it: shown online to that player alone, and never on a shared screen (hidden hands, fog of war) */
+#define SEGA_MOD_PLAYERS_SMALL 2U  /* what the small picture in the corner shows for that player, where it should be less than the whole one: without a status display that nobody could read there. At most 320 wide */
 
 typedef struct SegaModPlayersApi {
   uint32_t size; /* the host's sizeof */
@@ -22,7 +24,11 @@ typedef struct SegaModPlayersApi {
   /* Any phase. 1 while two computers play this game together, 0 otherwise. It changes between two frames, at the same frame on both computers, so a rule of the game may depend on it. */
   uint32_t (*online)(void);
   /* `render` only. The picture of `player` (1 or 2) for the frame this callback describes: width x height pixels of 4 bytes (R, G, B, unused), rows top to bottom, tightly packed. It is copied. A player without one sees
-   * the game's own picture. The last call for a player wins. SEGA_MOD_OK; a wrong player, a size of 0 or above the maximum, NULL or unknown flags are a range fault, another phase is a phase fault. */
+   * the game's own picture. The last call for a player wins, for the whole picture and for the small one (`flags` SMALL, which goes with no other flag). SEGA_MOD_OK; a wrong player, a size of 0 or above the maximum, an odd width above 320, NULL or unknown flags are a range fault, another phase is a phase
+   * fault.
+   *
+   * Widescreen: draw 320 + 2 * margin columns, the margin being the one the console's frame view reports for this frame (Genesis: `SegaGenesisFrameView::side`, 0 when nothing is shown beside the picture). They fill the
+   * window of a player who sees this picture alone; the small picture in the corner (without one of its own) and the two side by side show the middle 320 columns. A width that does not fit the player's widescreen setting shows them too. */
   int (*view)(uint32_t player, uint32_t width, uint32_t height, const uint8_t *rgba, uint32_t flags);
 } SegaModPlayersApi;
 

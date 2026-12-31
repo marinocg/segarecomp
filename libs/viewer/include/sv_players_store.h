@@ -6,7 +6,11 @@
 extern "C" {
 #endif
 typedef struct SvPlayersPicture { const uint8_t *rgb; int w, h, secret; } SvPlayersPicture;   /* RGB24, tightly packed; rgb NULL = none: the game's own picture is this player's */
-typedef struct SvPlayersStore { SvPlayersPicture picture[2]; } SvPlayersStore;
+#define SV_PLAYERS_WIDTH 320   /* SEGA_MOD_PLAYERS_VIEW_WIDTH: a wider picture is a widescreen one around its middle columns */
+typedef struct SvPlayersStore {
+  SvPlayersPicture picture[2];
+  SvPlayersPicture small[2];   /* what the small picture shows for that player instead */
+} SvPlayersStore;
 #ifdef __cplusplus
 }
 #endif

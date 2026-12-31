@@ -377,25 +377,67 @@ void genesis_sdl3_viewer_set_players(GenesisSdl3Viewer *v, const SvPlayersStore 
 }
 void genesis_sdl3_viewer_set_local(GenesisSdl3Viewer *v, int local) { if (v != NULL) v->local = local; }
 
-/* ADR 0420: gives the host the other player's picture and, where this player has one of their own, or both stand side by side, the first one too. 1 = the game's own picture is the first: present it as always. */
+/* What the producer drew beside the picture: the produced frame's own identity, never the saved preference. */
+static SvWidescreenMode extension_mode(const GenesisExtensionResult *r) {
+  return r->mode == GENESIS_EXT_MODE_SPRITES ? SV_WIDESCREEN_ENHANCED_GAMEPLAY : r->mode == GENESIS_EXT_MODE_BACKGROUNDS ? SV_WIDESCREEN_EXTENDED_BACKGROUNDS : SV_WIDESCREEN_ORIGINAL;
+}
+
+/* A picture of ADR 0420 on its way to the host. `side`: the widescreen columns on each side of what `rgb` points to. */
+typedef struct PlayersView { const uint8_t *rgb; int w, h, pitch, side; } PlayersView;
+static PlayersView players_view(const SvPlayersPicture *p) {
+  PlayersView v;
+  v.side = p->w > SV_PLAYERS_WIDTH ? (p->w - SV_PLAYERS_WIDTH) / 2 : 0;
+  v.rgb = p->rgb + (size_t)v.side * 3U; v.w = p->w - 2 * v.side; v.h = p->h; v.pitch = p->w * 3;
+  return v;
+}
+
+/* Dither Blending for a picture that is not the game's. `slot`: one of the two the window may show. */
+static void players_blend(const GenesisSdl3Viewer *v, SvPlayersPicture *p, unsigned slot) {
+  static uint8_t *blended[2];
+  if (v->fx == NULL || v->fx->blend == SV_BLEND_OFF) return;
+  if (blended[slot] == NULL) blended[slot] = (uint8_t *)malloc((size_t)GENESIS_EXT_MAX_WIDTH * GENESIS_FRAME_MAX_HEIGHT * 3U);
+  if (blended[slot] == NULL) return;   /* no memory: unblended */
+  (void)sv_fx_blend(p->rgb, blended[slot], p->w, p->h, (size_t)p->w * 3U, v->fx->blend);
+  p->rgb = blended[slot];
+}
+
+/* ADR 0420: gives the host the other player's picture and, where this player has one of their own, or both stand side by side, the first one too. PLAYERS_OWN = the game's own picture is the
+ * first: present it as always. PLAYERS_OWN_BESIDE = the same, but in one half of the window: without the widescreen columns, with the status display a mod drew. Else what the host answered. */
+enum { PLAYERS_OWN = 1, PLAYERS_OWN_BESIDE = 2 };
 static int present_players(GenesisSdl3Viewer *v, const uint8_t *game, int w, int hgt) {
   const SvPlayersStore *store = v->players != NULL ? v->players() : NULL;
   SvPlayerPicture has[2];
-  SvPlayersPicture own;
-  const SvPlayersPicture *first, *second;
+  SvPlayersPicture own, first, second;
   SvPlayersPlan plan;
+  PlayersView at;
   int i;
-  if (store == NULL) return 1;
+  if (store == NULL) return PLAYERS_OWN;
   own.rgb = game; own.w = w; own.h = hgt; own.secret = 0;
   for (i = 0; i < 2; ++i) { has[i].drawn = store->picture[i].rgb != NULL; has[i].secret = store->picture[i].secret; }
   plan = sv_players_plan(has, v->local, (SvOtherPlayer)sv_host_settings(v->host)->video.other_player);
-  first = plan.main == SV_PICTURE_GAME ? &own : &store->picture[plan.main];
-  second = plan.second == SV_PICTURE_NONE ? NULL : plan.second == SV_PICTURE_GAME ? &own : &store->picture[plan.second];
-  sv_host_set_second(v->host, second != NULL ? second->rgb : NULL, second != NULL ? second->w : 0, second != NULL ? second->h : 0, second != NULL ? second->w * 3 : 0, plan.beside);
-  if (plan.main == SV_PICTURE_GAME && !plan.beside) return 1;
+  first = plan.main == SV_PICTURE_GAME ? own : store->picture[plan.main];
+  if (plan.second == SV_PICTURE_NONE) sv_host_set_second(v->host, NULL, 0, 0, 0, 0);
+  else {
+    second = plan.second == SV_PICTURE_GAME ? own : store->picture[plan.second];
+    if (plan.beside) players_blend(v, &second, 1U);   /* the small picture is scaled down, which blends it already */
+    else if (store->small[v->local == 1 ? 0 : 1].rgb != NULL) second = store->small[v->local == 1 ? 0 : 1];
+    at = players_view(&second);
+    sv_host_set_second(v->host, at.rgb, at.w, at.h, at.pitch, plan.beside);
+  }
+  if (plan.main == SV_PICTURE_GAME && !plan.beside) return PLAYERS_OWN;
   v->fx_count = 0;   /* no in-between pictures of the game's own */
   if (v->fx != NULL) v->fx->ready = 0;
-  return sv_host_present(v->host, first->rgb, first->w, first->h, first->w * 3);
+  if (plan.main == SV_PICTURE_GAME) return PLAYERS_OWN_BESIDE;
+  players_blend(v, &first, 0U);
+  at = players_view(&first);
+  if (at.side > 0 && !plan.beside && v->ext_attached && v->frame_sequence != NULL && v->ext.result.sequence == *v->frame_sequence) {   /* a widescreen picture: the host shows it when it is as wide as the player asked for */
+    SvExtendedSurface wide;
+    memset(&wide, 0, sizeof wide);
+    wide.rgb24 = first.rgb; wide.size = (size_t)first.w * (size_t)first.h * 3U; wide.width = first.w; wide.height = first.h; wide.pitch = at.pitch; wide.side = at.side;
+    wide.sequence = v->ext.result.sequence; wide.mode = extension_mode(&v->ext.result); wide.status = SV_WS_AVAILABLE; wide.source = SV_EXTSRC_AUTHORED;
+    return sv_host_present_extended(v->host, at.rgb, at.w, at.h, at.pitch, wide.sequence, &wide);
+  }
+  return sv_host_present(v->host, at.rgb, at.w, at.h, at.pitch);
 }
 
 static int sdl_present(void *ctx, const GenesisFrameArtifact *frame) {
@@ -403,6 +445,7 @@ static int sdl_present(void *ctx, const GenesisFrameArtifact *frame) {
   static uint8_t rgb[GENESIS_FRAME_MAX_WIDTH * GENESIS_FRAME_MAX_HEIGHT * 3];
   const unsigned width = GENESIS_FRAME_ARTIFACT_WIDTH(frame);
   const unsigned height = GENESIS_FRAME_ARTIFACT_HEIGHT(frame);
+  int players;
   if (width == 0U || width > GENESIS_FRAME_MAX_WIDTH || height == 0U || height > GENESIS_FRAME_MAX_HEIGHT) return -1;
   {
     const uint64_t t_rgb = sv_perf_span_begin(v->perf);
@@ -410,8 +453,8 @@ static int sdl_present(void *ctx, const GenesisFrameArtifact *frame) {
     sv_perf_span_end(v->perf, SV_SPAN_RGB_CONVERT, t_rgb);
   }
   {
-    const int rc = present_players(v, rgb, (int)width, (int)height);
-    if (rc <= 0) return rc;
+    players = present_players(v, rgb, (int)width, (int)height);
+    if (players <= 0) return players;
   }
   if (v->ext_attached && v->frame_sequence != NULL) {
     const GenesisExtensionResult *r = &v->ext.result;
@@ -436,9 +479,7 @@ static int sdl_present(void *ctx, const GenesisFrameArtifact *frame) {
       surface.hud_rows = (int)r->hud_rows;   /* ADR 0318: the window-plane HUD band at the bottom; the host keeps it centred and black-bordered */
       surface.top_rows = (int)r->top_band_rows;   /* ADR 0353: top rows the producer recomposed (HUD centred, scenery placed); the host shows them from the surface */
       surface.sequence = r->sequence;
-      /* the produced frame's own identity, never the saved preference */
-      surface.mode = r->mode == GENESIS_EXT_MODE_SPRITES ? SV_WIDESCREEN_ENHANCED_GAMEPLAY
-                     : (r->mode == GENESIS_EXT_MODE_BACKGROUNDS ? SV_WIDESCREEN_EXTENDED_BACKGROUNDS : SV_WIDESCREEN_ORIGINAL);
+      surface.mode = extension_mode(r);
       surface.status = r->status == GENESIS_EXT_AVAILABLE ? SV_WS_AVAILABLE : (r->status == GENESIS_EXT_PARTIAL ? SV_WS_PARTIAL : SV_WS_UNAVAILABLE);
       if (v->ext.compat != NULL && r->sequence == sequence) {   /* SEG-124: only the frame's own provider verdict; never inferred from the title, mode or pixels */
         v->compat_stats.frames += 1U;
@@ -499,11 +540,25 @@ static int sdl_present(void *ctx, const GenesisFrameArtifact *frame) {
         }
       }
       sv_host_set_scene(v->host, v->ext.compat != NULL && r->sequence == sequence && r->compat_accepted != 0U ? r->scene : ""); /* SEG-139-T004: the provider's own scene name for THIS frame, never inferred */
-      int rc = fx_present(v, width, height, &surface, sequence);
+      int rc;
+      if (players == PLAYERS_OWN_BESIDE) {
+        SvPlayersPicture whole = {rgb, (int)width, (int)height, 0}, replaced = {surface.native_picture, (int)width, (int)height, 0};
+        players_blend(v, &whole, 0U);
+        if (replaced.rgb != NULL) players_blend(v, &replaced, 1U);
+        surface.native_picture = replaced.rgb;
+        surface.side = 0; surface.shift = 0; surface.width = surface.pitch = 0;   /* refused as an extension; what replaces the game's status display still counts */
+        return sv_host_present_extended(v->host, whole.rgb, (int)width, (int)height, (int)(width * 3U), sequence, &surface);
+      }
+      rc = fx_present(v, width, height, &surface, sequence);
       if (rc > 0) rc = sv_host_present_extended(v->host, fx_blend_finished(v, rgb, width, height, &surface), (int)width, (int)height, (int)(width * 3U), sequence, &surface);
       if (surface.overlay_rgba != NULL && sv_host_replacement_withheld(v->host) != 0) v->compat_stats.hud_frames -= 1U;   /* SEG-148-T015: a withdrawn HUD was not served */
       return rc;
     }
+  }
+  if (players == PLAYERS_OWN_BESIDE) {
+    SvPlayersPicture whole = {rgb, (int)width, (int)height, 0};
+    players_blend(v, &whole, 0U);
+    return sv_host_present(v->host, whole.rgb, (int)width, (int)height, (int)(width * 3U));
   }
   {
     const int rc = fx_present(v, width, height, NULL, 0U);

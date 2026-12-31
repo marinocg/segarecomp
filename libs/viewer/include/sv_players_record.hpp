@@ -26,7 +26,7 @@ struct Binding {
 struct Picture { std::vector<std::uint8_t> rgb; std::uint32_t w = 0, h = 0, flags = 0; };
 struct State {
   Binding bind;
-  Picture staged[2], shown[2];
+  Picture staged[4], shown[4];   // of player 1 and 2, then their small ones
   SvPlayersStore store{};
   std::uint32_t online = 0;
   std::uint64_t pictures[2] = {0, 0}, digest = 14695981039346656037ULL;
@@ -39,11 +39,11 @@ inline int api_view(std::uint32_t player, std::uint32_t w, std::uint32_t h, cons
   if (!slot()) return SEGA_MOD_E_PHASE;
   State &s = state();
   if (!s.bind.in_render()) { s.bind.fault("phase"); return SEGA_MOD_E_PHASE; }
-  if (player < 1U || player > 2U || w == 0U || h == 0U || w > SEGA_MOD_PLAYERS_VIEW_MAX_WIDTH || h > SEGA_MOD_PLAYERS_VIEW_MAX_HEIGHT || rgba == nullptr || (flags & ~SEGA_MOD_PLAYERS_SECRET) != 0U) {
+  if (player < 1U || player > 2U || w == 0U || h == 0U || w > SEGA_MOD_PLAYERS_VIEW_MAX_WIDTH || h > SEGA_MOD_PLAYERS_VIEW_MAX_HEIGHT || (w > SEGA_MOD_PLAYERS_VIEW_WIDTH && w % 2U != 0U) || rgba == nullptr || flags > SEGA_MOD_PLAYERS_SMALL || (flags == SEGA_MOD_PLAYERS_SMALL && w > SEGA_MOD_PLAYERS_VIEW_WIDTH)) {
     s.bind.fault("range");
     return SEGA_MOD_E_RANGE;
   }
-  Picture &p = s.staged[player - 1U];
+  Picture &p = s.staged[player - 1U + (flags == SEGA_MOD_PLAYERS_SMALL ? 2U : 0U)];
   const std::size_t n = static_cast<std::size_t>(w) * h;
   p.w = w; p.h = h; p.flags = flags;
   p.rgb.resize(n * 3U);
@@ -64,22 +64,22 @@ inline void finish() {
   if (!slot()) return;
   State &s = state();
   const bool ok = s.bind.callback_ok();
-  for (unsigned i = 0; i < 2U; ++i) {
+  for (unsigned i = 0; i < 4U; ++i) {
     if (ok && s.staged[i].w != 0U) {
       std::swap(s.shown[i], s.staged[i]);
-      ++s.pictures[i];
+      if (i < 2U) ++s.pictures[i];
       for (const std::uint8_t b : s.shown[i].rgb) { s.digest ^= b; s.digest *= 1099511628211ULL; }
     } else {
       s.shown[i].w = 0;
     }
-    s.store.picture[i] = SvPlayersPicture{s.shown[i].w != 0U ? s.shown[i].rgb.data() : nullptr, static_cast<int>(s.shown[i].w), static_cast<int>(s.shown[i].h), (s.shown[i].flags & SEGA_MOD_PLAYERS_SECRET) != 0U ? 1 : 0};
+    (i < 2U ? s.store.picture[i] : s.store.small[i - 2U]) = SvPlayersPicture{s.shown[i].w != 0U ? s.shown[i].rgb.data() : nullptr, static_cast<int>(s.shown[i].w), static_cast<int>(s.shown[i].h), (s.shown[i].flags & SEGA_MOD_PLAYERS_SECRET) != 0U ? 1 : 0};
   }
 }
 
 inline const SvPlayersStore *store() {
   if (!slot()) return nullptr;
   State &s = state();
-  if (!s.bind.usable()) for (SvPlayersPicture &p : s.store.picture) p.rgb = nullptr;   // a faulted mod has no pictures
+  if (!s.bind.usable()) for (unsigned i = 0; i < 2U; ++i) s.store.picture[i].rgb = s.store.small[i].rgb = nullptr;   // a faulted mod has no pictures
   return &s.store;
 }
 

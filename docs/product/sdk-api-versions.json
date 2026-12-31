@@ -180,6 +180,13 @@
      "sha256": "7464363e419654d8018d65c0c2b6ea574327f5db956df74cfd6949fdd27319c2",
      "change": "additive",
      "note": "ADR 0420: ABI minor 10 appends SegaGenesisFeatures::players and the headers segarecomp_mod_players.h (a picture for each of two players, and whether they play online) and segarecomp_mod_view.h (inline drawing helpers), and capability id 24 (render.players). Nothing changes for providers of an older minor."
+    },
+    {
+     "revision": 17,
+     "tier": "stable-additive",
+     "sha256": "3953a7d2860a0de8bda6131d0ca9539a43a5ba7a5f1afcb38c8d0cc489c441d5",
+     "change": "additive",
+     "note": "ADR 0420: SegaModPlayersApi::view also takes an even width from 322 to 1664 (a widescreen picture; its middle 320 columns are the picture) and the flag SEGA_MOD_PLAYERS_SMALL (what the small picture in the corner shows instead). SEGA_MOD_PLAYERS_VIEW_MAX_WIDTH is 1664 now; SEGA_MOD_PLAYERS_VIEW_WIDTH is the 320 of before. Calls that were valid stay valid and do the same."
     }
    ]
   },

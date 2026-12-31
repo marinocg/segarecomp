@@ -133,7 +133,7 @@ and textures are not part of a saved state: `revision_of` is 0 for what the host
 ### 3.1d A picture for each player (minor 10, [ADR 0420](../decisions/0420-online-play-with-rollback-and-a-picture-for-each-player.md))
 
 `SegaGenesisFeatures::players` (`const SegaModPlayersApi *`, `segarecomp_mod_players.h`, the same for every platform) is non-NULL exactly when `render.players` was granted. `view(player, width, height, rgba, flags)`
-belongs to `render` and is copied; the pictures of a callback that faulted are dropped. `online()` may be asked in any phase and changes between two frames, at the same frame on both computers. While two computers play,
+belongs to `render` and is copied (`flags` `SEGA_MOD_PLAYERS_SMALL`: what the small picture in the corner shows instead; an even width above 320 is a widescreen picture); the pictures of a callback that faulted are dropped. `online()` may be asked in any phase and changes between two frames, at the same frame on both computers. While two computers play,
 `save_state` runs after every frame and `load_state` whenever a guess was wrong, so both have to be quick. `<segarecomp_mod_view.h>` may be included beside the platform header; it holds inline functions only.
 Guide: [multiplayer mods](../product/multiplayer-mods.md).
 

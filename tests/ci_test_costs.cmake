@@ -161,6 +161,7 @@ set(SEGARECOMP_CI_TEST_COSTS
   mod_vsprite_viewer_test=382
   mod_vsprite_wide_test=148
   mod_widescreen_example_test=91
+  netplay_viewer_test=115
   perf_integration_test=76
   saturn_native_test=139
   sega_cd_backup_ram_test=7

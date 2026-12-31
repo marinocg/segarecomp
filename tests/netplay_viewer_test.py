@@ -2,7 +2,7 @@
 """ADR 0420: online play and the picture for each player in BUILT programs: the SDK's players example (platforms/genesis/sdk/examples/players-native) on the FABRICATED gameplay fixture (no commercial image).
 
 Proves: (1) two programs on this computer, connected over loopback UDP, end with the same work RAM though each player holds other buttons, mod state and rollbacks included, and that RAM is not what either would
-have alone; (2) each window shows its own player's picture with the other's in the corner, side by side or not at all as chosen, and a shared screen shows both side by side; (3) a wrong code, another game, a
+have alone; (2) each window shows its own player's picture (a widescreen one too) with the other's in the corner, side by side or not at all as chosen, and a shared screen shows both side by side; (3) a wrong code, another game, a
 mod without state.mod and a bad option are refused with a reason; (4) a call in another phase or with a wrong size faults only the mod; (5) a package of an older minor cannot ask for render.players;
 (6) ADR 0421: a rehearsal finds the mod that keeps something outside its saved state and nothing in the others, tools/netplay_perf.py measures both parts.
 usage: netplay_viewer_test.py <segarecomp-cli> <C compiler> <source root> <SDL3 prefix>"""
@@ -70,7 +70,20 @@ def main():
 
         source = "src/provider.c"
         broken = {"phase": (source, "    play(host);\n", "    play(host);\n    { static uint8_t p[4]; (void)((const SegaGenesisFeatures *)host->platform_features)->players->view(1U, 1U, 1U, p, 0U); }\n"),
-                  "range": (source, "view(2U, VIEW_W", "view(3U, VIEW_W")}
+                  "range": (source, "view(2U, VIEW_W", "view(3U, VIEW_W"),
+                  "odd": (source, "view(2U, VIEW_W, VIEW_H, rgba, 0U)", "view(2U, 321U, 1U, rgba, 0U)"),   # a widescreen picture has two equal sides
+                  "small": (source, "view(2U, VIEW_W, VIEW_H, rgba, 0U)", "view(2U, 322U, 1U, rgba, SEGA_MOD_PLAYERS_SMALL)")}
+        # player 2's picture as wide as the view is: gold in the middle 320 columns, violet beside them; and a green one for the corner
+        wide = (source, "  (void)f->players->view(2U, VIEW_W, VIEW_H, rgba, 0U);\n", """  {
+    static uint8_t big[1664 * 224 * 4], little[320 * 224 * 4];
+    const uint32_t side = f->frame->side > 672U ? 672U : f->frame->side, w = 320U + 2U * side;
+    uint32_t i;
+    for (i = 0U; i < w * 224U; ++i) { const int in = i % w >= side && i % w < side + 320U; big[4U * i] = 250U; big[4U * i + 1U] = in ? 200U : 0U; big[4U * i + 2U] = in ? 60U : 250U; }
+    for (i = 0U; i < 320U * 224U; ++i) { little[4U * i] = 10U; little[4U * i + 1U] = 220U; little[4U * i + 2U] = 30U; }
+    (void)f->players->view(2U, w, 224U, big, 0U);
+    (void)f->players->view(2U, 320U, 224U, little, SEGA_MOD_PLAYERS_SMALL);
+  }
+""")
         outside = (source, "  uint32_t pad = 0U, score = 0U;\n", "  uint32_t pad = 0U, score = 0U;\n  static uint32_t calls;\n  if (++calls % 50U == 0U) partner.x ^= 1U;\n")   # a rule that depends on how often it was asked
         stateless = (("mod.toml", ', "state.mod"]', "]"), ("mod.toml", "[state]\nschema = 1\n", ""))
         with ThreadPoolExecutor(3) as pool:   # independent builds
@@ -79,25 +92,26 @@ def main():
             no_state = pool.submit(program, "no-state", edits=stateless)
             bad = {name: pool.submit(program, "bad-" + name, True, (edit,)) for name, edit in broken.items()}
             forgetful = pool.submit(program, "forgetful", True, (outside,))
+            wide = pool.submit(program, "wide", True, (wide,))
             old = pool.submit(program, "old", False, (("mod.toml", "minor = 10", "minor = 9"),), False)
         check(vanilla.result().returncode == 0, "the Vanilla program builds")
-        vanilla, players, no_state, forgetful, bad, old = tmp / "vanilla", players.result(), no_state.result(), forgetful.result(), {k: v.result() for k, v in bad.items()}, old.result()
+        vanilla, players, wide, no_state, forgetful, bad, old = tmp / "vanilla", players.result(), wide.result(), no_state.result(), forgetful.result(), {k: v.result() for k, v in bad.items()}, old.result()
         if h.failures:
             return 1
 
-        def settings(name, other):
+        def settings(name, other, widescreen="original"):
             path = tmp / (name + ".cfg")
-            path.write_text(f"video.other_player={other}\nvideo.widescreen=0\n")
+            path.write_text(f"video.other_player={other}\nvideo.widescreen={widescreen}\nvideo.widescreen_ratio=16:9\n")
             return {"SEGARECOMP_VIEWER_SETTINGS": str(path), "SEGARECOMP_VIEWER_FINAL_FRAME_NO_NOTICES": "1", "SEGARECOMP_ROM_SHA256": sha}
 
-        def player(out, name, pad, other=0, **extra):   # at the console's speed: the two must keep up with each other
-            return h.play(out, name, pad=pad, budget=200_000_000, extra={**settings(name, other), "SEGARECOMP_VIEWER_UNTHROTTLED": "0", **extra})
+        def player(out, name, pad, other=0, widescreen="original", **extra):   # at the console's speed: the two must keep up with each other
+            return h.play(out, name, pad=pad, budget=200_000_000, extra={**settings(name, other, widescreen), "SEGARECOMP_VIEWER_UNTHROTTLED": "0", **extra})
 
-        def together(host_out, join_out, name, pads, other=(0, 0), codes=("", "")):
+        def together(host_out, join_out, name, pads, other=(0, 0), codes=("", ""), widescreen="original"):
             port = free_port()
             with ThreadPoolExecutor(2) as pool:
-                a = pool.submit(player, host_out, name + "-host", pads[0], other[0], SEGARECOMP_NET_HOST=str(port), SEGARECOMP_NET_CODE=codes[0], SEGARECOMP_NET_DELAY="0")
-                b = pool.submit(player, join_out, name + "-join", pads[1], other[1], SEGARECOMP_NET_JOIN=f"127.0.0.1:{port}", SEGARECOMP_NET_CODE=codes[1])
+                a = pool.submit(player, host_out, name + "-host", pads[0], other[0], widescreen, SEGARECOMP_NET_HOST=str(port), SEGARECOMP_NET_CODE=codes[0], SEGARECOMP_NET_DELAY="0")
+                b = pool.submit(player, join_out, name + "-join", pads[1], other[1], widescreen, SEGARECOMP_NET_JOIN=f"127.0.0.1:{port}", SEGARECOMP_NET_CODE=codes[1])
                 return a.result(), b.result()
 
         def alternating(keys, step):   # many changes: each one is a chance to guess wrong
@@ -141,6 +155,22 @@ def main():
         check(0 < count(host) < count(join), "online: player 2's picture is small for player 1 and the whole window for player 2")
         check(count(half(read_bmp(beside[0][2]), True)) > 0 and count(half(read_bmp(beside[0][2]), False)) == 0, "online side by side where chosen")
         check(count(read_bmp(beside[1][2])) > 0 and read_bmp(beside[1][2]) != join, "online with the other's picture hidden")
+
+        # a widescreen picture: whole in the window of its player, its middle beside the other's or without a widescreen setting; the corner has the picture made for it
+        gold, violet, green = (250, 200, 60), (250, 0, 250), (10, 220, 30)
+        with ThreadPoolExecutor(3) as pool:
+            online = pool.submit(together, wide, wide, "wide", (first, second), widescreen="enhanced_gameplay")
+            narrow = pool.submit(together, wide, wide, "wide-original", (first, second))
+            halves = pool.submit(h.play, wide, "wide-shared", first, budget=200_000_000, extra=settings("wide-shared", 0, "enhanced_gameplay"))
+            online, narrow, halves = online.result(), narrow.result(), read_bmp(halves.result()[2])
+        count = lambda picture, colour: sum(p == colour for row in picture for p in row)
+        host, join, join_narrow = read_bmp(online[0][2]), read_bmp(online[1][2]), read_bmp(narrow[1][2])
+        row = join[len(join) // 3]
+        check(violet in row[:len(row) // 8] and violet in row[-len(row) // 8:] and row[len(row) // 2] == gold and count(join, green) == 0, f"player 2 has a widescreen picture of their own: {count(join, violet)} {count(join, gold)}")
+        check(count(host, green) > 0 and count(host, gold) == 0 and count(host, violet) == 0, "player 1 sees the small picture that was made for the corner")
+        check(count(join_narrow, gold) > 0 and count(join_narrow, violet) == 0, "without a widescreen setting its middle is the picture")
+        check(count(half(halves, True), gold) > 0 and count(half(halves, False), gold) == 0 and count(halves, violet) == 0 and count(halves, green) == 0, "side by side its middle is the picture")
+        check(online[0][3].read_bytes() == online[1][3].read_bytes() and all(run[1]["MOD_SUMMARY"][0]["faulted"] is False for run in online), "both still end with the same work RAM")
 
         # ---- (3) refusals ----
         run, lines, _, _ = h.play(no_state, "no-state", extra={**settings("no-state", 0), "SEGARECOMP_NET_HOST": str(free_port())})
