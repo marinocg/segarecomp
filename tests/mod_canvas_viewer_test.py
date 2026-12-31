@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ADR 0418: the SDK's canvas example (platforms/genesis/sdk/examples/canvas-native, ABI 2 minor 9, render.canvas) in BUILT programs. FABRICATED gameplay fixture only (no commercial image).
+"""ADR 0419: the SDK's canvas example (platforms/genesis/sdk/examples/canvas-native, ABI 2 minor 9, render.canvas) in BUILT programs. FABRICATED gameplay fixture only (no commercial image).
 
 Proves: (1) a mod describes a picture in a headless program and a played one alike, twice the same, and the guest ends exactly as in Vanilla; (2) without a graphics processor the played program shows the
 game's own picture and says so, never a fault; (3) with one (a software Vulkan counts) the mod's picture is drawn, F2's setting shows the original's exact pixels, and no choice of the player changes the
@@ -83,7 +83,8 @@ def main():
 
         # ---- (3) with one ----
         shown = {}
-        for name, settings in (("mod", "video.canvas=1\n"), ("original", "video.canvas=0\n"), ("retro", "video.canvas=1\nvideo.resolution=1\nvideo.antialias=0\nvideo.canvas_choices=2\n")):
+        for name, settings in (("mod", "video.canvas=1\n"), ("original", "video.canvas=0\n"), ("retro", "video.canvas=1\nvideo.resolution=1\nvideo.antialias=0\nvideo.canvas_choices=2\n"),
+                               ("television", "video.canvas=1\nvideo.tv=1\n"), ("television-original", "video.canvas=0\nvideo.tv=1\n")):
             cfg = tmp / (name + ".cfg")
             cfg.write_text(settings)
             run, lines, frame, ram = h.play(played, "gpu-" + name, extra={"SEGARECOMP_VIEWER_GPU": "any", "SDL_VIDEODRIVER": "offscreen", "SDL_RENDER_DRIVER": "", "SEGARECOMP_VIEWER_FINAL_FRAME_NO_NOTICES": "1", "SEGARECOMP_VIEWER_SETTINGS": str(cfg)})
@@ -98,6 +99,7 @@ def main():
             colours = {name: len({p for row in picture for p in row}) for name, picture in pictures.items()}
             check(pictures["mod"] != pictures["original"] and colours["mod"] > 20 * colours["original"], f"the mod's picture is drawn: {colours}")
             check(pictures["retro"] != pictures["mod"], "another resolution and camera draw another picture")
+            check(pictures["television"] == pictures["mod"] and pictures["television-original"] != original, "CRT Television (ADR 0418) shares the graphics processor: it changes the game's own picture, not the mod's")
         else:
             check(state(shown["mod"][0]) == "no-graphics-processor" and pictures["mod"] == original, "a machine without one shows the game's own picture")
         check(pictures["original"] == original, "the original picture is exactly the one shown without a graphics processor")

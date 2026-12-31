@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds libs/viewer/src/sv_canvas_shaders.h from libs/viewer/shaders (ADR 0418).
+"""Builds libs/viewer/src/sv_canvas_shaders.h from libs/viewer/canvas_shaders (ADR 0419).
 
 The compiled shaders are committed, so that neither a build nor a program needs a shader compiler. `--check`
 compares the digest of the sources only and needs no tools; building needs glslangValidator and spirv-cross.
@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent / "libs/viewer"
-SOURCES, TARGET = ROOT / "shaders", ROOT / "src/sv_canvas_shaders.h"
+SOURCES, TARGET = ROOT / "canvas_shaders", ROOT / "src/sv_canvas_shaders.h"
 
 
 def digest():
@@ -33,7 +33,7 @@ def compiled(folder, name, metal):
 
 
 def build():
-    lines = ["/* Made by tools/canvas_shaders.py from libs/viewer/shaders. Do not edit. */",
+    lines = ["/* Made by tools/canvas_shaders.py from libs/viewer/canvas_shaders. Do not edit. */",
              f"/* sources {digest()} */", "#include <stdint.h>"]
     with tempfile.TemporaryDirectory() as temporary:
         folder = pathlib.Path(temporary)
@@ -59,7 +59,7 @@ def main():
     parser.add_argument("--check", action="store_true")
     if parser.parse_args().check:
         if f"/* sources {digest()} */\n" not in TARGET.read_text():
-            sys.exit("sv_canvas_shaders.h is older than libs/viewer/shaders: run tools/canvas_shaders.py")
+            sys.exit("sv_canvas_shaders.h is older than libs/viewer/canvas_shaders: run tools/canvas_shaders.py")
         return
     TARGET.write_text(build())
 

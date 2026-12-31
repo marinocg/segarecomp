@@ -171,6 +171,19 @@ behind the pause menu, works with all three side styles, never stretches or crop
 Presentation and Width are saved per game** (platform + the game's SHA-256, in `viewer-widescreen/` next to the settings file); everything else stays global, and a game with no
 profile uses the launcher's defaults.
 
+## CRT Television
+
+A filter for every console, off by default, that shows the picture as a television did instead of as square pixels ([ADR 0418](../decisions/0418-crt-television-filter.md)). It is in the *CRT effect* section of Video & Display and needs
+a graphics processor with Vulkan (Windows, Linux) or Metal (macOS). While it is on, Dither Blending and Saturn's Dither Blend rest, because the television already blends dots and stripes.
+
+| Entry | Saved key | Values |
+|---|---|---|
+| **CRT Television** | `video.tv` | `0` off (default), `1` on |
+| **Television Scaling** | `video.tv_scaling` | `1` (default) the tube at the size of the window, in place of the CRT presets; `0` only the colours are blended, and Scaling and the presets work as usual |
+| **TV scanlines** | `video.tv_scanlines` | `0` to `100` (default 60): how dark it is between the lines |
+| **TV phosphors** | `video.tv_mask` | `0` to `100` (default 30): the red, green and blue stripes |
+| **TV curvature** | `video.tv_curvature` | `0` to `100` (default 10): how far the glass bulges |
+
 ## Enhancements (Genesis)
 
 Video & Display has an **Enhancements** section on consoles whose viewer implements it (Genesis today). Everything is off by default. They only change what is shown
@@ -185,7 +198,7 @@ Video & Display has an **Enhancements** section on consoles whose viewer impleme
 | **Textures: Polygons, Sprites, Backgrounds** | `video.smooth_polygons`, `video.smooth_sprites`, `video.smooth_layers` | `0` off (default), `1` sharp: square texels with soft joints, `2` smooth |
 | **Dither Blend** | `video.mesh_blend` | `1` (default) what the console draws as a mesh of dots is really transparent, `0` the dots |
 | **Smooth Fades** (with Smooth Motion) | `video.smooth_fades` | `1` colour fades move with Smooth Motion, `0` (default) they step with the game |
-| **Picture** (Genesis, with a mod that draws its own) | `video.canvas` | `1` the mod's picture (default), `0` the original game's. F2 switches in the game. **Mod Picture Options** beside it has the mod's own options, the resolution, the anti-aliasing and more: [canvas mods](canvas-mods.md) (ADR 0418) |
+| **Picture** (Genesis, with a mod that draws its own) | `video.canvas` | `1` the mod's picture (default), `0` the original game's. F2 switches in the game. **Mod Picture Options** beside it has the mod's own options, the resolution, the anti-aliasing and more: [canvas mods](canvas-mods.md) (ADR 0419) |
 | **Smooth Motion (FPS)** | `video.fps_target` | `0` the console's rate (default), `1` the display's rate, or any number from 61 to 480. Draws the scrolling and the sprites between two game frames. The picture is shown up to one frame later |
 | **Dither Blending** | `video.blend` | `0` off, `1` checkerboard, `2` checkerboard and lines (striped ghosts, curtains and shadows, for example in Aladdin). Turns dotted fake transparency and shading into real blended colours |
 | **3D Volume** | `video.volume3d` | `0` off, `1` subtle, `2` strong, `3` extreme. Scenery and characters become solid: sides in perspective, a shadow on what lies behind, rounded light. Drawn by the GPU, no glasses. Nothing moves from where the game drew it |

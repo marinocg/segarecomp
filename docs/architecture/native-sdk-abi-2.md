@@ -123,7 +123,7 @@ bytes the main CPU did not own then (2M: Word RAM not returned to main; 1M: outs
 WITHOUT a fault so the provider can decline the frame (`SEGA_GEN_REASON_UNSUPPORTED_SCENE`): graphics-ASIC (stamp) output is never claimed. Without the grant a `render` Word RAM read keeps the space fault.
 No device, ownership, flag, DMA, interrupt or schedule is touched; the copy is a fixed 64 KiB scheduler buffer (no per-frame allocation).
 
-### 3.1c The hardware canvas (minor 9, [ADR 0418](../decisions/0418-a-hardware-canvas-for-mods.md))
+### 3.1c The hardware canvas (minor 9, [ADR 0419](../decisions/0419-a-hardware-canvas-for-mods.md))
 
 `SegaGenesisFeatures::canvas` (`const SegaModCanvasApi *`, `segarecomp_mod_canvas.h`, the same for every platform) is non-NULL exactly when `render.canvas` was granted. The provider describes meshes,
 textures, options, cameras, light and instances, in `render` only; the viewer draws them on the graphics processor. Everything is checked when it is called (`SEGA_MOD_E_PHASE`, `_BUDGET`, `_RANGE`:
@@ -166,7 +166,7 @@ Legality by phase uses the phase names of [mod-execution-phases.md](mod-executio
 | 18 | `frame.word_ram` | `render` | R (copy of the declared `main.word_ram` read ranges taken at the vertical-blank onset, only bytes the main CPU owned then; minor 7, [ADR 0358](../decisions/0358-sega-cd-authored-widescreen-through-the-genesis-presentation-producer.md)) | none; needs `memory.read.main.word_ram` ranges of 1 to 65536 bytes in all (`E_WORD_RAM_SNAPSHOT_RANGE` at build and attach) | C (native providers only) | not bound |
 | 19 | `drawing.read` | `render` | R (the sprites and polygons of the picture; Saturn, minor 8, [ADR 0403](../decisions/0403-saturn-mods-and-the-drawing-list.md)) | none | experimental | `sega.drawing.count`, `.get`, `.find` |
 | 20 | `drawing.edit` | `render` | O (hide, move, pin to a window edge or show an image; presentation only, needs `drawing.read`; Saturn, minor 8, [ADR 0403](../decisions/0403-saturn-mods-and-the-drawing-list.md)) | none | experimental | `sega.drawing.hide`, `.move`, `.pin`, `.image` |
-| 23 | `render.canvas` | `render` | O (a picture of the mod's own, drawn on the graphics processor in place of the game's; minor 9, [ADR 0418](../decisions/0418-a-hardware-canvas-for-mods.md)) | none; one member of a set draws | G (experimental) | none |
+| 23 | `render.canvas` | `render` | O (a picture of the mod's own, drawn on the graphics processor in place of the game's; minor 9, [ADR 0419](../decisions/0419-a-hardware-canvas-for-mods.md)) | none; one member of a set draws | G (experimental) | none |
 
 A platform that does not support a capability fails closed ([schema 3](segapatch-schema-3.md) section 6); a capability may be supported at different [support levels](mod-platform-adapters.md) per platform.
 

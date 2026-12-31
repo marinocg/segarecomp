@@ -1,4 +1,4 @@
-# ADR 0418 · A hardware canvas for mods
+# ADR 0419 · A hardware canvas for mods
 
 - Status: accepted
 - Date: 2026-12-28

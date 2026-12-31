@@ -3,7 +3,7 @@
 A native C11 mod with the capability **`render.canvas`** draws its own picture on the graphics processor in place of the game's: other cameras, models, light, weather, at the window's full
 resolution. The game itself runs unchanged underneath, and the player switches between the two pictures with one key.
 
-Status: **experimental**, Genesis, ABI 2 minor 9 ([ADR 0418](../decisions/0418-a-hardware-canvas-for-mods.md)). Tried on a software Vulkan only so far.
+Status: **experimental**, Genesis, ABI 2 minor 9 ([ADR 0419](../decisions/0419-a-hardware-canvas-for-mods.md)). Tried on a software Vulkan only so far.
 Example: [`platforms/genesis/sdk/examples/canvas-native`](../../platforms/genesis/sdk/examples/canvas-native). Header: [`segarecomp_mod_canvas.h`](../../platforms/sdk/segarecomp_mod_canvas.h).
 
 ## For players

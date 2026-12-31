@@ -100,19 +100,20 @@ static void build_hardware(SvHost *h, SvPage *p) {
   const int now = (int)sv_hardware_preset(v);
   add_choice(p, I_HW_PRESET, "Preset", now, now == SV_HW_CUSTOM ? 4 : 3, preset, "Original keeps the console's own pixels. Clean draws them at the window's size with smooth edges and real transparency. Modern also smooths textures and motion.");
   section(p, "Picture");
-  add_choice(p, I_RESOLUTION, "Internal Resolution", v->resolution, SV_RESOLUTION_MAX + 1, fine, "How finely polygons, sprites and rotated or zoomed layers are drawn. Window uses every pixel of the window.");
+  if (sv_host_tv_active(h)) add_note(p, "CRT Television is on: the picture is drawn at the console's resolution, and the television blends the meshes of dots.");   /* ADR 0418 */
+  else add_choice(p, I_RESOLUTION, "Internal Resolution", v->resolution, SV_RESOLUTION_MAX + 1, fine, "How finely polygons, sprites and rotated or zoomed layers are drawn. Window uses every pixel of the window.");
   add_choice(p, I_ANTIALIAS, "Anti-aliasing", v->antialias, SV_AA_COUNT, aa, "Smooths edges by drawing every pixel 4 or 16 times. 16 samples needs a fast graphics card; it falls back to 4 where the picture would become too large.");
   section(p, "Textures");
   add_choice(p, I_POLYGONS, "Polygons", v->smooth_polygons, SV_SMOOTH_COUNT, smooth, "Textures on 3D shapes. Sharp keeps square texels with soft joints, Smooth blends them.");
   add_choice(p, I_SPRITES, "Sprites", v->smooth_sprites, SV_SMOOTH_COUNT, smooth, "Upright 2D sprites and most text and counters. Smooth can make text look soft.");
   add_choice(p, I_LAYERS, "Backgrounds", v->smooth_layers, SV_SMOOTH_COUNT, smooth, "Scrolling and rotating layers, and movies.");
   section(p, "Transparency and motion");
-  add_toggle(p, I_MESH, "Dither Blend", v->mesh_blend, "What the console draws as a mesh of dots becomes really transparent.");
+  if (!sv_host_tv_active(h)) add_toggle(p, I_MESH, "Dither Blend", v->mesh_blend, "What the console draws as a mesh of dots becomes really transparent.");
   add_fps(h, p);
   if (v->fps_target != SV_FPS_CONSOLE) add_toggle(p, I_FADES, "Smooth Fades", v->smooth_fades, "Colour fades move with Smooth Motion instead of stepping with the game.");
   add_note(p, sv_host_profile_active(h) ? "Saved for this game. F2 switches the renderer in the game." : "F2 switches the renderer in the game.");
 }
-/* ADR 0418: the mod's own picture: the switch, and everything about how it is drawn. The panel stands beside the picture, which changes at once. */
+/* ADR 0419: the mod's own picture: the switch, and everything about how it is drawn. The panel stands beside the picture, which changes at once. */
 static void build_canvas_rows(SvHost *h, SvPage *p) {
   static const char *const which[] = {"Original game", "Mod"};
   const int state = sv_host_canvas_state(h);
@@ -178,7 +179,8 @@ static void build_effects(SvHost *h, SvPage *p) {
   if ((h->effects & SV_FX_FPS) != 0u && (h->effects & SV_FX_HARDWARE) == 0u) add_fps(h, p);
   if ((h->effects & SV_FX_CPU) != 0u)
     add_choice(p, I_CPU, "Processor Speed", h->settings.cpu_speed, SV_CPU_SPEED_MAX + 1, cpu, "Removes slowdown where the original processor was too slow. Music and frame rate stay the same. It changes the game's timing, so a few games may misbehave; recordings always use Original.");
-  if ((h->effects & SV_FX_BLEND) != 0u)
+  if ((h->effects & SV_FX_BLEND) != 0u && sv_host_tv_active(h)) add_note(p, "Dither Blending rests while CRT Television is on, which blends the dots itself.");   /* ADR 0418 */
+  else if ((h->effects & SV_FX_BLEND) != 0u)
     add_choice(p, I_BLEND, "Dither Blending", (int)v->blend, SV_BLEND_COUNT, blend, "Turns the console's dotted fake transparency and shading into real blended colours. Lines also blends striped ghosts, curtains and shadows, and may soften real grilles.");
   if ((h->effects & SV_FX_VOLUME) != 0u)
     add_choice(p, I_VOLUME3D, "3D Volume", (int)v->volume, SV_VOLUME_COUNT, volume, "Turns the flat layers into solid ones: scenery and characters get thick sides in perspective, rounded light and a shadow on what lies behind them. No glasses needed.");
@@ -198,7 +200,7 @@ static void build_video_core(SvHost *h, SvPage *p, int full) {
   const char *ws_status;
   SvWidescreenCaps caps;
   int k;
-  build_canvas_rows(h, p);   /* ADR 0418 */
+  build_canvas_rows(h, p);   /* ADR 0419 */
   /* the picture and the window first, the CRT effect and its strengths after (a section of their own on the full page) */
   add_toggle(p, I_FULLSCREEN, "Fullscreen", v->fullscreen, "Borderless desktop fullscreen; no display mode change. F11 also toggles.");
   add_choice(p, I_SCALE, "Scaling", (int)v->scale, 2, scale, "Fit uses any size; Integer keeps whole-number pixel multiples when they fit.");
@@ -295,13 +297,24 @@ static void build_video_core(SvHost *h, SvPage *p, int full) {
     item = sv_page_add(p, SV_ITEM_LABEL, 0, "CRT effect");
     if (item != NULL) sv_item_set_icon(item, "section");
   }
-  add_choice(p, I_PRESET, "Video Effect", (int)v->preset, v->preset == SV_CRT_CUSTOM ? 5 : 4, preset, "Pixel Perfect is the untouched picture. CRT presets add real scanline/mask/glow/curve passes.");
-  if (full) {
+  add_toggle(p, I_TV, "CRT Television", v->tv, "Blends the console's colours as a television did: dots and stripes become the shades they were drawn for. Replaces Dither Blending. Needs Vulkan or Metal.");   /* ADR 0418 */
+  if (v->tv && !sv_host_tv_active(h)) add_note(p, "CRT Television is not shown: no graphics processor with Vulkan or Metal was found.");
+  if (full && sv_host_tv_active(h)) add_toggle(p, I_TV_SCALING, "Television Scaling", v->tv_scaling, "On: the tube draws the picture at the size of the window, with lines and phosphors. Off: only the colours are blended; the pixels stay square.");
+  if (sv_host_tv_active(h) && v->tv_scaling) {
+    if (full) {
+      add_slider(p, I_TV_SCANLINES, "TV scanlines", v->tv_scanlines, 0, 100, 5, "%", "How thin the beam is between the lines; bright areas keep a wider beam. The picture stays as bright. Fades out where the window is too small for it.");
+      add_slider(p, I_TV_MASK, "TV phosphors", v->tv_mask, 0, 100, 5, "%", "The red, green and blue stripes of the screen. The picture stays as bright.");
+      add_slider(p, I_TV_CURVE, "TV curvature", v->tv_curvature, 0, 100, 5, "%", "How far the glass bulges.");
+    }
+  } else add_choice(p, I_PRESET, "Video Effect", (int)v->preset, v->preset == SV_CRT_CUSTOM ? 5 : 4, preset, "Pixel Perfect is the untouched picture. CRT presets add real scanline/mask/glow/curve passes.");
+  if (full && !(sv_host_tv_active(h) && v->tv_scaling)) {
     add_slider(p, I_SCANLINES, "Scanlines", v->scanlines, 0, 100, 5, "%", "Darkens the gap between source lines (needs a window at least 1.5x the picture).");
     add_slider(p, I_MASK, "Phosphor mask", v->mask, 0, 100, 5, "%", "RGB stripe mask over the picture.");
     add_slider(p, I_CURVE, "Curvature", v->curvature, 0, 100, 5, "%", "Barrel distortion of the picture with corner falloff.");
     add_slider(p, I_BLOOM, "Bloom", v->bloom, 0, 100, 5, "%", "Soft glow around bright pixels.");
     add_slider(p, I_BRIGHT, "Brightness", v->brightness, 50, 150, 5, "%", "Picture brightness; values above 100 brighten to compensate for scanlines.");
+  }
+  if (full) {
     item = sv_page_add(p, SV_ITEM_BUTTON, I_VIDEO_DEFAULTS, "Restore video defaults");
     if (item != NULL) sv_item_set_icon(item, "reset");
     return;
@@ -311,7 +324,7 @@ static void build_video_core(SvHost *h, SvPage *p, int full) {
   add_toggle(p, I_FPS, "Show FPS Counter", v->show_fps, "Shows the presentation rate on the game screen.");
   for (k = 0; k < p->count; ++k) {
     const int id = p->items[k].id;
-    sv_item_set_icon(&p->items[k], id == I_FULLSCREEN ? "fullscreen" : (id == I_SCALE || id == I_ASPECT || id == I_WIDESCREEN || id == I_WS_WIDTH || id == I_WS_RATIO || id == I_WS_CUSTOM || id == I_SIDE_STYLE ? "video" : (id == I_PRESET ? "settings" : (id == I_VSYNC ? "reset" : "info"))));
+    sv_item_set_icon(&p->items[k], id == I_FULLSCREEN ? "fullscreen" : (id == I_SCALE || id == I_ASPECT || id == I_WIDESCREEN || id == I_WS_WIDTH || id == I_WS_RATIO || id == I_WS_CUSTOM || id == I_SIDE_STYLE ? "video" : (id == I_PRESET || id == I_TV ? "settings" : (id == I_VSYNC ? "reset" : "info"))));
   }
 }
 
@@ -956,7 +969,7 @@ void sv_pages_apply(SvHost *h, SvMenuEvent ev) {
     return;
   }
   /* SV_EVENT_CHANGED */
-  if (ev.item_id > I_CANVAS_OPTION && ev.item_id <= I_CANVAS_OPTION + SV_CANVAS_OPTIONS) {   /* ADR 0418: the mod's own option */
+  if (ev.item_id > I_CANVAS_OPTION && ev.item_id <= I_CANVAS_OPTION + SV_CANVAS_OPTIONS) {   /* ADR 0419: the mod's own option */
     sv_canvas_choose(v, ev.item_id - I_CANVAS_OPTION, ev.value);
     sv_host_mark_dirty(h);
     sv_pages_rebuild(h);
@@ -1012,11 +1025,21 @@ void sv_pages_apply(SvHost *h, SvMenuEvent ev) {
       sv_host_mark_dirty(h);
       sv_pages_rebuild(h);
       return;
+    case I_TV:   /* ADR 0418 */
+      v->tv = ev.value;
+      if (v->tv && !sv_host_tv_ready(h)) { v->tv = 0; sv_host_toast(h, "CRT Television needs a graphics processor: Vulkan or Metal was not found"); }
+      sv_pages_rebuild(h);
+      repaint = 1;
+      break;
+    case I_TV_SCALING: v->tv_scaling = ev.value; sv_pages_rebuild(h); break;
+    case I_TV_SCANLINES: v->tv_scanlines = ev.value; break;
+    case I_TV_MASK: v->tv_mask = ev.value; break;
+    case I_TV_CURVE: v->tv_curvature = ev.value; break;
     case I_PRESET: sv_apply_crt_preset(v, (SvCrtPreset)ev.value); sv_host_toast(h, sv_crt_preset_name(v->preset)); break;
     case I_VSYNC: v->vsync = ev.value; sv_host_apply_video(h); break;
     case I_FPS: v->show_fps = ev.value; break;
     case I_PERF: v->perf_overlay = ev.value; break;
-    case I_CANVAS: v->canvas = ev.value; h->canvas_broken = 0; sv_pages_rebuild(h); break;   /* ADR 0418 */
+    case I_CANVAS: v->canvas = ev.value; h->canvas_broken = 0; sv_pages_rebuild(h); break;   /* ADR 0419 */
     case I_CANVAS_PRESET: sv_canvas_preset_apply(v, (SvCanvasPreset)ev.value); h->canvas_broken = 0; sv_pages_rebuild(h); break;
     case I_CANVAS_SHADOWS: v->canvas_shadows = ev.value; sv_pages_rebuild(h); break;
     case I_CANVAS_REFLECTIONS: v->canvas_reflections = ev.value; sv_pages_rebuild(h); break;

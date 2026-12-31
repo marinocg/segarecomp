@@ -1,4 +1,4 @@
-// ADR 0418: the recorder of the native SDK's render.canvas. It checks what the drawing mod describes in its `render` callback, keeps it as plain data (SvCanvasStore) and commits it with the callback; the shared
+// ADR 0419: the recorder of the native SDK's render.canvas. It checks what the drawing mod describes in its `render` callback, keeps it as plain data (SvCanvasStore) and commits it with the callback; the shared
 // viewer draws it (libs/viewer/src/sv_canvas.c). A headless program records exactly the same and draws nothing, so its reports and tests see what a player's program would. Header-only and free of any console
 // type: another console's mod host binds it to its own scheduler with four functions.
 #pragma once

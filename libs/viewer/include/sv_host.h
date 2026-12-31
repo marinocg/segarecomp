@@ -63,7 +63,7 @@ typedef struct SvHostConfig {
    * menu/presentation thread between guest slices; it only reports what the viewer can currently do and must not touch guest state. */
   void (*widescreen_caps)(void *ctx, SvWidescreenCaps *out);
   void *widescreen_ctx;
-  int want_canvas;             /* ADR 0418: the program holds a mod that draws its own picture: the window is opened on the graphics processor for it, and its options are saved for this game */
+  int want_canvas;             /* ADR 0419: the program holds a mod that draws its own picture: the window is opened on the graphics processor for it, and its options are saved for this game */
   int want_gpu;                /* ADR 0398: open the window on SDL's GPU interface if a graphics processor supports it, so that the adapter can draw on it (sv_host_gpu) */
   void (*repaint)(void *ctx);  /* ADR 0399: an option of the hardware renderer changed in the pause menu: draw the shown moment again and hand it to sv_host_show_fine. Optional */
   void *repaint_ctx;
@@ -189,10 +189,14 @@ struct SvPerf;
 void sv_host_set_perf(SvHost *host, struct SvPerf *perf);
 /* ADR 0377: the presentation effects the console adapter implements (SV_FX_* bits, sv_effects.h). Only these appear in the video menu; without the call none does. */
 void sv_host_set_effects(SvHost *host, unsigned effects);
+/* ADR 0418: is the CRT television filter drawn now (chosen, and the graphics processor can)? It wants the console's own pixels: an adapter that draws finer ones, or blends dots itself, does not while this is 1. */
+int sv_host_tv_active(const SvHost *host);
+/* The dither blending to apply: the player's choice, but none under that filter, which does the same as a television did. */
+SvBlendMode sv_host_blend(const SvHost *host);
 /* ADR 0379: the depth rank (0 = the backdrop, 1..6 = the console's layers, far to near) of every pixel of the NEXT presented frame, one byte each, tightly packed: the native picture; the picture without the sprites a
  * replacement leaves out (NULL = none); the whole extended surface (NULL = none). Read during that call. A frame without ranks is shown flat. Only for an adapter that offers SV_FX_VOLUME. */
 void sv_host_set_ranks(SvHost *host, const uint8_t *native, const uint8_t *replaced, const uint8_t *wide);
-/* ADR 0418: a mod's own picture. `store` (sv_canvas_store.h) is the adapter's recorder's and must live until it is replaced or the host is closed; NULL = none. While its scene is visible and the player's setting is on,
+/* ADR 0419: a mod's own picture. `store` (sv_canvas_store.h) is the adapter's recorder's and must live until it is replaced or the host is closed; NULL = none. While its scene is visible and the player's setting is on,
  * that is drawn over the whole window in place of the presented picture, which is still presented as always. The phase belongs to the NEXT present: 1 (default) = the newest scene, less = on the way to it (Smooth Motion). */
 struct SvCanvasStore;
 enum { SV_CANVAS_NONE = 0, SV_CANVAS_NO_GPU, SV_CANVAS_FAILED, SV_CANVAS_READY };

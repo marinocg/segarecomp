@@ -1145,6 +1145,10 @@ add_test(
   NAME saturn_shaders_test
   COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/saturn_shaders.py --check
 )
+add_test(   # ADR 0418
+  NAME viewer_shaders_test
+  COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/viewer_shaders.py --check
+)
 # SEG-129: public documentation gate. Validates docs/product/compatibility-ledger.json (structure, enumerations, contradictory outcomes,
 # broken references), local links of the status pages and a few facts those pages and the ledger must agree on. Public files only.
 add_test(
@@ -1315,7 +1319,7 @@ set(SEGARECOMP_EXTENDED_TESTS ghidra_mcp_smoke_test
 set(SEGARECOMP_FAST_TESTS segarecomp_tests segarecomp_build_command_test moveq_tests direct_flow_tests m68k_timing_tests m68k_dynamic_timing_tests
     genesis_runtime_run_tests genesis_vdp_render_frame_tests genesis_vdp_render_plane_run_differential_tests genesis_raster_display_modes_tests genesis_vdp_shadow_highlight_tests genesis_hint_region_controller_tests genesis_frame_export_tests
     m68k_frontend_rejection_tests genesis_general_startup_cli_test architecture_dependency_test
-    codegen_c11_emitter_ownership_test codegen_c11_translation_units_tests codegen_c11_shard_selection_tests restricted_files_test saturn_shaders_test product_truth_test api_stability_test genesis_viewer_tests sv_perf_test build_profile_test perf_report_test
+    codegen_c11_emitter_ownership_test codegen_c11_translation_units_tests codegen_c11_shard_selection_tests restricted_files_test saturn_shaders_test viewer_shaders_test product_truth_test api_stability_test genesis_viewer_tests sv_perf_test build_profile_test perf_report_test
     cpu_m68k_static_discovery_tests genesis_startup_runtime_c2_test recompiler_fake_cpu_tests recompiler_no_genesis_policy_dependency_test
     genesis_bridge_defaults_test m68k_exception_contract_doc_test
     genesis_execution_coverage_tests reachability_challenger_tests reachability_pc_index_recovery_tests)
@@ -1724,7 +1728,7 @@ if(SEGARECOMP_ENABLE_SDL3_VIEWER)
   set_property(TEST mod_native_viewer_test APPEND PROPERTY LABELS full)   # multi-minute generated-native viewer test: CI full tier and --focus, not the local fast preset
   set_property(TEST mod_native_viewer_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
   set_property(TEST mod_native_viewer_test PROPERTY TIMEOUT 1500)
-  # ADR 0418: render.canvas in built programs, headless and played: the SDK's canvas example on the synthetic fixture; the drawn part runs where there is a graphics device (a software Vulkan counts).
+  # ADR 0419: render.canvas in built programs, headless and played: the SDK's canvas example on the synthetic fixture; the drawn part runs where there is a graphics device (a software Vulkan counts).
   add_test(NAME mod_canvas_viewer_test COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/mod_canvas_viewer_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR} ${_scd_sdl_prefix})
   set_property(TEST mod_canvas_viewer_test APPEND PROPERTY LABELS full)   # generated-native builds: CI full tier and --focus, not the local fast preset

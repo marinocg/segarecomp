@@ -349,7 +349,8 @@ static void draw_preview_column(SvHost *h, int x, int y, int w, int pic_h, int b
   static const char *const desc[] = {"The untouched picture: nearest-neighbour pixels, no filter.", "Subtle scanline gaps and a gentle glow.",
                                      "Scanlines, an RGB mask, glow and slight curvature.", "A stronger arcade-monitor look: heavy scanlines, mask and curve."};
   const int lh = sv_ui_line_h(SV_FONT_BODY, u);
-  const int hw = sv_menu_top(&h->menu)->page_id == PAGE_HARDWARE, chosen = hw ? (int)sv_hardware_preset(&h->settings.video) : (int)h->settings.video.preset;
+  const int hw = sv_menu_top(&h->menu)->page_id == PAGE_HARDWARE, tv = !hw && sv_host_tv_active(h), tube = tv && h->settings.video.tv_scaling;
+  const int chosen = hw ? (int)sv_hardware_preset(&h->settings.video) : tube ? -1 : (int)h->settings.video.preset;
   int py = y, p;
   sv_ui_text(h, SV_FONT_BODY, u, x, py, K_FOCUS, "Live preview");
   py += lh + 6 * u;
@@ -357,7 +358,7 @@ static void draw_preview_column(SvHost *h, int x, int y, int w, int pic_h, int b
   sv_ui_chamfer(h, x + u, py + u, w - 2 * u, pic_h - 2 * u, u, K_OUTLINE);
   sv_host_draw_preview(h, x + 3 * u, py + 3 * u, w - 6 * u, pic_h - 6 * u);
   {
-    const char *tag = hw ? "centre crop" : h->settings.video.preset == SV_CRT_PIXEL_PERFECT ? "centre crop, untouched" : "centre crop, effect applied";
+    const char *tag = hw ? "centre crop" : !tv && h->settings.video.preset == SV_CRT_PIXEL_PERFECT ? "centre crop, untouched" : "centre crop, effect applied";
     const int tw = sv_ui_text_w(SV_FONT_BODY, u, tag) + 10 * u;
     sv_host_fill(h, x + 3 * u, py + pic_h - lh - 7 * u, tw, lh + 4 * u, (SDL_Color){4, 8, 20, 200});
     sv_ui_text(h, SV_FONT_BODY, u, x + 8 * u, py + pic_h - lh - 6 * u, K_TEXT2, tag);
@@ -381,8 +382,8 @@ static void draw_preview_column(SvHost *h, int x, int y, int w, int pic_h, int b
   py += 2 * 30 * u + 8 * u;
   {
     static const char *const hw_desc[] = {"The console's own pixels, as the software renderer draws them.", "The same art at the window's size, with smooth edges and real transparency.", "Smooth textures, colour fades and motion as well.", "Your own choice of these options."};
-    const char *name = hw ? sv_hardware_preset_name((SvHardwarePreset)chosen) : sv_crt_preset_name(h->settings.video.preset);
-    const char *d = hw ? hw_desc[chosen] : h->settings.video.preset == SV_CRT_CUSTOM ? "Custom: your own scanline, mask, curvature, bloom and brightness values." : desc[h->settings.video.preset];
+    const char *name = hw ? sv_hardware_preset_name((SvHardwarePreset)chosen) : tv ? "CRT Television" : sv_crt_preset_name(h->settings.video.preset);
+    const char *d = hw ? hw_desc[chosen] : tube ? "The colours blend as a television's signal did, and a tube draws them at the size of the window." : tv ? "The colours blend as a television's signal did; the pixels stay square. An effect above goes on top." : h->settings.video.preset == SV_CRT_CUSTOM ? "Custom: your own scanline, mask, curvature, bloom and brightness values." : desc[h->settings.video.preset];
     int start[6], len[6], truncated, n, i;
     char line[160];
     text_bold(h, u, x, py, K_WHITE, name);
@@ -976,9 +977,11 @@ int sv_pages_click(SvHost *h, float mx, float my) {
         sv_pages_apply(h, ev);
         return 1;
       }
+      if (sv_host_tv_active(h) && h->settings.video.tv_scaling) h->settings.video.tv = 0;   /* ADR 0418: one of these instead of the tube */
       sv_apply_crt_preset(&h->settings.video, (SvCrtPreset)p);
       sv_host_toast(h, sv_crt_preset_name((SvCrtPreset)p));
       sv_settings_sanitize(&h->settings);
+      sv_pages_rebuild(h);
       sv_host_mark_dirty(h);
       return 1;
     }

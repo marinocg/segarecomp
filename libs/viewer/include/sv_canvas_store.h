@@ -1,7 +1,7 @@
 #ifndef SEGARECOMP_VIEWER_SV_CANVAS_STORE_H
 #define SEGARECOMP_VIEWER_SV_CANVAS_STORE_H
 
-/* ADR 0418: what a mod described through render.canvas, as the recorder of the running console keeps it (sv_canvas_record.hpp) and the shared viewer draws it (sv_canvas.c). Plain data, no SDL.
+/* ADR 0419: what a mod described through render.canvas, as the recorder of the running console keeps it (sv_canvas_record.hpp) and the shared viewer draws it (sv_canvas.c). Plain data, no SDL.
  * Everything in it was checked by the recorder: finite numbers inside SEGA_MOD_CANVAS_REACH, indices inside their mesh, ids and counts inside the bounds. */
 #include <stddef.h>
 #include <stdint.h>

@@ -1,4 +1,4 @@
-/* Made by tools/canvas_shaders.py from libs/viewer/shaders. Do not edit. */
+/* Made by tools/canvas_shaders.py from libs/viewer/canvas_shaders. Do not edit. */
 /* sources 8a71c82d35ecfc4150aad874d656febdd9604ec8397c491b0406f43c3bfb8355 */
 #include <stdint.h>
 static const uint32_t sv_cutout_frag_spv[] = {

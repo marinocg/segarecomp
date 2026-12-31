@@ -1,4 +1,4 @@
-# Canvas example (ADR 0418): a fabricated program's picture drawn anew on the graphics processor through render.canvas. The revision is the FIXTURE image of ../gameplay (not a game).
+# Canvas example (ADR 0419): a fabricated program's picture drawn anew on the graphics processor through render.canvas. The revision is the FIXTURE image of ../gameplay (not a game).
 # Native code is host code: installing it asks for the approval of this exact package identity.
 [mod]
 id = "canvas-example-native"

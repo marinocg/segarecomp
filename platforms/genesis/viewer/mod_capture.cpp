@@ -11,7 +11,7 @@
 // after that guest frame; the run then continues, so equal final digests with and without it prove the restore lost nothing.
 #include "segarecomp/luau_api.hpp"
 #include "segarecomp/sha256.hpp"
-#include "sv_canvas_record.hpp"   // ADR 0418: render.canvas
+#include "sv_canvas_record.hpp"   // ADR 0419: render.canvas
 #include "mod_render_adapter.hpp"   // SEG-148-T015: the render-output adapter shared with the Sega CD mod host (render API, staging, the compatibility table)
 // SEG-141-T003 (ADR 0327): a program with several mods (SEGARECOMP_MOD_SET) links both provider kinds; a single-mod program links exactly the one it carries.
 #if defined(SEGARECOMP_MOD_NATIVE) || defined(SEGARECOMP_MOD_SET)
@@ -385,7 +385,7 @@ int load_asset(void *ctx, std::uint32_t index, const std::uint8_t **data, std::u
   return SEGA_MOD_OK;
 }
 
-// ADR 0418: the drawing mod's callback with both kinds of output around it: the canvas first, so that a picture it left incomplete faults the callback before the overlays are committed.
+// ADR 0419: the drawing mod's callback with both kinds of output around it: the canvas first, so that a picture it left incomplete faults the callback before the overlays are committed.
 bool wants_canvas(const SegarecompModMemberRow &row) { return (std::string(",") + row.capabilities + ",").find(",render.canvas,") != std::string::npos; }
 void canvas_phase(void *state, const SegaModHost *host) {
   if (host->phase != SEGA_MOD_PHASE_RENDER) { g.native_phase_entry(state, host); return; }
@@ -531,7 +531,7 @@ void segarecomp_mod_set_rumble_target(void (*target)(void *ctx, std::uint32_t po
   g_rumble_target_ctx = ctx;
 }
 
-// ADR 0418: whether the program holds a mod that draws on the canvas (known before it is attached: the window is opened for it), and what it described last.
+// ADR 0419: whether the program holds a mod that draws on the canvas (known before it is attached: the window is opened for it), and what it described last.
 int segarecomp_mod_has_canvas(void) {
   for (const SegarecompModMemberRow &row : artifact_rows()) if (wants_canvas(row)) return 1;
   return 0;

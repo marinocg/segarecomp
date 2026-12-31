@@ -79,7 +79,7 @@ if((SEGARECOMP_ENABLE_SDL3_VIEWER OR SEGARECOMP_BUILD_LAUNCHER) AND BUILD_TESTIN
 endif()
 
 if(BUILD_TESTING)
-  # ADR 0418: the canvas recorder without a console; with the SDL3 viewer also the renderer, on whatever graphics device there is (a software Vulkan included; none = the recorder alone).
+  # ADR 0419: the canvas recorder without a console; with the SDL3 viewer also the renderer, on whatever graphics device there is (a software Vulkan included; none = the recorder alone).
   add_executable(sv_canvas_test test/sv_canvas_test.cpp)
   target_include_directories(sv_canvas_test PRIVATE ${PROJECT_SOURCE_DIR}/platforms/sdk)
   target_link_libraries(sv_canvas_test PRIVATE segarecomp::viewer_core)
@@ -127,6 +127,14 @@ if(SEGARECOMP_ENABLE_SDL3_VIEWER AND BUILD_TESTING)
   add_test(NAME sv_side_style_test COMMAND sv_side_style_test)
   set_property(TEST sv_side_style_test APPEND PROPERTY LABELS full fast)
   set_property(TEST sv_side_style_test PROPERTY TIMEOUT 240)
+  # ADR 0418: the CRT television's shaders and its place in the host, read back from the rendered output.
+  add_executable(sv_tv_test test/sv_tv_test.c)
+  target_link_libraries(sv_tv_test PRIVATE segarecomp::viewer_host)
+  set_target_properties(sv_tv_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  segarecomp_enable_warnings(sv_tv_test)
+  add_test(NAME sv_tv_test COMMAND sv_tv_test WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  set_property(TEST sv_tv_test APPEND PROPERTY LABELS full fast)
+  set_property(TEST sv_tv_test PROPERTY TIMEOUT 240)
   # SEG-123 amendment: live Widescreen Width (target aspect) and the per-game widescreen profile.
   add_executable(sv_width_profile_test test/sv_width_profile_test.c)
   target_link_libraries(sv_width_profile_test PRIVATE segarecomp::viewer_host)

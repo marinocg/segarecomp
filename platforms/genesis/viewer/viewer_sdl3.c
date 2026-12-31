@@ -13,7 +13,7 @@
 #include "vdp_render.h"
 #include "viewer_effects.h"
 #ifdef SEGARECOMP_MOD_VIEWER
-int segarecomp_mod_has_canvas(void);   /* ADR 0418: mod_capture.cpp */
+int segarecomp_mod_has_canvas(void);   /* ADR 0419: mod_capture.cpp */
 #endif
 #include "virtual_sprite.h"
 
@@ -204,7 +204,7 @@ static int sdl_closed(void *ctx) {
     v->fx->stereo = video->stereo;
     v->fx->depth = video->stereo_depth;
     v->fx->volume = video->volume;
-    v->fx->blend = video->blend;
+    v->fx->blend = sv_host_blend(v->host);
     v->fx->target_mhz = sv_fx_target_mhz(video->fps_target, video->fps_target != SV_FPS_CONSOLE ? sv_host_display_mhz(v->host) : 0U, video->vsync);
   }
   return v->sample.quit;
@@ -269,7 +269,7 @@ static int fx_present_view(GenesisSdl3Viewer *v, int index) {
   const GenesisFxView *view = &v->fx->view[index];
   SvExtendedSurface s;
   SvOverlayLayer layers[GENESIS_COMPAT_LAYERS_MAX];
-  sv_host_set_canvas_phase(v->host, (float)v->fx->plan.phase[index] / 65536.0f);   /* ADR 0418: a mod's own picture moves with it */
+  sv_host_set_canvas_phase(v->host, (float)v->fx->plan.phase[index] / 65536.0f);   /* ADR 0419: a mod's own picture moves with it */
   if (v->fx->volume != SV_VOLUME_OFF) sv_host_set_ranks(v->host, view->rank_native, v->fx->have_suppressed ? view->rank_suppressed : NULL, v->fx->have_wide ? view->rank_wide : NULL);
   if (!v->fx_extended) return sv_host_present(v->host, view->native, (int)v->fx_w, (int)v->fx_h, (int)(v->fx_w * 3U));
   s = v->fx_surface;
@@ -649,7 +649,7 @@ GenesisSdl3Viewer *genesis_sdl3_viewer_open_platform(const char *title, int scal
   cfg.widescreen_caps = sdl_widescreen_caps;
   cfg.widescreen_ctx = v;
 #ifdef SEGARECOMP_MOD_VIEWER
-  cfg.want_canvas = segarecomp_mod_has_canvas();   /* ADR 0418 */
+  cfg.want_canvas = segarecomp_mod_has_canvas();   /* ADR 0419 */
 #endif
   load_pad_script(v);
   v->host = sv_host_open(&cfg);

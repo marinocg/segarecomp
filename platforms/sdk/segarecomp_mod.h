@@ -90,7 +90,7 @@ enum {
   SEGA_MOD_CAP_DRAWING_EDIT = 20,      /* minor 8 (ADR 0403): changes to how that list is shown (presentation only) */
   SEGA_MOD_CAP_FRAME_SUB_RAM = 21,     /* minor 8 (ADR 0405): Sega CD `render` reads of the declared sub-CPU memory ranges from a frame-coherent host copy (segarecomp_mod_scd.h) */
   SEGA_MOD_CAP_MEMORY_WRITE_SUB_PRG_RAM = 22, /* minor 8 (ADR 0406): Sega CD: writes, and live reads, of the declared sub.prg_ram ranges */
-  SEGA_MOD_CAP_RENDER_CANVAS = 23      /* minor 9 (ADR 0418): a picture of the mod's own, drawn on the graphics processor (segarecomp_mod_canvas.h) */
+  SEGA_MOD_CAP_RENDER_CANVAS = 23      /* minor 9 (ADR 0419): a picture of the mod's own, drawn on the graphics processor (segarecomp_mod_canvas.h) */
 };
 
 /* SEG-145-T008 (ABI minor 4, docs/architecture/modding-audio-architecture.md section 10): the cross-platform audio API. It knows no sound chip, driver or id: every call resolves a NAME through a mapping the

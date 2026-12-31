@@ -1,6 +1,6 @@
 # Canvas example, native (Genesis, synthetic)
 
-A mod that draws the game anew on the graphics processor, through [`render.canvas`](../../../../../docs/product/canvas-mods.md) (ABI 2 minor 9, [ADR 0418](../../../../../docs/decisions/0418-a-hardware-canvas-for-mods.md)).
+A mod that draws the game anew on the graphics processor, through [`render.canvas`](../../../../../docs/product/canvas-mods.md) (ABI 2 minor 9, [ADR 0419](../../../../../docs/decisions/0419-a-hardware-canvas-for-mods.md)).
 The fixture program of [`../gameplay`](../gameplay) keeps a score; the mod shows it as four towers on a wet floor, with the game's own picture on a small screen in the corner.
 
 * `mod.toml` asks for `render.canvas` and the one memory range the mod reads.

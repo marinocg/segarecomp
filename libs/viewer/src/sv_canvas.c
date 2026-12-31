@@ -1,4 +1,4 @@
-/* ADR 0418: the hardware canvas. One picture is: what changed goes to the graphics processor, the sun's two shadow maps, the scene mirrored in the plane of wet roads and water, the scene itself with its sky and what is
+/* ADR 0419: the hardware canvas. One picture is: what changed goes to the graphics processor, the sun's two shadow maps, the scene mirrored in the plane of wet roads and water, the scene itself with its sky and what is
  * transparent, the glow of what is brighter than paper, the finished colours at the window's size, and the flat elements over it. */
 #include "sv_canvas.h"
 

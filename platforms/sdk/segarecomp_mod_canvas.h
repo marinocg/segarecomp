@@ -1,4 +1,4 @@
-/* segarecomp_mod_canvas.h -- the hardware canvas of the native SDK (ABI 2 minor 9, capability render.canvas, ADR 0418).
+/* segarecomp_mod_canvas.h -- the hardware canvas of the native SDK (ABI 2 minor 9, capability render.canvas, ADR 0419).
  *
  * A mod DESCRIBES a picture: meshes, textures, a camera, a sun, instances and flat elements. The host draws it on the graphics processor in place of the game's own picture, at the resolution, the
  * anti-aliasing and the frame rate the player chose. It is presentation only: nothing here can be read back, so nothing the player chooses or the display does can reach the game.
