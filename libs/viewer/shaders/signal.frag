@@ -1,9 +1,9 @@
 #version 450
-// ADR 0418, second pass: what a television makes of one line of the picture. The console's colours arrive as a voltage that changes only so fast, brightness faster than colour, so pixels that lie side by side
+// ADR 0418, third pass: what a television makes of one line of the picture. The console's colours arrive as a voltage that changes only so fast, brightness faster than colour, so pixels that lie side by side
 // run into each other: dots and stripes become the shade they stand for. Brightness and colour each have a kernel whose response is exactly zero for a pattern that repeats every second pixel, wherever it is sampled.
-// A television does that to the whole picture. Here the player says how much of it the whole picture gets (softness, bleed); the patterns the first pass found get all of it.
-// Works on the encoded values, as the television did, and along the line only: lines never mixed before the tube.
-layout(set = 2, binding = 0) uniform sampler2D picture;  // the first pass: a texel is a console pixel
+// A television does that to the whole picture. Here the player says how much of it the whole picture gets (softness, bleed); the patterns that were found get all of it.
+// Works on the encoded values, as the television did, and along the line only.
+layout(set = 2, binding = 0) uniform sampler2D picture;  // the pass before: a texel is a console pixel
 layout(set = 3, binding = 0) uniform Signal {
   vec4 grid;  // console pixels across, lines down, softness of brightness and bleed of colour 0 to 1
   vec4 tone;  // brightness, colour, both 1 as it is; warmth, -1 to 1
@@ -17,7 +17,6 @@ float box(float d, float flat_half, float reach) { return clamp((reach - d) / (r
 float crisp(float d) { return box(abs(d), 0.25, 0.75); }        // the pixel itself, with a short slope between two
 float narrow(float d) { return 0.5 * box(abs(d), 0.5, 1.5); }   // 1 pixel wide * 2 pixels wide
 float wide(float d) { return 0.25 * box(abs(d), 1.0, 3.0); }    // 2 pixels wide * 4 pixels wide
-
 
 vec2 found(float alpha) { float a = floor(alpha * 255.0 + 0.5); return a >= 128.0 ? vec2(0.0, (a - 128.0) / 127.0) : vec2(a / 127.0, 0.0); }
 

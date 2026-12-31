@@ -1,17 +1,17 @@
 #ifndef SEGARECOMP_VIEWER_SV_TV_H
 #define SEGARECOMP_VIEWER_SV_TV_H
-/* ADR 0418: the CRT television: four fragment shaders on SDL's GPU renderer. The first looks for dots and stripes at the console's resolution, the second makes each line of the picture what a television made of its
- * signal; the third spreads its light for the glow, and the last draws those lines at the size of the window as a tube does (scanlines, phosphors, curved glass). The state, then the drawing; the second part is included
+/* ADR 0418: the CRT television: five fragment shaders on SDL's GPU renderer. The first two find patterns of dots and stripes at the console's resolution, the third makes each line of the picture what a television made of its
+ * signal; the fourth spreads its light for the glow, and the last draws those lines at the size of the window as a tube does (scanlines, phosphors, curved glass). The state, then the drawing; the second part is included
  * by sv_host.c only. */
 #include <SDL3/SDL.h>
 
-enum { TV_PATTERN, TV_SIGNAL, TV_GLOW, TV_TUBE, TV_PASSES };
+enum { TV_PATTERN, TV_PATCH, TV_SIGNAL, TV_GLOW, TV_TUBE, TV_PASSES };
 typedef struct SvTv {
   SDL_GPUShader *shader[TV_PASSES];
   SDL_GPURenderState *state[TV_PASSES];   /* all or none */
   int ready;
 } SvTv;
-typedef struct SvTvTargets { SDL_Texture *pattern, *signal, *glow; } SvTvTargets;   /* made as needed, for one place of drawing */
+typedef struct SvTvTargets { SDL_Texture *pattern, *patch, *signal, *glow; } SvTvTargets;   /* made as needed, for one place of drawing */
 
 #ifdef SV_TV_DRAW   /* sv_host.c */
 #include "sv_tv_shaders.h"
@@ -60,7 +60,7 @@ static void tv_destroy(SDL_Renderer *r, SvTv *tv) {
 /* 1 = the renderer can draw it (made once). */
 static int tv_make(SDL_Renderer *r, SvTv *tv) {
   static const struct { const uint32_t *spirv; size_t bytes; const char *const *metal; } code[TV_PASSES] = {
-    {sv_tv_pattern_spv, sizeof sv_tv_pattern_spv, sv_tv_pattern_msl}, {sv_tv_signal_spv, sizeof sv_tv_signal_spv, sv_tv_signal_msl},
+    {sv_tv_pattern_spv, sizeof sv_tv_pattern_spv, sv_tv_pattern_msl}, {sv_tv_patch_spv, sizeof sv_tv_patch_spv, sv_tv_patch_msl}, {sv_tv_signal_spv, sizeof sv_tv_signal_spv, sv_tv_signal_msl},
     {sv_tv_glow_spv, sizeof sv_tv_glow_spv, sv_tv_glow_msl}, {sv_tv_tube_spv, sizeof sv_tv_tube_spv, sv_tv_tube_msl}};
   SDL_GPUDevice *device;
   int i;
@@ -101,14 +101,16 @@ static int tv_pass(SDL_Renderer *r, const SvTv *tv, int pass, SDL_Texture *tex, 
 static int tv_draw_signal(SDL_Renderer *r, const SvTv *tv, SDL_Texture *tex, const SDL_FRect *src, int cols, int rows, int width, int tube, const SvVideoSettings *v, SvTvTargets *t) {
   const float w = (float)cols, h = (float)rows;
   float pattern[8] = {0.0f, 0.0f, 1.0f, 1.0f};   /* struct Pattern of pattern.frag */
+  const float patch[4] = {w, h, (float)v->tv_dots / 100.0f, 0.0f};
   const float signal[8] = {w, h, (float)v->tv_softness / 100.0f, (float)v->tv_bleed / 100.0f, (float)v->tv_brightness / 100.0f, (float)v->tv_colour / 100.0f, (float)v->tv_warmth / 100.0f, 0.0f};
   const float glow[4] = {w, h, 0.5f, 0.0f};
   const SDL_FRect upper = {0.0f, 0.0f, (float)width, h}, lower = {0.0f, h, (float)width, h};
   bool ok;
   if (src != NULL) { pattern[0] = src->x / (float)tex->w; pattern[1] = src->y / (float)tex->h; pattern[2] = src->w / (float)tex->w; pattern[3] = src->h / (float)tex->h; }
-  pattern[4] = w; pattern[5] = h; pattern[6] = (float)v->tv_dots / 100.0f;
+  pattern[4] = w; pattern[5] = h;
   if (!tv_pass(r, tv, TV_PATTERN, tex, src, &t->pattern, cols, rows, NULL, pattern, sizeof pattern) ||
-      !tv_pass(r, tv, TV_SIGNAL, t->pattern, NULL, &t->signal, width, tube ? rows * 2 : rows, &upper, signal, sizeof signal)) return 0;
+      !tv_pass(r, tv, TV_PATCH, t->pattern, NULL, &t->patch, cols, rows, NULL, patch, sizeof patch) ||
+      !tv_pass(r, tv, TV_SIGNAL, t->patch, NULL, &t->signal, width, tube ? rows * 2 : rows, &upper, signal, sizeof signal)) return 0;
   if (!tube || v->tv_glow <= 0) return 1;
   if (!tv_pass(r, tv, TV_GLOW, t->signal, &upper, &t->glow, cols, rows, NULL, glow, sizeof glow)) return 0;
   SDL_SetTextureScaleMode(t->glow, SDL_SCALEMODE_LINEAR);

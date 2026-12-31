@@ -11,12 +11,14 @@ only lay scanlines, a mask and a glow over square pixels. Dither blending (ADR 0
 
 ## Decision
 
-1. **CRT Television** (`video.tv`, off by default) is a filter in four small shaders (`libs/viewer/shaders/`), for every console of the viewer.
-2. **Patterns** (`pattern.frag`, at the console's resolution) finds what the artists drew to be blended: four or more pixels in a line that alternate, a checkerboard of two by three, and single dots at every fourth pixel that
-   the lines above and below do not repeat. Edges, thin and slanted lines, fences and wide stripes are none of these. It only marks pixels.
+1. **CRT Television** (`video.tv`, off by default) is a filter in five small shaders (`libs/viewer/shaders/`), for every console of the viewer.
+2. **Patterns** (`pattern.frag`, at the console's resolution) finds what the artists drew to be blended: four or more pixels in a line that alternate, a checkerboard of two by three, dots on every second pixel of every
+   second line, single dots at every fourth pixel that the lines above and below do not repeat, and faint single dots four or eight pixels apart. Edges, thin and slanted lines, fences and wide stripes are none of these.
+   **Patches** (`patch.frag`) then decides. The strokes of a small M alternate too, but letters must stand out from their ground, so a strongly contrasted pattern counts only where it is five strokes wide on three of its
+   lines or ten lines high, and repeats; a faint one counts at any size. It closes single gaps in a pattern, and mixes dots of every second line with the lines next to them.
 3. **The signal** (`signal.frag`) runs along each line, on the encoded colours, with one kernel for brightness and a wider one for colour. Both are exactly zero for a pattern that repeats every second pixel, so its
    dots become one even colour. The marked patterns get all of it (**Dots and Stripes**); the rest of the picture as much as **Softness** and **Colour Bleed** say, from its own sharp pixels at 0 to what a television made of it at 100.
-   No kernel has a negative part, so no edge has a halo. Lines are never mixed here.
+   No kernel has a negative part, so no edge has a halo. Lines are not mixed here.
    **The tube** (`tube.frag`) draws each line with a beam that is wider the brighter it is, on red, green and blue stripes, slots or dots, in light instead of in encoded values. Beam and phosphors keep the light of an even area. When the
    window has fewer than three pixels for a line, the scanlines fade out instead of making a false pattern. **Glow** (`glow.frag`) is computed at the console's resolution.
 4. **Television Scaling** (`video.tv_scaling`, on by default) is the tube. Off, only the colours are blended, at the console's own resolution: the pixels stay square and the usual scaling and presets draw them.
@@ -44,9 +46,9 @@ processor cores, above a plain copy of the picture; those of this filter were me
 
 | Filter | Left of dither | Detail | Colour | Halo | Added time |
 |---|---|---|---|---|---|
-| **CRT Television**, Sharp Television | 0% | 97% | 100% | 0% | 157 ms |
-| Living Room | 0% | 60% | 60% | 0% | 173 ms |
-| Television Scaling off | 0% | - | - | 0% | 1 ms |
+| **CRT Television**, Sharp Television | 0% | 97% | 100% | 0% | 172 ms |
+| Living Room | 0% | 60% | 60% | 0% | 206 ms |
+| Television Scaling off | 0% | - | - | 0% | 27 ms |
 | The first version of this filter | 0% | 55% | 63% | 13% | 143 ms |
 | crt-royale | 77% | 84% | 94% | 0% | 828 ms |
 | crt-guest-advanced-ntsc | 2% | 66% | 0% | 5% | 552 ms |
@@ -58,12 +60,13 @@ processor cores, above a plain copy of the picture; those of this filter were me
 
 RetroArch's shader collection has filters of both kinds: television and tube simulations (crt-royale, crt-lottes, crt-guest-advanced, the NTSC filters) and ones that search for dither patterns (mdapt, gdapt, sgenpt-mix,
 checkerboard-dedither). Scanlines that widen with brightness, phosphor masks, glow and colour coarser than brightness are how television sets worked and are common to many of them. The shaders here are written for this project; none of
-their code is used. A comparison of the four shaders with 2085 files of that collection, names of variables aside, found nothing in common beyond declarations and a one-line linear ramp.
+their code is used. A comparison of the shaders with 2085 files of that collection, names of variables aside, found nothing in common beyond declarations and a one-line linear ramp.
 
 ## Consequences
 
-- What counts as a pattern is a judgement: a real grille of every second pixel blends too, as it did on a television, and a few single dots where two patterns meet stay visible.
-- Of dots at every second pixel of every second line, 46% stay, because the lines between them have none.
-- Whether a pixel is marked depends only on the pixels around it, so a still picture cannot flicker and a scrolling one keeps its marks. In 29 frames of a scrolling game fewer pixels jumped than with the first version (0.05% against 0.28%).
+- What counts as a pattern is a judgement. A real grille of every second pixel blends too, as it did on a television, and so do two or more small letters like M that touch with a gap of one pixel. A strongly contrasted pattern
+  smaller than five strokes, such as the thin tip of a striped shadow, stays striped.
+- Judging the size of a pattern saved letters and icons in frames of four games that an earlier form of this filter had blended. In 59 further frames 39% fewer strongly contrasted pixels lost their contrast, patterns included.
+- Whether a pixel is marked depends only on the pixels around it, so a still picture cannot flicker and a scrolling one keeps its marks. In 29 frames of a scrolling game fewer pixels jumped than with the first version (0.04% against 0.28%).
 - Patterns across lines (rows of alternating colour) are not blended by the signal; only the beam softens them.
 - Checked with a software Vulkan driver on Linux. Windows, macOS and a real graphics processor were not tested.

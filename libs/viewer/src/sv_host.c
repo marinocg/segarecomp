@@ -514,6 +514,7 @@ static void crt_state_destroy(SvCrtState *c) {
   if (c->scan_tex != NULL) SDL_DestroyTexture(c->scan_tex);
   if (c->mask_tex != NULL) SDL_DestroyTexture(c->mask_tex);
   if (c->tv.pattern != NULL) SDL_DestroyTexture(c->tv.pattern);
+  if (c->tv.patch != NULL) SDL_DestroyTexture(c->tv.patch);
   if (c->tv.signal != NULL) SDL_DestroyTexture(c->tv.signal);
   if (c->tv.glow != NULL) SDL_DestroyTexture(c->tv.glow);
   memset(c, 0, sizeof *c);
