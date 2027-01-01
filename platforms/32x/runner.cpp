@@ -30,7 +30,7 @@ std::vector<uint8_t> read(const std::string &path) {
 }
 
 // Lines of a frame number and the buttons held from it on, in hexadecimal: `600 80`.
-bool pads(const std::string &path, std::map<uint64_t, uint8_t> &out) {
+bool pads(const std::string &path, std::map<uint64_t, uint16_t> &out) {
   std::ifstream in(path);
   std::string line;
   if (!in)
@@ -41,10 +41,28 @@ bool pads(const std::string &path, std::map<uint64_t, uint8_t> &out) {
     std::istringstream words(line);
     uint64_t frame = 0;
     unsigned mask = 0;
-    if (!(words >> frame >> std::hex >> mask) || mask > 255)
+    if (!(words >> frame >> std::hex >> mask) || mask > GENESIS_PAD_ALL_MASK)
       return false;
-    out[frame] = static_cast<uint8_t>(mask);
+    out[frame] = static_cast<uint16_t>(mask);
   }
+  return true;
+}
+
+// ADR 0426: SEGARECOMP_GENESIS_PADS plugs the pads in without asking the viewer; false when it says nothing.
+bool plug_from_environment(s32x_machine &m) {
+  const char *text = std::getenv("SEGARECOMP_GENESIS_PADS");
+  GenesisPadChoice choice[2];
+  if (!text || !*text)
+    return false;
+  if (genesis_pad_choice_parse(text, choice)) {
+    std::cerr << "32x: SEGARECOMP_GENESIS_PADS is auto, 3 or 6, or one for each port: 6,3\n";
+    return false;
+  }
+  const GenesisPadType game = genesis_pad_type_from_support_field(m.rom + 0x190);
+  for (unsigned port = 0; port < 2; ++port)
+    genesis_runtime_set_pad_type(m.genesis, port, choice[port] == GENESIS_PAD_CHOICE_AUTO  ? game
+                                                  : choice[port] == GENESIS_PAD_CHOICE_SIX ? GENESIS_PAD_SIX_BUTTON
+                                                                                           : GENESIS_PAD_THREE_BUTTON);
   return true;
 }
 
@@ -102,7 +120,7 @@ struct Console {
   std::unique_ptr<s32x_machine> machine = std::make_unique<s32x_machine>();
   std::unique_ptr<GenesisRuntime> genesis = std::make_unique<GenesisRuntime>();
   std::unique_ptr<s32x_sound> sound = std::make_unique<s32x_sound>();
-  bool attached = false;
+  bool attached = false, plugged = false; // plugged: the environment says which pads there are
 
   Console() = default;
   Console(const Console &) = delete;
@@ -118,6 +136,7 @@ struct Console {
     if (!s32x_init(machine.get(), genesis.get(), &s32x_compiled, rom.data(), static_cast<uint32_t>(rom.size())))
       return false;
     machine->budget = budget;
+    plugged = plug_from_environment(*machine);
     s32x_sound_attach(sound.get(), machine.get());
     return attached = true;
   }
@@ -174,7 +193,7 @@ int main(int argc, char **argv) {
   uint64_t budget = 0, frames = 0, every = 0, state_at = 0;
   bool bounded = false;
   std::string picture, wave, save, state_out, state_in;
-  std::map<uint64_t, uint8_t> script;
+  std::map<uint64_t, uint16_t> script;
   for (int i = 2; i + 1 < argc; i += 2) {
     const std::string_view key = argv[i], value = argv[i + 1];
     const auto number = [&](uint64_t &out) {
@@ -248,6 +267,10 @@ int main(int argc, char **argv) {
   std::vector<int16_t> heard, samples(2 * S32X_AUDIO_RING);
   bool left = false;
   for (; !left && (!frames || frame < frames); ++frame) {
+#ifdef S32X_DISPLAY
+    if (!console.plugged && script.empty()) // a replay is played with the pads it was made for
+      display.plug(m);
+#endif
     if (const auto at = script.find(frame); at != script.end())
       genesis_runtime_set_pad1(m.genesis, at->second);
     const s32x_end end = s32x_run_frame(&m);

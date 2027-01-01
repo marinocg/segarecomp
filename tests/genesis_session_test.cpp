@@ -38,8 +38,8 @@ const char *kOther = "2222222222222222222222222222222222222222222222222222222222
 
 // The guest reads the pad exactly as the controller I/O does: the mod override when active, else the physical pad.
 GenesisControlTransfer folding_dispatch(GenesisRuntime *runtime) {
-  const uint8_t p1 = runtime->mod_pad_active != 0U ? runtime->mod_pad1 : runtime->pad1;
-  const uint8_t p2 = runtime->mod_pad_active != 0U ? runtime->mod_pad2 : runtime->pad2;
+  const uint16_t p1 = runtime->mod_pad_active != 0U ? runtime->mod_pad1 : runtime->pad1;
+  const uint16_t p2 = runtime->mod_pad_active != 0U ? runtime->mod_pad2 : runtime->pad2;
   runtime->d[1] = runtime->d[1] * 31U + p1 + 7U * p2;
   runtime->work_ram[runtime->d[0] % 4096U] ^= static_cast<uint8_t>(p1 + p2);
   runtime->d[0] += 1U;
@@ -79,8 +79,11 @@ std::vector<unsigned char> machine_bytes(const GenesisRuntime &r) {
   std::vector<unsigned char> bytes(sizeof r);
   std::memcpy(bytes.data(), &r, sizeof r);
   auto *c = reinterpret_cast<GenesisRuntime *>(bytes.data());
-  c->pad1 = c->pad2 = c->mod_pad_active = c->mod_pad1 = c->mod_pad2 = c->host_yield_request = 0U;
-  c->pad1_staged = c->pad2_staged = c->pad_staged = 0U;   // SEG-153-T056: the staged host sample is host input too
+  c->pad1 = c->pad2 = 0U;
+  c->mod_pad1 = c->mod_pad2 = 0U;
+  c->mod_pad_active = c->host_yield_request = 0U;
+  c->pad1_staged = c->pad2_staged = 0U;
+  c->pad_staged = 0U;   // SEG-153-T056: the staged host sample is host input too
   c->frame_hooks = nullptr;
   return bytes;
 }

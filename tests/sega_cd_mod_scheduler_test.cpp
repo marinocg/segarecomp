@@ -340,7 +340,7 @@ std::string guest_difference(const ScdSnapshotBuffer &a, const ScdSnapshotBuffer
     if (y.count(id) == 0U || y.at(id) != bytes) differ += " " + std::to_string(id);
   return differ;
 }
-uint8_t guest_pad1(ScdMachine &m) {
+uint16_t guest_pad1(ScdMachine &m) {
   void *host = nullptr, *raster = nullptr, *line0 = nullptr;
   size_t a = 0, b = 0, c = 0;
   ScdVdpHostFields fields;

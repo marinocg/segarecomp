@@ -52,6 +52,8 @@ void genesis_sdl3_viewer_attach_blend(GenesisSdl3Viewer *viewer);
 void genesis_sdl3_viewer_frame_rendered(GenesisSdl3Viewer *viewer, const uint8_t vram[GENESIS_VDP_VRAM_BYTES], const GenesisRasterFrameState *raster, const GenesisFrameArtifact *native);
 /* The shared host (tests and automation only). */
 struct SvHost *genesis_sdl3_viewer_sv_host(GenesisSdl3Viewer *viewer);
+/* ADR 0426: the pad each port has now, for a game whose own header asks for `game`: SEGARECOMP_GENESIS_PADS when it is set, else the player's choice in Controls. */
+void genesis_sdl3_viewer_pad_types(GenesisSdl3Viewer *viewer, GenesisPadType game, GenesisPadType out[2]);
 /* Fills `host` with SDL3-backed callbacks bound to `viewer`. */
 void genesis_sdl3_viewer_host(GenesisSdl3Viewer *viewer, GenesisViewerHost *host);
 /* SEG-125 (ADR 0273): attaches the performance collector (sv_perf.h) to the shared host and to the RGB conversion of this adapter; NULL detaches.

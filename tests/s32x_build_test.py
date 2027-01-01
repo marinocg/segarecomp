@@ -5,6 +5,7 @@ usage: s32x_build_test.py SEGARECOMP CC
 """
 import hashlib
 import json
+import os
 import pathlib
 import struct
 import subprocess
@@ -108,6 +109,37 @@ def cartridge():
         0009 0009"""))
     put(SUB + 0x94, bytes.fromhex("0600008b 20004028"))
     put(SIZE - 2, b"\x4e\xf9")   # half a jump
+    return bytes(rom)
+
+
+def pad_cartridge(rom):
+    """ADR 0426: the same cartridge with another 68000 program, which makes the backdrop of what a pad answers: red is X and Z, blue the mark of a six-button pad. Its header names one."""
+    rom = bytearray(rom)
+    rom[0x190:0x1a0] = b"J6              "
+    program = code("""
+        13fc 0040 00a1 0003  ; move.b #$40,$a10003  TH high
+        13fc 0040 00a1 0009  ; move.b #$40,$a10009  and an output
+        33fc 8144 00c0 0004  ; move.w #$8144,$c00004  picture on
+        7202                 ; moveq #2,d1
+        13fc 0000 00a1 0003  ; move.b #0,$a10003    TH falls three times
+        1639 00a1 0003       ; move.b $a10003,d3    low
+        13fc 0040 00a1 0003  ; move.b #$40,$a10003
+        1039 00a1 0003       ; move.b $a10003,d0    high
+        51c9 ffe2            ; dbra d1,-30
+        0240 000f            ; andi.w #$f,d0
+        0a40 000f            ; eori.w #$f,d0        Mode, X, Y, Z: 1 = held
+        d040                 ; add.w d0,d0
+        0803 0000            ; btst #0,d3           up is released and reads held: the mark
+        6604                 ; bne +4
+        0040 0e00            ; ori.w #$e00,d0
+        23fc c000 0000 00c0 0004  ; move.l #$c0000000,$c00004
+        33c0 00c0 0000       ; move.w d0,$c00000
+        343c 1000            ; move.w #$1000,d2     longer than the pad counts
+        51ca fffe            ; dbra d2,*
+        60b4                 ; bra""")
+    at = 0x418                                                      # the seventh word pair: where the loop starts
+    program = program[:-1] + bytes([(at - (0x400 + len(program))) & 0xff])
+    rom[0x400:0x400 + len(program)] = program
     return bytes(rom)
 
 
@@ -250,6 +282,19 @@ def main():
             at = 96 + (len(good_state) - 96) * i // 24
             bad.write_bytes(sealed(good_state[:at] + bytes([good_state[at] ^ (1 << i % 8)]) + good_state[at + 1:]))
             assert play("whole", *full[:4], "--load-state", bad)[0] in (0, 2, 3), at
+
+        # ADR 0426: a six-button pad, from the environment, by the game's header or for one port; without it the three-button pad of before.
+        pad_rom = pad_cartridge(rom)
+        (tmp / "pads.32x").write_bytes(pad_rom)
+        status, said, log = build(document(pad_rom), "pads", "pads.32x")
+        assert status == 0, log
+        (tmp / "held").write_text("0 500\n")   # X and Z
+        for pads, colour in ((None, 0), ("3", 0), ("3,6", 0), ("6", 0xe0a), ("auto", 0xe0a), ("6,3", 0xe0a)):
+            program = next(p for p in (tmp / "pads").iterdir() if p.stem == "program")
+            environment = {k: v for k, v in os.environ.items() if k != "SEGARECOMP_GENESIS_PADS"} | ({"SEGARECOMP_GENESIS_PADS": pads} if pads else {})
+            subprocess.run([program, tmp / "pads.32x", *full[:6], "--pads", tmp / "held"], check=True, capture_output=True, timeout=120, env=environment)
+            r, g, b = picture.read_bytes()[-3:]
+            assert ((r > 0) == (colour & 0xe > 0), g, (b > 0) == (colour >> 8 > 0)) == (True, 0, True), (pads, r, g, b)
 
         # Code the map leaves out is a stop with its name, on each side.
         less = json.loads(json.dumps(good))

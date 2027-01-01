@@ -636,7 +636,7 @@ static int hint_controller(const SvHost *h, HintPart *out) {
   const char *back;
   if (slot < 0) return 0;
   /* both triggers held is the shortcut; where the triggers are the console's own buttons it is Back held; a controller without triggers goes through the menu */
-  if (h->cfg.system != SV_SYSTEM_SATURN && (pad == NULL || (SDL_GamepadHasAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) && SDL_GamepadHasAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)))) {
+  if (!sv_host_triggers_are_buttons(h) && (pad == NULL || (SDL_GamepadHasAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) && SDL_GamepadHasAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)))) {
     out[0] = (HintPart){"Hold", 0};
     out[1] = (HintPart){sony ? "L2" : nintendo ? "ZL" : "LT", 1};
     out[2] = (HintPart){"+", 0};

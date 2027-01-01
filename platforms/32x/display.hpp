@@ -55,6 +55,18 @@ public:
     return host != nullptr;
   }
 
+  // ADR 0426: the pad in each port is the player's choice for this game, else what its header names.
+  void plug(s32x_machine &m) {
+    const GenesisPadType game = genesis_pad_type_from_support_field(m.rom + 0x190);
+    sv_host_set_auto_pad(host, game == GENESIS_PAD_SIX_BUTTON);
+    for (unsigned port = 0; port < 2; ++port) {
+      const int chosen = sv_host_settings(host)->pad_type[port];
+      genesis_runtime_set_pad_type(m.genesis, port, chosen == SV_PAD_TYPE_SIX     ? GENESIS_PAD_SIX_BUTTON
+                                                    : chosen == SV_PAD_TYPE_THREE ? GENESIS_PAD_THREE_BUTTON
+                                                                                  : game);
+    }
+  }
+
   // Shows the frame just run and samples the pads. False when the player leaves the game.
   bool frame(s32x_machine &m, bool replay) {
     ++shown;
@@ -71,15 +83,17 @@ public:
         {SV_ACT_UP, GENESIS_PAD_UP},         {SV_ACT_DOWN, GENESIS_PAD_DOWN},
         {SV_ACT_LEFT, GENESIS_PAD_LEFT},     {SV_ACT_RIGHT, GENESIS_PAD_RIGHT},
         {SV_ACT_BUTTON1, GENESIS_PAD_A},     {SV_ACT_BUTTON2, GENESIS_PAD_B},
-        {SV_ACT_BUTTON3, GENESIS_PAD_C},     {SV_ACT_START, GENESIS_PAD_START}};
+        {SV_ACT_BUTTON3, GENESIS_PAD_C},     {SV_ACT_START, GENESIS_PAD_START},
+        {SV_ACT_BUTTON4, GENESIS_PAD_X},     {SV_ACT_BUTTON5, GENESIS_PAD_Y},
+        {SV_ACT_BUTTON6, GENESIS_PAD_Z},     {SV_ACT_MODE, GENESIS_PAD_MODE}};
     unsigned pad[2] = {0, 0};
     for (unsigned player = 0; player < 2; ++player)
       for (const auto &[action, bit] : wire)
         if (sample.pad[player] & SV_ACTION_BIT(action))
           pad[player] |= bit;
     if (!replay) {
-      genesis_runtime_set_pad1(m.genesis, static_cast<uint8_t>(pad[0]));
-      genesis_runtime_set_pad2(m.genesis, static_cast<uint8_t>(pad[1]));
+      genesis_runtime_set_pad1(m.genesis, static_cast<uint16_t>(pad[0]));
+      genesis_runtime_set_pad2(m.genesis, static_cast<uint16_t>(pad[1]));
     }
     return true;
   }

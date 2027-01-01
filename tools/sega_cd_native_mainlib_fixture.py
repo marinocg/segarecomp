@@ -386,6 +386,67 @@ def mainlib_ip(case="mainlib"):
     return out
 
 
+def pads_ip():
+    """ADR 0426: a program that reads the pad in port 1 itself and through the library, while RIGHT, A, X and MODE are held. It never writes a direction register: the firmware
+    leaves both ports ready. Each check has its value with a six-button and with a three-button pad."""
+    b = Builder()
+    m = b.m
+    three = {}
+    data = F.absl(0xA10003)
+    m.move_sr(0x2700)
+    for port, address in ((1, 0xA10009), (2, 0xA1000B)):
+        m.clr("w", F.d(0))
+        m.move("b", F.absl(address), F.d(0))
+        b.expect(0x40, f"at the program's start TH of port {port} is an output", F.d(0))
+
+    def lapse():
+        """Longer than the pad's count lasts (about 12,700 cycles)."""
+        k = len(b.checks)
+        m.move("w", F.imm(2000), F.d(1))
+        m.label(f"lapse{k}_{m.pc:x}")
+        m.dbra(1, f"lapse{k}_{m.pc:x}")
+
+    def own(when):
+        """The program's own read: high, then four times low and high."""
+        six = (0x77, 0x23, 0x77, 0x23, 0x77, 0x20, 0x73, 0x2F, 0x7F)
+        for i, value in enumerate(six):
+            m.move("b", F.imm(0x00 if i & 1 else 0x40), data)
+            m.clr("w", F.d(0))
+            m.move("b", data, F.d(0))
+            m.immop("and", "w", 0x7F, F.d(0))
+            three[len(b.checks)] = 0x23 if i & 1 else 0x77
+            b.expect(value, f"{when}: the program's own read, step {i}", F.d(0))
+
+    own("at once")
+    b.call("read_joypad")
+    b.ram_expect(0xFFFE20, 0x4040, "READ_JOYPAD in the middle of the sequence: A, and no direction nobody saw")
+    three[len(b.checks) - 1] = 0x4848
+    lapse()
+    m.move("l", F.imm(0), F.absl(0xFFFE20))
+    for k in range(6):
+        b.call("read_joypad")
+        b.ram_expect(0xFFFE20, 0x4848 if k == 0 else 0x4800, f"READ_JOYPAD, call {k + 1} in a row: RIGHT and A held, new only once")
+        b.ram_expect(0xFFFE22, 0, f"READ_JOYPAD, call {k + 1} in a row: nothing in port 2")
+    lapse()
+    for k in range(5):
+        b.call("detect", {8 + 6: 0xA10003}, outputs={7: 0x0D})
+    lapse()
+    own("after the library's reads")
+    b.call("read_joypad")
+    b.ram_expect(0xFFFE20, 0x4800, "READ_JOYPAD right after the program's own read: still RIGHT and A")
+    b.call("set_vblank", {8 + 1: LIB["vblank_handler"]})
+    b.call("vblank_wait_default", outputs={0: "any"})
+    m.move_sr(0x2700)
+    b.ram_expect(0xFFFE20, 0x4800, "VBLANK_HANDLER: RIGHT and A")
+    lapse()
+    own("after VBLANK_HANDLER")
+    m.move("b", F.imm(0xA5), F.absl(DONE))
+    m.stop(0x2700)
+    out = finish(b)
+    out["three"] = three
+    return out
+
+
 class Bits:
     def __init__(self):
         self.bits = ""

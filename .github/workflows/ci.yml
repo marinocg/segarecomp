@@ -379,8 +379,8 @@ jobs:
             rest)
               ctest --test-dir build/sdl3 -j 4 -R "$selection" -E "$heavy|$moved" --no-tests=error --output-on-failure --timeout 1500 | tee rest.log
               # Drives the real Master System viewer through its System page by key presses (under a second); Linux only, it writes to /tmp.
-              cmake --build build/sdl3 --target sms_viewer_authored_sdl_test
-              ctest --test-dir build/sdl3 -R '^sms_viewer_authored_sdl_test$' --no-tests=error --output-on-failure
+              cmake --build build/sdl3 --target sms_viewer_authored_sdl_test genesis_viewer_pad_sdl_test
+              ctest --test-dir build/sdl3 -R '^(sms_viewer_authored_sdl_test|genesis_viewer_pad_sdl_test)$' --no-tests=error --output-on-failure
               # SEG-144-T001: the played-program state and mod suites must RUN on Linux. They self-skip without SDL3 (exit 77, "Skipped"), which fails this job.
               for t in genesis_states_test sms_viewer_states_test sms_viewer_mod_test s32x_viewer_states_test sega_cd_viewer_states_test; do
                 grep -Eq "Test +#[0-9]+: $t \.+ +Passed" rest.log || { echo "$t did not run and pass"; exit 1; }

@@ -533,7 +533,7 @@ static int get_cart(SvcReader *r, ScdMachine *s) {
 static void put_input(SvcWriter *w, const ScdMachine *m) {
   if (m->input == NULL) { PU8(0); return; }
   PU8(1);
-  PU8(m->input->pad[0]); PU8(m->input->pad[1]); PU8(m->input->live_pad[0]); PU8(m->input->live_pad[1]); PU64(m->input->live_last_tick);
+  PU8((uint8_t)m->input->pad[0]); PU8((uint8_t)m->input->pad[1]); PU8((uint8_t)m->input->live_pad[0]); PU8((uint8_t)m->input->live_pad[1]); PU64(m->input->live_last_tick);
 }
 
 static int get_input(SvcReader *r, ScdMachine *s, ScdInput *stage_input, const ScdMachine *live) {
@@ -658,7 +658,7 @@ static int put_host(SvcWriter *w, ScdMachine *m) {
   if (n == 0U) return 0;
   PU32(n);
   svc_w_bytes(w, part, n);
-  PU8(rt->pad1); PU8(rt->pad2);
+  PU8((uint8_t)rt->pad1); PU8((uint8_t)rt->pad2); /* ADR 0426: X, Y, Z and Mode are not kept: a restored pad has them released until the next sample, before any guest instruction */
   for (i = 0U; i < 4U; ++i) PU32(f.fifo_cycles[i]);
   PU32(f.fifo_idx); PU64(f.fill_end); PU32(f.capture_line); PU32(f.capture_lines_done); PU64(f.capture_line_tick); PU8(f.present);
   if (rs->has_vram_journal != 0U || rs->vram_write_count != 0U) return 0;

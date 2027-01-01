@@ -26,8 +26,9 @@ typedef enum SvAction {
   SV_ACT_BUTTON1, SV_ACT_BUTTON2, SV_ACT_BUTTON3, /* Genesis and Saturn A/B/C, SMS 1/2 (BUTTON3 unused) */
   SV_ACT_START,                                   /* Genesis and Saturn Start */
   SV_ACT_PAUSE,                                   /* SMS hardware Pause button (console button, not the host menu) */
-  SV_ACT_BUTTON4, SV_ACT_BUTTON5, SV_ACT_BUTTON6, /* Saturn X/Y/Z */
+  SV_ACT_BUTTON4, SV_ACT_BUTTON5, SV_ACT_BUTTON6, /* Saturn X/Y/Z, and those of the Genesis six-button pad */
   SV_ACT_SHOULDER_L, SV_ACT_SHOULDER_R,           /* Saturn L/R */
+  SV_ACT_MODE,                                    /* ADR 0426: Mode of the Genesis six-button pad */
   SV_ACT_COUNT
 } SvAction;
 #define SV_ACTION_BIT(a) ((uint16_t)(1u << (unsigned)(a)))
@@ -128,6 +129,8 @@ typedef struct SvAudioSettings {
 } SvAudioSettings;
 
 #define SV_PLAYERS 2
+/* ADR 0426: Automatic follows what the game's own header says it supports. */
+typedef enum SvPadType { SV_PAD_TYPE_AUTO = 0, SV_PAD_TYPE_THREE = 1, SV_PAD_TYPE_SIX = 2, SV_PAD_TYPE_COUNT } SvPadType;
 typedef struct SvBindings {
   int key[SV_PLAYERS][SV_ACT_COUNT]; /* SDL scancode, 0 = unbound */
   int pad[SV_PLAYERS][SV_ACT_COUNT]; /* SDL_GamepadButton, -1 = unbound */
@@ -142,13 +145,14 @@ typedef struct SvSettings {
   char pad_name[64]; /* preferred gamepad name for Player 1, empty = first connected */
   int cpu_speed;     /* ADR 0378: 0 = the console's processor speed (default), 1..SV_CPU_SPEED_MAX = faster steps; offered only when the adapter names SV_FX_CPU. It changes the game's timing. */
   int rumble;        /* SEG-153-T085: 1 = a mod's rumble requests drive the gamepads (default), 0 = never */
+  int pad_type[SV_PLAYERS]; /* ADR 0426: the Genesis / Sega CD pad in each port (SvPadType). It belongs to a game (its profile) */
   int rewind_low;    /* ADR 0394: 1 = small pictures of rewind moments and save states (less memory), 0 = the game's own resolution (default) */
   int ratio_rejected; /* SEG-139: transient, never saved: 1 when the loaded file held a video.widescreen_ratio that is not a valid 4:3..32:9 ratio and was ignored (the legacy width applies); cleared when the user picks an aspect */
 } SvSettings;
 
 /* Scancodes (USB HID) and buttons used by the defaults and by host hotkeys; sv_host.c static-asserts them against SDL. */
 enum {
-  SV_KEY_A = 4, SV_KEY_B = 5, SV_KEY_C = 6, SV_KEY_D = 7, SV_KEY_G = 10, SV_KEY_H = 11, SV_KEY_I = 12, SV_KEY_J = 13, SV_KEY_K = 14, SV_KEY_L = 15, SV_KEY_N = 17, SV_KEY_O = 18, SV_KEY_P = 19, SV_KEY_Q = 20,
+  SV_KEY_A = 4, SV_KEY_B = 5, SV_KEY_C = 6, SV_KEY_D = 7, SV_KEY_G = 10, SV_KEY_H = 11, SV_KEY_I = 12, SV_KEY_J = 13, SV_KEY_K = 14, SV_KEY_L = 15, SV_KEY_N = 17, SV_KEY_O = 18, SV_KEY_P = 19, SV_KEY_Q = 20, SV_KEY_T = 23,
   SV_KEY_S = 22, SV_KEY_W = 26, SV_KEY_Y = 28,
   SV_KEY_U = 24, SV_KEY_X = 27, SV_KEY_Z = 29, SV_KEY_RETURN = 40, SV_KEY_ESCAPE = 41, SV_KEY_BACKSPACE = 42, SV_KEY_DELETE = 76,
   SV_KEY_F11 = 68, SV_KEY_F12 = 69, SV_KEY_RIGHT = 79, SV_KEY_LEFT = 80, SV_KEY_DOWN = 81, SV_KEY_UP = 82, SV_KEY_RSHIFT = 229,
@@ -159,7 +163,7 @@ enum {
   SV_PAD_SOUTH = 0, SV_PAD_EAST = 1, SV_PAD_WEST = 2, SV_PAD_NORTH = 3, SV_PAD_BACK = 4, SV_PAD_GUIDE = 5, SV_PAD_START = 6,
   SV_PAD_DPAD_UP = 11, SV_PAD_DPAD_DOWN = 12, SV_PAD_DPAD_LEFT = 13, SV_PAD_DPAD_RIGHT = 14,
   SV_PAD_LSHOULDER = 9, SV_PAD_RSHOULDER = 10,
-  /* The analog triggers as buttons, on a console that has shoulder buttons (Saturn). Above every SDL_GamepadButton. */
+  /* The analog triggers as buttons, on a console with enough of them (Saturn, and the Genesis six-button pad). Above every SDL_GamepadButton. */
   SV_PAD_LTRIGGER = 29, SV_PAD_RTRIGGER = 30
 };
 
@@ -221,7 +225,8 @@ enum { SV_OPT_BLEND = 1, SV_OPT_CPU = 2, SV_OPT_FPS = 4, SV_OPT_STEREO = 8, SV_O
   SV_OPT_RENDERER = 4 | (8192 - 32),
   /* ADR 0419: a mod's own picture: they belong to the game's (the variant's) profile */
   SV_OPT_CANVAS = 8192, SV_OPT_CANVAS_SHADOWS = 16384, SV_OPT_CANVAS_REFLECTIONS = 32768, SV_OPT_CANVAS_DETAIL = 65536, SV_OPT_CANVAS_GLOW = 131072, SV_OPT_CANVAS_FIELD = 262144, SV_OPT_CANVAS_STYLE = 524288,
-  SV_OPT_CANVAS_CHOICES = 1048576, SV_OPT_CANVAS_ALL = 4 | 64 | 128 | (2097152 - 8192) };
+  SV_OPT_CANVAS_CHOICES = 1048576, SV_OPT_CANVAS_ALL = 4 | 64 | 128 | (2097152 - 8192),
+  SV_OPT_PAD1 = 2097152, SV_OPT_PAD2 = 4194304, SV_OPT_PADS = 2097152 | 4194304 /* ADR 0426 */ };
 /* ADR 0418: the looks of the CRT television. A new settings file has the first; SV_TV_CUSTOM is any other mix. */
 typedef enum SvTvPreset { SV_TV_SHARP = 0, SV_TV_CLEAN, SV_TV_LIVING_ROOM, SV_TV_ARCADE, SV_TV_OLD_SET, SV_TV_CUSTOM } SvTvPreset;
 typedef enum SvTvPhosphors { SV_TV_STRIPES = 0, SV_TV_SLOTS, SV_TV_DOTS, SV_TV_PHOSPHORS } SvTvPhosphors;

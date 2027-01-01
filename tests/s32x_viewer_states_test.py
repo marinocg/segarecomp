@@ -102,6 +102,19 @@ def main():
         (tmp / "pads").write_text("1 0\n")
         slot.write_bytes(kept)
         assert play(30, [(5, F5), (10, F8)], game, "--pads", tmp / "pads") == 30 and slot.read_bytes() == kept, "a replay has states"
+        # ADR 0426: the window plugs in the pad the header names, or the one the player chose.
+        rom = s32x_build_test.pad_cartridge(rom)
+        (tmp / "game.32x").write_bytes(rom)
+        (tmp / "map.json").write_text(json.dumps(s32x_build_test.document(rom)))
+        plain = build("plain-pads")
+        window = build("window-pads", "--viewer", "1", "--sdl3-include", sdl[0][1], "--sdl3-lib", sdl[1][1], "--cxx", "c++", "--cxx-arg", "-include", "--cxx-arg", tmp / "keys.h")
+        ends = {}
+        for pads, setting in (("6", ""), ("3", "input.pad_type1=1\n"), ("6", "input.pad_type1=2\n")):
+            (tmp / "viewer.cfg").write_text(setting)
+            os.environ["SEGARECOMP_GENESIS_PADS"] = pads   # what the run without a window gets
+            ends[pads] = headless(20)["digest"]
+            play(20, SEGARECOMP_GENESIS_PADS="")
+        assert ends["3"] != ends["6"], "the program does not tell the pads apart"
     print("32x viewer states test passed")
     return 0
 

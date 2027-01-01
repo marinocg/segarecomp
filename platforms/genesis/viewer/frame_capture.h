@@ -58,7 +58,7 @@ typedef enum GenesisFrameCaptureOutcome {
 typedef struct GenesisPadScriptEntry {
   uint64_t frame;  /* virtual frame number at/after which the mask applies */
   uint8_t player;  /* 1 or 2 */
-  uint8_t mask;    /* GENESIS_PAD_* bits */
+  uint16_t mask;    /* GENESIS_PAD_* bits */
 } GenesisPadScriptEntry;
 
 /* SEG-136-T007 (ADR 0300): optional work-RAM region sampling. Each captured frame also records the bytes of the requested regions, read when the frame is published (after the frame-end phase of a

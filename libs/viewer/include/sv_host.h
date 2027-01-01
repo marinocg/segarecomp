@@ -165,6 +165,8 @@ int sv_host_quick_load(SvHost *host);
 /* Transient on-screen message (screenshot saved, binding changed, ...). */
 void sv_host_toast(SvHost *host, const char *text);
 const SvSettings *sv_host_settings(const SvHost *host);
+/* ADR 0426: whether the running game's header asks for a six-button pad (what the Automatic controller type means for it). Shown in the Controls page. */
+void sv_host_set_auto_pad(SvHost *host, int six_button);
 /* SEG-153-T085 (ADR 0355): rumbles the gamepad assigned to `player` (0 or 1): low/high-frequency motor strengths 0..65535 for duration_ms (0 stops). Presentation-only: nothing
  * happens when the player switched rumble off (settings.rumble), no pad is assigned or the pad cannot rumble. Returns 1 when a pad accepted the request. */
 int sv_host_rumble(SvHost *host, int player, uint16_t low, uint16_t high, uint32_t duration_ms);

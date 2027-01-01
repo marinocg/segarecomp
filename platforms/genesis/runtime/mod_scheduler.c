@@ -525,15 +525,15 @@ static void open_frame(GenesisModScheduler *s, GenesisRuntime *rt) {
   s->previous_final[0] = s->final_pad[0];
   s->previous_final[1] = s->final_pad[1];
   run_phase(s, SEGA_MOD_PHASE_FRAME_BEGIN, frame);
-  s->sampled[0] = rt->pad1; /* one sample per frame; the physical state stays in pad1/pad2 for recordings */
-  s->sampled[1] = rt->pad2;
+  s->sampled[0] = (uint8_t)rt->pad1; /* one sample per frame; the physical state stays in pad1/pad2 for recordings. A mod sees and sets the eight three-button bits (ADR 0426) */
+  s->sampled[1] = (uint8_t)rt->pad2;
   s->final_pad[0] = s->sampled[0];
   s->final_pad[1] = s->sampled[1];
   run_phase(s, SEGA_MOD_PHASE_INPUT, frame);
   if (!s->disabled && (s->config.phase_mask & PHASE_BIT(SEGA_MOD_PHASE_INPUT)) != 0U) {
     rt->mod_pad_active = 1U;
-    rt->mod_pad1 = s->final_pad[0];
-    rt->mod_pad2 = s->final_pad[1];
+    rt->mod_pad1 = genesis_mod_pad_word(s->final_pad[0], rt->pad1);
+    rt->mod_pad2 = genesis_mod_pad_word(s->final_pad[1], rt->pad2);
   } else {
     rt->mod_pad_active = 0U;
   }
@@ -1000,7 +1000,7 @@ static uint32_t state_put(void *ctx, uint8_t *out, uint32_t cap, GenesisSnapshot
   so_u8(&o, s->disabled); so_u8(&o, s->started); so_u8(&o, s->fault.faulted); so_u8(&o, latched);
   so_u8(&o, s->sampled[0]); so_u8(&o, s->sampled[1]); so_u8(&o, s->final_pad[0]); so_u8(&o, s->final_pad[1]);
   so_u8(&o, s->previous_final[0]); so_u8(&o, s->previous_final[1]);
-  so_u8(&o, latched ? s->runtime->mod_pad1 : 0U); so_u8(&o, latched ? s->runtime->mod_pad2 : 0U); /* a stale latch behind an inactive interception is not state */
+  so_u8(&o, latched ? (uint8_t)s->runtime->mod_pad1 : 0U); so_u8(&o, latched ? (uint8_t)s->runtime->mod_pad2 : 0U); /* a stale latch behind an inactive interception is not state */
   so_u64(&o, s->callbacks_run);
   for (i = 0; i < 2U; ++i) so_u64(&o, s->hook_calls[i]);
   for (i = 0; i < 4U; ++i) so_u64(&o, s->hook_skips[i]);
@@ -1159,8 +1159,8 @@ static void state_commit(void *ctx, void *staged, GenesisRuntime *runtime) {
   memcpy(s->final_pad, st->final_pad, 2U);
   memcpy(s->previous_final, st->previous_final, 2U);
   runtime->mod_pad_active = st->pad_active;
-  runtime->mod_pad1 = st->mod_pad[0];
-  runtime->mod_pad2 = st->mod_pad[1];
+  runtime->mod_pad1 = genesis_mod_pad_word(st->mod_pad[0], runtime->pad1);
+  runtime->mod_pad2 = genesis_mod_pad_word(st->mod_pad[1], runtime->pad2);
   memcpy(s->hook_calls, st->hook_calls, sizeof s->hook_calls);
   memcpy(s->hook_skips, st->hook_skips, sizeof s->hook_skips);
   s->hook_skip_logged = st->hook_skip_logged;
@@ -1289,12 +1289,12 @@ static void set_open_frame(GenesisModSet *set, GenesisRuntime *rt) {
     set->members[i]->previous_final[1] = set->members[i]->final_pad[1];
   }
   set_run_all(set, SEGA_MOD_PHASE_FRAME_BEGIN, frame);
-  chain[0] = rt->pad1;
-  chain[1] = rt->pad2;
+  chain[0] = (uint8_t)rt->pad1;
+  chain[1] = (uint8_t)rt->pad2;
   for (i = 0; i < set->count; ++i) {
     GenesisModScheduler *s = set->members[i];
-    s->sampled[0] = rt->pad1;
-    s->sampled[1] = rt->pad2;
+    s->sampled[0] = (uint8_t)rt->pad1;
+    s->sampled[1] = (uint8_t)rt->pad2;
     s->final_pad[0] = chain[0];
     s->final_pad[1] = chain[1];
     run_phase(s, SEGA_MOD_PHASE_INPUT, frame); /* a faulted callback leaves final_pad as it was: the chain is unchanged */
@@ -1308,8 +1308,8 @@ static void set_open_frame(GenesisModSet *set, GenesisRuntime *rt) {
   }
   rt->mod_pad_active = latch ? 1U : 0U;
   if (latch) {
-    rt->mod_pad1 = chain[0];
-    rt->mod_pad2 = chain[1];
+    rt->mod_pad1 = genesis_mod_pad_word(chain[0], rt->pad1);
+    rt->mod_pad2 = genesis_mod_pad_word(chain[1], rt->pad2);
   }
   set_run_all(set, SEGA_MOD_PHASE_POST_INPUT, frame);
   set_release_pad(set);
@@ -1605,8 +1605,8 @@ static void set_state_commit(void *ctx, void *staged, GenesisRuntime *runtime) {
     st->members[i] = NULL;
   }
   runtime->mod_pad_active = active;
-  runtime->mod_pad1 = pad1;
-  runtime->mod_pad2 = pad2;
+  runtime->mod_pad1 = genesis_mod_pad_word(pad1, runtime->pad1);
+  runtime->mod_pad2 = genesis_mod_pad_word(pad2, runtime->pad2);
   if (runtime->function_hooks == &set->function_hooks) {
     set->function_hooks.depth = st->depth;
     set->function_hooks.abandoned = st->abandoned;

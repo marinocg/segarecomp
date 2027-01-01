@@ -183,12 +183,26 @@ static void genesis_eeprom_update(GenesisSerialEepromState *e, uint8_t *storage)
    (port 1) buttons come from the host-supplied `pad` mask (GENESIS_PAD_*,
    SEG-011-T004) and, since SEG-055, Player 2 (port 2) from its own independent mask; a zero mask is every button
    released. */
-static uint8_t genesis_controller_io_data_port_read(uint8_t ctrl, uint8_t data, uint8_t pad) {
-  const unsigned th = (ctrl & 0x40U) ? ((unsigned)(data >> 6) & 1U) : 1U;
+static unsigned genesis_controller_th(uint8_t ctrl, uint8_t data) { return (ctrl & 0x40U) != 0U ? ((unsigned)(data >> 6) & 1U) : 1U; } /* an input pin is pulled high */
+
+/* ADR 0426: the six-button pad. It counts how often TH falls and answers the plain three-button groups, except: the third low holds D3-D0 at 0 (how a game recognises the pad),
+   the high after it carries Mode, X, Y, Z on D3-D0, and from the fourth low on D3-D0 are held at 1 until the counter times out. Returns the D3-D0 levels, or -1 for the plain group. */
+static int genesis_six_button_low_nibble(const GenesisRuntime *runtime, unsigned port, unsigned th, uint16_t pad) {
+  const GenesisControllerIoState *io = &runtime->devices.controller_io;
+  const unsigned falls = io->th_falls[port];
+  if (runtime->pad_type[port] != (uint8_t)GENESIS_PAD_SIX_BUTTON || falls < 3U ||
+      runtime->scheduler.master_ticks - io->th_fall_tick[port] >= GENESIS_SIX_BUTTON_TIMEOUT_TICKS)
+    return -1;
+  if (falls > 3U) return 0x0F;
+  return th != 0U ? (int)(0x0FU & ~((unsigned)pad >> 8U)) : 0;
+}
+
+static uint8_t genesis_controller_io_data_port_read(uint8_t ctrl, uint8_t data, uint16_t pad, int low_nibble) {
+  const unsigned th = genesis_controller_th(ctrl, data);
   /* Released-state 6-bit (bits 5-0) button-group value for the current TH
      state: TH=1 -> "1CBRLDU" = 0x3F (C,B,R,L,D,U all released); TH=0 ->
      "0SA00DU" = 0x33 (S,A,D,U released; bits 3-2 documented forced '0'). */
-  const uint8_t input_group = th
+  uint8_t input_group = th
       ? (uint8_t)(0x3FU & ~(((pad & GENESIS_PAD_UP) ? 0x01U : 0U) |
                             ((pad & GENESIS_PAD_DOWN) ? 0x02U : 0U) |
                             ((pad & GENESIS_PAD_LEFT) ? 0x04U : 0U) |
@@ -199,9 +213,11 @@ static uint8_t genesis_controller_io_data_port_read(uint8_t ctrl, uint8_t data, 
                             ((pad & GENESIS_PAD_DOWN) ? 0x02U : 0U) |
                             ((pad & GENESIS_PAD_A) ? 0x10U : 0U) |
                             ((pad & GENESIS_PAD_START) ? 0x20U : 0U)));
-  const uint8_t input_value = (uint8_t)((th << 6U) | input_group);
+  uint8_t input_value;
   uint8_t result = (uint8_t)(data & 0x80U); /* bit 7: always DATA-latch echo */
   unsigned bit;
+  if (low_nibble >= 0) input_group = (uint8_t)((input_group & 0x30U) | (unsigned)low_nibble);
+  input_value = (uint8_t)((th << 6U) | input_group);
   for (bit = 0U; bit < 7U; ++bit) {
     const unsigned mask = 1U << bit;
     result = (uint8_t)(result | ((ctrl & mask) ? (data & mask) : (input_value & mask)));
@@ -209,9 +225,10 @@ static uint8_t genesis_controller_io_data_port_read(uint8_t ctrl, uint8_t data, 
   return result;
 }
 
-static int genesis_controller_io_access(GenesisDeviceState *devices, uint8_t pad1, uint8_t pad2, uint8_t region, uint32_t address,
+static int genesis_controller_io_access(GenesisRuntime *runtime, uint32_t address,
                                           GenesisAccessWidth width,
                                           GenesisAccessDirection direction, uint32_t *value) {
+  GenesisControllerIoState *const io = &runtime->devices.controller_io;
   size_t index;
   /* SEG-068-T004: WORD access at the even address of a GPIO register pair reaches the register on the odd (lower) lane;
      the even lane is discarded on writes and modeled as 0 on reads (project compatibility assumption). A CTRL3 WORD read
@@ -219,31 +236,43 @@ static int genesis_controller_io_access(GenesisDeviceState *devices, uint8_t pad
   {
     const int word_slot = segarecomp_genesis_controller_io_gpio_word_register_index(address, (uint32_t)width);
     if (word_slot >= 0 && !(word_slot == 5 && direction == GENESIS_ACCESS_READ)) {
-      return genesis_controller_io_access(devices, pad1, pad2, region, address + 1U, GENESIS_ACCESS_BYTE, direction, value);
+      return genesis_controller_io_access(runtime, address + 1U, GENESIS_ACCESS_BYTE, direction, value);
     }
   }
   if (direction == GENESIS_ACCESS_WRITE) {
     int slot = segarecomp_genesis_controller_io_gpio_register_index(address, (uint32_t)width);
     if (slot < 0) return 0;
-    if (slot < 3) devices->controller_io.data[slot] = (uint8_t)(*value & 0xFFU);
-    else devices->controller_io.ctrl[slot - 3] = (uint8_t)(*value & 0xFFU);
+    {
+      const int port = slot < 3 ? slot : slot - 3;
+      const unsigned before = genesis_controller_th(io->ctrl[port], io->data[port]);
+      if (slot < 3) io->data[slot] = (uint8_t)(*value & 0xFFU);
+      else io->ctrl[slot - 3] = (uint8_t)(*value & 0xFFU);
+      /* ADR 0426: TH moves when its latch is written and when its direction changes; the six-button pad counts the falls. */
+      if (port < 2 && runtime->pad_type[port] == (uint8_t)GENESIS_PAD_SIX_BUTTON && before != 0U && genesis_controller_th(io->ctrl[port], io->data[port]) == 0U) {
+        const uint64_t now = runtime->scheduler.master_ticks;
+        if (now - io->th_fall_tick[port] >= GENESIS_SIX_BUTTON_TIMEOUT_TICKS) io->th_falls[port] = 0U;
+        if (io->th_falls[port] < 4U) ++io->th_falls[port];
+        io->th_fall_tick[port] = now;
+      }
+    }
     return 1;
   }
   {
     const int data_port_slot =
         segarecomp_genesis_controller_io_gpio_register_index(address, (uint32_t)width);
     if (data_port_slot == 0 || data_port_slot == 1) {
-      *value = genesis_controller_io_data_port_read(devices->controller_io.ctrl[data_port_slot],
-                                                      devices->controller_io.data[data_port_slot],
-                                                      data_port_slot == 0 ? pad1 : pad2);
+      const unsigned port = (unsigned)data_port_slot;
+      const uint16_t pad = runtime->mod_pad_active != 0U ? (port == 0U ? runtime->mod_pad1 : runtime->mod_pad2) : (port == 0U ? runtime->pad1 : runtime->pad2);
+      *value = genesis_controller_io_data_port_read(io->ctrl[port], io->data[port], pad,
+                                                    genesis_six_button_low_nibble(runtime, port, genesis_controller_th(io->ctrl[port], io->data[port]), pad));
       return 1;
     }
     if (data_port_slot == 2) { /* DATA3 (expansion port, no device): same pin model as DATA1/DATA2 with every line released */
-      *value = genesis_controller_io_data_port_read(devices->controller_io.ctrl[2], devices->controller_io.data[2], 0U);
+      *value = genesis_controller_io_data_port_read(io->ctrl[2], io->data[2], 0U, -1);
       return 1;
     }
     if (data_port_slot >= 3 && data_port_slot <= 4) { /* CTRL1, CTRL2: documented R/W direction latches read back */
-      *value = devices->controller_io.ctrl[data_port_slot - 3];
+      *value = io->ctrl[data_port_slot - 3];
       return 1;
     }
   }
@@ -251,7 +280,7 @@ static int genesis_controller_io_access(GenesisDeviceState *devices, uint8_t pad
      value 0xA0), not a fixed constant. */
   if (address == SEGARECOMP_GENESIS_CONTROLLER_VERSION_BYTE_ADDRESS && width == GENESIS_ACCESS_BYTE &&
       direction == GENESIS_ACCESS_READ) {
-    *value = segarecomp_genesis_region_version_value(region);
+    *value = segarecomp_genesis_region_version_value(runtime->region_profile);
     return 1;
   }
   /* A WORD read of the version register's even address ($A10000) is the TMSS/version probe some cartridges use instead of the BYTE read
@@ -260,7 +289,7 @@ static int genesis_controller_io_access(GenesisDeviceState *devices, uint8_t pad
      project compatibility policy (the even lane's real open-bus value is not established by the cited public documents). */
   if (address == SEGARECOMP_GENESIS_CONTROLLER_VERSION_BYTE_ADDRESS - 1U && width == GENESIS_ACCESS_WORD &&
       direction == GENESIS_ACCESS_READ) {
-    *value = segarecomp_genesis_region_version_value(region) & 0xFFU;
+    *value = segarecomp_genesis_region_version_value(runtime->region_profile) & 0xFFU;
     return 1;
   }
   for (index = 0U; index < SEGARECOMP_GENESIS_CONTROLLER_IO_SELECTOR_COUNT; ++index) {
@@ -1859,8 +1888,7 @@ static GenesisAccessResultKind genesis_route_access_unrecorded(GenesisRuntime *r
   }
   if (genesis_is_device(address)) {
     uint32_t routed_value = (direction == GENESIS_ACCESS_WRITE) ? *value : 0U;
-    if (genesis_controller_io_access(&runtime->devices, runtime->mod_pad_active != 0U ? runtime->mod_pad1 : runtime->pad1,
-                                    runtime->mod_pad_active != 0U ? runtime->mod_pad2 : runtime->pad2, runtime->region_profile, address, width, direction, &routed_value)) {
+    if (genesis_controller_io_access(runtime, address, width, direction, &routed_value)) {
       if (direction == GENESIS_ACCESS_READ) *value = routed_value;
       return GENESIS_ACCESS_OK;
     }
@@ -2321,6 +2349,8 @@ static void genesis_device_checkpoint_finalize(GenesisRuntime *runtime) {
     h = genesis_fnv_bytes(h, d->controller_io.data[i], 1U);
     h = genesis_fnv_bytes(h, d->controller_io.ctrl[i], 1U);
   }
+  for (i = 0; i < 2U; ++i) /* only once a six-button pad has counted: other digests are unchanged */
+    if (d->controller_io.th_falls[i] != 0U) h = genesis_fnv_bytes(h, ((uint32_t)i << 8U) | d->controller_io.th_falls[i], 2U);
   cp->component[9] = h;
 
   cp->last_event_count = cp->event_count;
@@ -3628,19 +3658,19 @@ GenesisControlTransfer genesis_runtime_retire_m68k_instruction_at_before_stop(
  * tests/genesis_runtime_run_no_wallclock_test.cpp.
  */
 /* Immediate: the guest reads `mask` from the next access on (tests, the frame-capture pad script with its documented slice resolution, the Sega CD bridge). It also ends staging for this port. */
-void genesis_runtime_set_pad1(GenesisRuntime *runtime, uint8_t mask) {
+void genesis_runtime_set_pad1(GenesisRuntime *runtime, uint16_t mask) {
   if (runtime != NULL) { runtime->pad1 = mask; runtime->pad_staged &= (uint8_t)~1U; }
 }
 
 /* SEG-055: the second controller port (DATA2/CTRL2, $A10005/$A1000B), independent of port 1. */
-void genesis_runtime_set_pad2(GenesisRuntime *runtime, uint8_t mask) {
+void genesis_runtime_set_pad2(GenesisRuntime *runtime, uint16_t mask) {
   if (runtime != NULL) { runtime->pad2 = mask; runtime->pad_staged &= (uint8_t)~2U; }
 }
 
 /* SEG-153-T056: a host that samples its input between runner slices (the viewer) stages it here; the runtime commits the latest staged sample at the next virtual-frame onset (see GenesisRuntime::pad_staged),
    so the guest never sees host input change inside a frame and a change lands at the same guest instant whatever the slice size or the build. Power-on (no guest time has elapsed) is frame 0's boundary:
    a sample staged then is committed at once, before the start hooks sample frame 0. */
-static void genesis_runtime_stage_pad(GenesisRuntime *runtime, unsigned port, uint8_t mask) {
+static void genesis_runtime_stage_pad(GenesisRuntime *runtime, unsigned port, uint16_t mask) {
   const uint8_t bit = (uint8_t)(1U << port);
   if (runtime == NULL) return;
   if (port == 0U) runtime->pad1_staged = mask; else runtime->pad2_staged = mask;
@@ -3650,9 +3680,58 @@ static void genesis_runtime_stage_pad(GenesisRuntime *runtime, unsigned port, ui
   }
 }
 
-void genesis_runtime_stage_pad1(GenesisRuntime *runtime, uint8_t mask) { genesis_runtime_stage_pad(runtime, 0U, mask); }
+void genesis_runtime_stage_pad1(GenesisRuntime *runtime, uint16_t mask) { genesis_runtime_stage_pad(runtime, 0U, mask); }
 
-void genesis_runtime_stage_pad2(GenesisRuntime *runtime, uint8_t mask) { genesis_runtime_stage_pad(runtime, 1U, mask); }
+void genesis_runtime_stage_pad2(GenesisRuntime *runtime, uint16_t mask) { genesis_runtime_stage_pad(runtime, 1U, mask); }
+
+/* ADR 0426: which pad is plugged in. */
+int genesis_runtime_set_pad_type(GenesisRuntime *runtime, unsigned port, GenesisPadType type) {
+  if (runtime == NULL || port > 1U || (type != GENESIS_PAD_THREE_BUTTON && type != GENESIS_PAD_SIX_BUTTON)) return -1;
+  runtime->pad_type_configured = 1U;
+  if (runtime->pad_type[port] == (uint8_t)type) return 0;
+  if (runtime->pad_type_locked != 0U) return -1;
+  runtime->pad_type[port] = (uint8_t)type;
+  runtime->devices.controller_io.th_falls[port] = 0U;
+  runtime->devices.controller_io.th_fall_tick[port] = 0U;
+  return 0;
+}
+
+GenesisPadType genesis_pad_type_from_support_field(const uint8_t *field) {
+  unsigned i;
+  for (i = 0U; field != NULL && i < 16U; ++i)
+    if (field[i] == (uint8_t)'6') return GENESIS_PAD_SIX_BUTTON;
+  return GENESIS_PAD_THREE_BUTTON;
+}
+
+GenesisPadType genesis_runtime_game_pad_type(const GenesisRuntime *runtime) {
+  uint8_t field[16];
+  uint32_t i, value = 0U;
+  for (i = 0U; runtime != NULL && i < 16U; ++i) {
+    if (!genesis_direct_rom_read(runtime, UINT32_C(0x190) + i, 1U, &value)) return GENESIS_PAD_THREE_BUTTON;
+    field[i] = (uint8_t)value;
+  }
+  return genesis_pad_type_from_support_field(runtime != NULL ? field : NULL);
+}
+
+int genesis_pad_choice_parse(const char *text, GenesisPadChoice choice[2]) {
+  GenesisPadChoice parsed[2] = {GENESIS_PAD_CHOICE_AUTO, GENESIS_PAD_CHOICE_AUTO};
+  unsigned port = 0U;
+  if (text == NULL || choice == NULL) return -1;
+  for (;;) {
+    if (strncmp(text, "auto", 4U) == 0) { parsed[port] = GENESIS_PAD_CHOICE_AUTO; text += 4; }
+    else if (*text == '3') { parsed[port] = GENESIS_PAD_CHOICE_THREE; ++text; }
+    else if (*text == '6') { parsed[port] = GENESIS_PAD_CHOICE_SIX; ++text; }
+    else return -1;
+    if (*text == '\0') break;
+    if (*text != ',' || port != 0U) return -1;
+    ++text;
+    port = 1U;
+  }
+  if (port == 0U) parsed[1] = parsed[0];
+  choice[0] = parsed[0];
+  choice[1] = parsed[1];
+  return 0;
+}
 
 void genesis_cartridge_sram_install(GenesisRuntime *runtime, const GenesisCartridgeSramConfig *config, uint8_t *storage) {
   uint32_t index;
@@ -3752,6 +3831,17 @@ int genesis_runtime_configure_run(GenesisRuntime *runtime, GenesisControlTransfe
     const char *rom_write_policy = getenv("SEGARECOMP_GENESIS_ROM_WRITES");
     if (rom_write_policy != 0 && genesis_region_name_equals(rom_write_policy, "strict")) runtime->rom_write_strict = 1U;
     runtime->rom_write_policy_configured = 1U;
+  }
+  /* ADR 0426: the pads, once per run: the host's own choice, else SEGARECOMP_GENESIS_PADS; unset or empty keeps the three-button pads every earlier run had. */
+  if (!runtime->pad_type_configured) {
+    const char *pads = getenv("SEGARECOMP_GENESIS_PADS");
+    GenesisPadChoice choice[2] = {GENESIS_PAD_CHOICE_THREE, GENESIS_PAD_CHOICE_THREE};
+    unsigned port;
+    if (pads != 0 && pads[0] != '\0' && genesis_pad_choice_parse(pads, choice) != 0)
+      fprintf(stderr, "pads: SEGARECOMP_GENESIS_PADS is not \"auto\", \"3\" or \"6\" (or one per port, \"6,3\"); three-button pads are used\n");
+    for (port = 0U; port < 2U; ++port)
+      (void)genesis_runtime_set_pad_type(runtime, port, choice[port] == GENESIS_PAD_CHOICE_SIX ? GENESIS_PAD_SIX_BUTTON
+                                                        : choice[port] == GENESIS_PAD_CHOICE_AUTO ? genesis_runtime_game_pad_type(runtime) : GENESIS_PAD_THREE_BUTTON);
   }
   /* SEG-055: the console region is chosen exactly once, before the first guest step -- by the host through
      genesis_runtime_set_region, else from SEGARECOMP_GENESIS_REGION (unset/empty/"auto" == the default USA NTSC console)
@@ -3888,7 +3978,10 @@ static void genesis_sha_device(GenesisSha256 *s, const GenesisDeviceState *d) {
   for(i=0U;i<GENESIS_VDP_REGISTER_COUNT;++i) { genesis_sha_u16(s,d->vdp.registers[i]); }
   genesis_sha_u8(s,d->vdp.control_port_awaiting_second_word); genesis_sha_u16(s,d->vdp.control_port_first_word); genesis_sha_u32(s,d->vdp.addressed_pointer); genesis_sha_u16(s,d->vdp.auto_increment_value); genesis_sha_u16(s,d->vdp.status_register); genesis_sha_u8(s,d->vdp.data_port_transfer_code); genesis_sha_u8(s,d->vdp.data_port_transfer_code_valid); genesis_sha256_update(s,d->vdp.vram,GENESIS_VDP_VRAM_BYTES); genesis_sha256_update(s,d->vdp.cram,GENESIS_VDP_CRAM_BYTES); genesis_sha256_update(s,d->vdp.vsram,GENESIS_VDP_VSRAM_BYTES); genesis_sha_u8(s,(uint8_t)d->vdp.dma.phase); genesis_sha_u8(s,(uint8_t)d->vdp.dma.kind); genesis_sha_u32(s,d->vdp.dma.source_address); genesis_sha_u32(s,d->vdp.dma.remaining_length); genesis_sha_u32(s,d->vdp.dma.fill_byte_count); genesis_sha_u32(s,d->vdp.dma.transfer_access_count); genesis_sha_u8(s,d->vdp.dma.write_target_code);
   if (d->vdp.hv_latch_valid != 0U) genesis_sha_u16(s,d->vdp.hv_latch); /* only while latched: other digests are unchanged */
-  genesis_sha_u32(s,d->psg.write_count); genesis_sha_u32(s,d->psg.write_digest); genesis_sha256_update(s,d->controller_io.data,3U); genesis_sha256_update(s,d->controller_io.ctrl,3U); genesis_sha_u8(s,d->interrupt.vblank_pending); genesis_sha_u32(s,d->interrupt.vblank_status_read_count); genesis_sha_u32(s,d->interrupt.vblank_transition_count); genesis_sha_u8(s,d->interrupt.checkpoint_entered); genesis_sha_u32(s,d->interrupt.vblank_transition_count_at_checkpoint_entry);
+  genesis_sha_u32(s,d->psg.write_count); genesis_sha_u32(s,d->psg.write_digest); genesis_sha256_update(s,d->controller_io.data,3U); genesis_sha256_update(s,d->controller_io.ctrl,3U);
+  for (i = 0U; i < 2U; ++i) /* only once a six-button pad has counted: other digests are unchanged */
+    if (d->controller_io.th_falls[i] != 0U) genesis_sha_u16(s, (uint16_t)((i << 8U) | d->controller_io.th_falls[i]));
+  genesis_sha_u8(s,d->interrupt.vblank_pending); genesis_sha_u32(s,d->interrupt.vblank_status_read_count); genesis_sha_u32(s,d->interrupt.vblank_transition_count); genesis_sha_u8(s,d->interrupt.checkpoint_entered); genesis_sha_u32(s,d->interrupt.vblank_transition_count_at_checkpoint_entry);
 }
 
 int genesis_extract_checkpoint_evidence(const GenesisRuntime *runtime,

@@ -16,6 +16,8 @@ fixture from the public contracts, never from the firmware's code:
   - every register except the entry's documented outputs is unchanged, and SP is balanced, after every call;
   - after DONE the IP calls $288 (no usable contract): the typed firmware fault class 1 naming it; case `mainlib_invalid`
     calls PRNG_MOD with a modulus of 0: class 3;
+  - case `pads` (ADR 0426): a six-button pad read by the program itself and through READ_JOYPAD, DETECT_CONTROLLER and VBLANK_HANDLER, in a row and in
+    the middle of its sequence, without the program setting up the port; and the same program with a three-button pad;
   - the report and the work RAM are identical across repeated runs and under four scheduler partitions.
 usage: sega_cd_native_mainlib_test.py <segarecomp> <cc> <source-root>
 """
@@ -150,6 +152,31 @@ with tempfile.TemporaryDirectory() as t:
         check(len(rows) == 96 and work[place & 0xFFFF:][:len(want)] == want, f"LOAD_FONT: 96 characters in colours {paper} and {ink}")
     for extra in (["--slice-ticks", "123456789011"], ["--slice-seed", "1"]):
         check(run(program, disc, *extra) == run(program, disc), "mainlib_more: identical report under scheduler partition " + " ".join(extra))
+
+    # ADR 0426: a six-button pad under the native firmware; with a three-button pad the same program sees none of its buttons
+    disc, expect = build_disc(tmp, "pads")
+    program, status = build_program(tmp, disc, "pads")
+    check(status.get("status") == "ok", f"pads: native build ({status.get('status')})")
+    ml = expect["mainlib"]
+    for pad, text in ((6, ml["script"]), (3, ml["script"].replace("pads 6 3\n", "").replace("A,X,MODE", "A"))):
+        script = tmp / f"pads-{pad}.txt"
+        script.write_text(text)
+        dump = tmp / f"dump-pads-{pad}"
+        dump.mkdir()
+        run(program, disc, "--input-script", str(script), "--dump-dir", str(dump))
+        work = (dump / "work_ram.bin").read_bytes() if (dump / "work_ram.bin").exists() else bytes(0x10000)
+        check(work[ml["done"] & 0xFFFF] == 0xA5, f"{pad}-button pad: the program reached its end")
+        for k, want, label in ml["checks"]:
+            want = ml["three"].get(str(k), want) if pad == 3 else want
+            got = be16(work, (ml["res"] & 0xFFFF) + 2 * k)
+            check(got == want, f"{pad}-button pad: {label} ({got:#06x}, expected {want:#06x})")
+        for i, s in enumerate(ml["snaps"]):
+            at = (ml["snap"] & 0xFFFF) + 64 * i
+            post = [be32(work, at + 4 * reg) for reg in range(16)]
+            want = list(s["pre"]) + [ml["stack"]]
+            for reg, value in s["out"].items():
+                want[int(reg)] = post[int(reg)] if value is None else value
+            check(post == want, f"{pad}-button pad: registers of call {i} {s['name']}")
 
     for case in ("mainlib_invalid", "mainlib_endless"):
         disc, expect = build_disc(tmp, case)

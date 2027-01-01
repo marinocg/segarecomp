@@ -26,8 +26,9 @@ at the adapter's next sampling point. Esc always remains reachable.
   the Rumble switch (`input.rumble`, on by default: whether a mod's rumble requests,
   ADR 0355, may vibrate the gamepad; off stops every pad at once) and connected-device selection. Tests exercise real SDL virtual setter events,
   not hand-invented gamepad events. The current Genesis adapter supports two
-  three-button ports (the original kit's older port-2 limitation is superseded by
-  the existing runtime seam); no six-button X/Y/Z/Mode claims are made.
+  ports (the original kit's older port-2 limitation is superseded by the existing
+  runtime seam), each with a three-button or six-button pad: **Controller type**,
+  kept with the game; Automatic follows the game's header (ADR 0426).
 * **Audio:** playback volume/mute and restore defaults. Output follows the OS
   default; no output-device selector or latency/buffer control is offered. A
   missing audio stream is shown as silent; guest PCM generation is unchanged.
@@ -64,7 +65,7 @@ notices. Only viewer `src/` and `include/` ship, not gallery/test sources.
   keyboard/gamepad reachable), and on the right the live preview (the real last frame with the current settings, sized from the column), four separate preset
   buttons (the selected one filled, with a check mark) and the preset's description. The SDL_Renderer CRT passes are not described as GPU shaders.
 * **Controls.** Player 1 / Player 2 as two large tabs, the device line and the controller status button, then a table with *Keyboard* and *Gamepad*
-  column headers and a glyph per console input (arrows, button letters, a pill for Start/Pause). Only the console's real inputs appear (Genesis three-button;
+  column headers and a glyph per console input (arrows, button letters, a pill for Start/Pause). Only the console's real inputs appear (Genesis with X, Y, Z and Mode, which only a six-button pad reads;
   Master System Button 1/2 and the console Pause); capture and conflict states are amber.
 * **Audio.** The volume row is the large row (thicker track, larger knob, bold value); toggles read On/Off next to the switch; the device line stays factual.
 * **Text.** The body face stays ProggyClean (MIT) and headings Silkscreen (OFL): candidates were rendered and rejected (GNU Unifont as packaged here is GPL-2+
