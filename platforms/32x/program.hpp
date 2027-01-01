@@ -220,7 +220,7 @@ inline Generated generate(std::ostream &out, const Map &selection, std::span<con
     // Any value the program may put into an immediate byte is compiled beside the cartridge's.
     for (const uint32_t at : code.patched)
       for (unsigned low = 0; low < 256; ++low) {
-        const auto word = static_cast<uint16_t>(image.bytes[at] << 8 | low);
+        const auto word = static_cast<uint16_t>(unsigned{image.bytes[at]} << 8 | low);
         if (low != image.bytes[at + 1] && sh2::decode(word).effect != sh2::Effect::reject &&
             std::binary_search(image.offsets.begin(), image.offsets.end(), at))
           image.variants.push_back({at, word});
