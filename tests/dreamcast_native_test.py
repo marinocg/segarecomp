@@ -2,6 +2,7 @@
 from pathlib import Path
 import copy
 import json
+import os
 import struct
 import subprocess
 import sys
@@ -207,8 +208,8 @@ def main(tool, cc, cxx):
         (tmp / "program.bin").write_bytes(program)
         (tmp / "driver.bin").write_bytes(b"SDRV" + bytes(28) + DRIVER)
         board = ROOT / "platforms/dreamcast"
-        exe = tmp / "machine"
-        run(cc, *STRICT_C11, "-O1", "-ffp-contract=off", "-I", board, "-I", ROOT / "libs/codegen/c11/include", *units, HERE / "dreamcast_machine_test.c", *sorted(board.glob("*.c")), "-lm", "-o", exe)
+        exe = tmp / "machine.exe"
+        run(cc, *STRICT_C11, "-O1", "-ffp-contract=off", "-I", board, "-I", ROOT / "libs/codegen/c11/include", *units, HERE / "dreamcast_machine_test.c", *sorted(board.glob("*.c")), *([] if os.name == "nt" else ["-lm"]), "-o", exe)
         run(exe, tmp / "program.bin", tmp / "driver.bin")
 
         # The whole program: it stops where the authored one calls nothing, and is made and runs only with its own disc.

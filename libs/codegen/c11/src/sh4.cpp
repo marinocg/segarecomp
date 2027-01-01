@@ -569,10 +569,11 @@ class Translator {
         for (const bool pr : {false, true}) {
           for (const bool sz : {false, true}) {
             if ((pr && !by_pr) || (sz && !by_sz)) continue;
-            text += "case " + hex((pr ? kPr : 0) | (sz ? kSz : 0)) + ":\n" + body(b, pr, sz);
+            const std::uint32_t value = (pr ? kPr : 0) | (sz ? kSz : 0);
+            text += (value == mask ? "default:\n" : "case " + hex(value) + ":\n") + body(b, pr, sz);  // the last one: every value of the mask has its case
           }
         }
-        text += "default:break;}\n";
+        text += "}\n";
       }
       if (!pass) note(text, general_, floats_);
     }
