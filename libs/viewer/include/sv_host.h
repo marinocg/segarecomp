@@ -164,6 +164,24 @@ int sv_host_quick_save(SvHost *host);
 int sv_host_quick_load(SvHost *host);
 /* Transient on-screen message (screenshot saved, binding changed, ...). */
 void sv_host_toast(SvHost *host, const char *text);
+/* ADR 0427: online play. A line that stays over the picture (and the menu) until it is replaced; NULL or "" = none. */
+void sv_host_set_notice(SvHost *host, const char *text);
+/* Shows the last picture and whatever lies over it once more: a game that waits for the other player still has a living window. */
+void sv_host_refresh(SvHost *host);
+/* Called about sixty times a second while a menu holds the game (pause menu, rewind, photo mode): the connection must not fall silent. NULL removes it. */
+void sv_host_set_idle(SvHost *host, void (*idle)(void *ctx), void *ctx);
+/* The other player's picture for the NEXT presented one: `w` x `hgt` RGB24 (at most the configured size), small in a corner, or sharing the window with the presented one. `side` (0 in the corner): widescreen
+ * columns on each side of the `w`, so that `rgb24` has `w + 2 * side`. It is copied, and stays until the next call; NULL = none. */
+void sv_host_set_second(SvHost *host, const uint8_t *rgb24, int w, int hgt, int side, int pitch, SvPlayersParts parts);
+/* The video settings with the aspect a picture needs when two share the window (sv_geom_for_parts, with this program's declaration). */
+SvVideoSettings sv_host_video_for(const SvHost *host, SvPlayersParts parts);
+/* A mod of this program draws a picture for each player: the menu then offers where the other one goes. */
+void sv_host_offer_players(SvHost *host);
+/* Online the two pictures are at two computers (the menu's words). */
+void sv_host_set_online(SvHost *host, int online);
+/* ADR 0428: the connection to the other player: `read` is asked for the figures (sv_rollback.h) whenever the window is drawn, and the menu offers how much of them is shown. NULL removes it. */
+struct SvNetplayInfo;
+void sv_host_set_net_info(SvHost *host, void (*read)(void *ctx, struct SvNetplayInfo *out), void *ctx);
 const SvSettings *sv_host_settings(const SvHost *host);
 /* ADR 0426: whether the running game's header asks for a six-button pad (what the Automatic controller type means for it). Shown in the Controls page. */
 void sv_host_set_auto_pad(SvHost *host, int six_button);

@@ -221,6 +221,9 @@ void sv_host_icon_draw(SvHost *h, const char *name, float x, float y, float size
 /* ADR 0315: where the picture and the visible part of the extension lie in the frame texture. `left` is the picture's texture column (ext_side + ext_shift), `vl` / `vr` the visible columns left / right of
  * it. Symmetric surfaces: left == ext_side and vl == vr == the visible side (historical behaviour). An asymmetric one is shown whole or not at all (both 0 = native picture only). */
 typedef struct ExtView { int left, vl, vr, tex_w; } ExtView;
+/* ADR 0427: how the window is shared right now, and the video settings that makes for each picture. */
+static SvPlayersParts window_parts(const SvHost *h) { return h->second_w > 0 && h->rewind == NULL && !h->photo.open ? h->second_parts : SV_PARTS_WHOLE; }
+SvVideoSettings sv_host_video_for(const SvHost *h, SvPlayersParts parts) { return sv_geom_for_parts(&h->settings.video, parts, &h->cov.decl); }
 static void host_view(const SvHost *h, ExtView *v) {
   const int vis = sv_host_visible_side(h);
   v->tex_w = h->last_w + 2 * h->ext_side;
@@ -738,10 +741,71 @@ static void render_original(SvHost *h, int out_w, int out_h) {
   render_picture(h, &h->crt, use_src ? &src : NULL, d, h->last_h);
 }
 
+/* ADR 0427: the other player's picture into `area` of the window, through the same filters as the first one's when it is as large. */
+static void render_second(SvHost *h, SvRect area, int filtered) {
+  const SvVideoSettings *v = &h->settings.video;
+  const SvVideoSettings video = sv_host_video_for(h, window_parts(h));
+  const int side = h->second_side > 0 ? sv_geom_resolve_visible(&video, h->second_w, h->second_h, h->second_side) : 0;
+  SvRect at = sv_layout_dest(area.w, area.h, h->second_w, h->second_h, v->aspect, filtered ? v->scale : SV_SCALE_FIT);
+  SvExtendedLayout wide;
+  SDL_Texture *const frame = h->frame_tex, *const fine = h->fine_tex;
+  const SvVolumeMode volume = h->settings.video.volume;
+  SDL_FRect d, src;
+  if (side > 0 && sv_layout_extended_dest(area.w, area.h, h->second_w, h->second_h, side, v->aspect, v->scale, &wide) == 0) at = wide.surface;
+  d.x = (float)(area.x + at.x); d.y = (float)(area.y + at.y); d.w = (float)at.w; d.h = (float)at.h;
+  src.x = (float)(h->second_side - side); src.y = 0.0f; src.w = (float)(h->second_w + 2 * side); src.h = (float)h->second_h;
+  if (!filtered) {
+    SDL_SetTextureScaleMode(h->second_tex, SDL_SCALEMODE_LINEAR);
+    SDL_SetTextureColorMod(h->second_tex, 255, 255, 255);
+    SDL_SetTextureAlphaMod(h->second_tex, 255);
+    SDL_SetTextureBlendMode(h->second_tex, SDL_BLENDMODE_NONE);
+    SDL_RenderTexture(h->renderer, h->second_tex, &src, &d);
+    return;
+  }
+  h->frame_tex = h->second_tex; h->fine_tex = NULL; h->settings.video.volume = SV_VOLUME_OFF;
+  render_picture(h, &h->crt_second, &src, d, h->second_h);
+  h->frame_tex = frame; h->fine_tex = fine; h->settings.video.volume = volume;
+}
+
 static void render_game(SvHost *h, int out_w, int out_h) {
   h->inspect.shown.w = 0.0f;
+  const SvPlayersParts parts = window_parts(h);
+  if (parts != SV_PARTS_WHOLE) {
+    const int w = parts == SV_PARTS_BESIDE ? out_w / 2 : out_w, hh = parts == SV_PARTS_STACKED ? out_h / 2 : out_h;
+    SvRect other;
+    other.x = out_w - w; other.y = out_h - hh; other.w = w; other.h = hh;
+    render_original(h, w, hh);
+    render_second(h, other, 1);
+    return;
+  }
   if (sv_canvas_view_prepare(h, out_w, out_h)) render_original(h, out_w, out_h);   /* ADR 0419 */
   sv_canvas_view_show(h, out_w, out_h);
+  if (h->second_w > 0 && h->rewind == NULL && !h->photo.open && h->game_rect.w > 0) {   /* a third of the picture at its lower right, in a thin frame */
+    const int u = sv_host_ui_scale(out_w, out_h);
+    SvRect box;
+    box.w = h->game_rect.w / 3; box.h = h->game_rect.h / 3;
+    {
+      const SvRect fit = sv_layout_dest(box.w, box.h, h->second_w, h->second_h, h->settings.video.aspect, SV_SCALE_FIT);
+      box.w = fit.w; box.h = fit.h;
+    }
+    box.x = h->game_rect.x + h->game_rect.w - box.w - 6 * u; box.y = h->game_rect.y + h->game_rect.h - box.h - 6 * u;
+    sv_host_fill(h, box.x - 2 * u, box.y - 2 * u, box.w + 4 * u, box.h + 4 * u, (SDL_Color){5, 12, 30, 255});
+    sv_host_fill(h, box.x - u, box.y - u, box.w + 2 * u, box.h + 2 * u, (SDL_Color){77, 103, 167, 255});
+    render_second(h, box, 0);
+  }
+}
+
+/* The standing line of online play, at the top centre. */
+static void draw_notice(SvHost *h, int out_w, int out_h) {
+  const SDL_Color text = {220, 232, 255, 255}, box = {5, 12, 30, 224}, edge = {35, 62, 120, 255}, light = {77, 103, 167, 255};
+  const int u = sv_host_ui_scale(out_w, out_h), lh = sv_ui_line_h(SV_FONT_BODY, u);
+  char line[128];
+  int w;
+  if (h->notice[0] == '\0' || h->menu_open || h->stop_screen) return;
+  sv_font_ellipsize(SV_FONT_BODY, h->notice, u, out_w - 32 * u, line, (int)sizeof line);
+  w = sv_ui_text_w(SV_FONT_BODY, u, line) + 20 * u;
+  sv_ui_frame(h, (out_w - w) / 2, 8 * u, w, lh + 12 * u, u, box, edge, light, 0);
+  sv_ui_text_shadow(h, SV_FONT_BODY, u, (out_w - w) / 2 + 10 * u, 14 * u, text, line);
 }
 
 /* The Video page's live preview: a centre crop of the picture (about 112 source pixels wide, so the scanlines and the mask are resolved) rendered with the
@@ -810,6 +874,9 @@ static void draw_perf_overlay(SvHost *h, int out_w, int out_h, int top) {
       snprintf(line[lines++], sizeof line[0], "Emulation %.2f ms (VDP %.2f)", (double)s[SV_SPAN_EMULATION].total_ns / vf / 1e6, (double)s[SV_SPAN_VDP_COMPOSE].total_ns / vf / 1e6);
       snprintf(line[lines++], sizeof line[0], "Present %.2f ms (upload %.2f)", (double)s[SV_SPAN_PRESENT].total_ns / vf / 1e6, (double)s[SV_SPAN_TEXTURE_UPLOAD].total_ns / vf / 1e6);
       snprintf(line[lines++], sizeof line[0], "Audio %.2f ms  Pacing wait %.2f ms", (double)s[SV_SPAN_AUDIO_PRESENT].total_ns / vf / 1e6, (double)s[SV_SPAN_PACING_WAIT].total_ns / vf / 1e6);
+      if (s[SV_SPAN_NET_SAVE].count != 0U)   /* ADR 0428: what playing online costs, all of it inside the emulation above */
+        snprintf(line[lines++], sizeof line[0], "Rollback %.2f ms (again %.2f, save %.2f)", (double)(s[SV_SPAN_NET_SAVE].total_ns + s[SV_SPAN_NET_LOAD].total_ns + s[SV_SPAN_NET_AGAIN].total_ns + s[SV_SPAN_NET_CHECK].total_ns) / vf / 1e6,
+                 (double)s[SV_SPAN_NET_AGAIN].total_ns / vf / 1e6, (double)s[SV_SPAN_NET_SAVE].total_ns / vf / 1e6);
       if (sv_host_canvas_shown(h)) sv_canvas_view_cost(h, line[lines++], sizeof line[0]);
     }
   }
@@ -840,6 +907,56 @@ static void draw_perf_overlay(SvHost *h, int out_w, int out_h, int top) {
   }
 }
 
+/* ---- ADR 0428: the connection to the other player, top right: a small line for everybody, or every figure ---- */
+static SDL_Color net_color(SvNetplayQuality q) {
+  const SDL_Color good = {110, 200, 140, 255}, fair = {240, 200, 90, 255}, poor = {235, 120, 90, 255}, none = {125, 145, 185, 255};
+  return q == SV_NETPLAY_QUALITY_GOOD ? good : q == SV_NETPLAY_QUALITY_FAIR ? fair : q == SV_NETPLAY_QUALITY_POOR ? poor : none;
+}
+/* Returns the height it took, with the gap below. */
+static int draw_net_info(SvHost *h, int out_w, int out_h) {
+  const SDL_Color text = {220, 232, 255, 255}, dim = {169, 183, 221, 255}, box = {5, 12, 30, 224}, edge = {35, 62, 120, 255}, light = {77, 103, 167, 255}, off = {52, 66, 104, 255};
+  const int u = sv_host_ui_scale(out_w, out_h), lh = sv_ui_line_h(SV_FONT_BODY, u), top = 8 * u;
+  SvNetplayInfo info;
+  SDL_Color c;
+  int i, w = 0, bh, bx;
+  if (h->net_read == NULL || h->settings.video.net_info == SV_NET_INFO_OFF || h->menu_open || h->stop_screen) return 0;
+  h->net_read(h->net_ctx, &info);
+  if (!info.running) return 0;
+  c = net_color(info.quality);
+  if (h->settings.video.net_info == SV_NET_INFO_SIMPLE) {   /* three bars, as on a telephone: readable without the colour */
+    const int bars = info.quality == SV_NETPLAY_QUALITY_GOOD ? 3 : info.quality == SV_NETPLAY_QUALITY_FAIR ? 2 : info.quality == SV_NETPLAY_QUALITY_POOR ? 1 : 0, icon = 14 * u;
+    char line[SV_NET_TEXT_WIDTH];
+    sv_net_text_simple(&info, line);
+    w = sv_ui_text_w(SV_FONT_BODY, u, line) + icon + 16 * u;
+    bh = lh + 8 * u;
+    bx = out_w - w - 8 * u;
+    sv_ui_frame(h, bx, top, w, bh, u, box, edge, light, 0);
+    for (i = 0; i < 3; ++i) { const int hgt = (4 + 3 * i) * u; sv_host_fill(h, bx + 7 * u + 4 * i * u, top + (bh + 10 * u) / 2 - hgt, 3 * u, hgt, i < bars ? c : off); }
+    sv_ui_text_shadow(h, SV_FONT_BODY, u, bx + 8 * u + icon, top + 4 * u, text, line);
+    return bh + 4 * u;
+  }
+  {
+    char line[SV_NET_TEXT_LINES][SV_NET_TEXT_WIDTH];
+    const int lines = sv_net_text_advanced(&info, line), gh = 16 * u;
+    int gw, gy;
+    for (i = 0; i < lines; ++i) { const int tw = sv_ui_text_w(SV_FONT_BODY, u, line[i]); if (tw > w) w = tw; }
+    if (w < 120 * u) w = 120 * u;
+    w += 16 * u;
+    gw = w - 16 * u;
+    bh = lines * lh + gh + 16 * u;
+    bx = out_w - w - 8 * u;
+    sv_ui_frame(h, bx, top, w, bh, u, box, edge, light, 0);
+    for (i = 0; i < lines; ++i) sv_ui_text_shadow(h, SV_FONT_BODY, u, bx + 8 * u, top + 6 * u + i * lh, i == 0 ? c : dim, line[i]);
+    gy = top + 8 * u + lines * lh;   /* the newest two seconds: the frames that were run again before each picture, full height = the most that can be */
+    sv_host_fill(h, bx + 8 * u, gy + gh, gw, u, off);
+    for (i = 0; i < (int)info.depths; ++i) {
+      const int x0 = i * gw / (int)SV_NETPLAY_GRAPH, x1 = (i + 1) * gw / (int)SV_NETPLAY_GRAPH, d = info.depth[i] > SV_NETPLAY_ROLLBACK_MAX ? (int)SV_NETPLAY_ROLLBACK_MAX : info.depth[i], hgt = d * gh / (int)SV_NETPLAY_ROLLBACK_MAX;
+      if (d != 0) sv_host_fill(h, bx + 8 * u + x0, gy + gh - hgt, x1 > x0 ? x1 - x0 : 1, hgt, net_color(d <= 3 ? SV_NETPLAY_QUALITY_GOOD : d <= 6 ? SV_NETPLAY_QUALITY_FAIR : SV_NETPLAY_QUALITY_POOR));
+    }
+  }
+  return bh + 4 * u;
+}
+
 static void draw_hud(SvHost *h, int out_w, int out_h) {
   const SDL_Color text = {220, 232, 255, 255}, dim = {169, 183, 221, 255}, box = {5, 12, 30, 224}, edge = {35, 62, 120, 255}, light = {77, 103, 167, 255};
   const int u = sv_host_ui_scale(out_w, out_h);
@@ -863,7 +980,7 @@ static void draw_hud(SvHost *h, int out_w, int out_h) {
   if (h->perf != NULL && h->settings.video.perf_overlay != 0)   /* below the status box when that is shown too */
     draw_perf_overlay(h, out_w, out_h, h->settings.video.show_fps && !h->menu_open ? 8 * u + 3 * lh + 20 * u : 8 * u);
   {
-    int by = 8 * u, i, live = 0;
+    int by = 8 * u + draw_net_info(h, out_w, out_h), i, live = 0;
     const Uint64 now_ms = SDL_GetTicks();
     for (i = 0; i < h->toast_count; ++i) /* drop the expired ones, keep the order */
       if (now_ms < h->toasts[i].until) { if (live != i) h->toasts[live] = h->toasts[i]; ++live; }
@@ -926,6 +1043,7 @@ static void draw_scene(SvHost *h, int overlay) {
   if (h->inspect.open) draw_inspector(h, out_w, out_h);
   if (h->rewind != NULL) sv_draw_rewind(h, out_w, out_h);   /* SEG-131: the rewind surface owns the whole window while it is open */
   if (!h->menu_open && !h->stop_screen) (void)sv_draw_rewind_hint(h, out_w, out_h);
+  draw_notice(h, out_w, out_h);
   draw_hud(h, out_w, out_h);
 }
 
@@ -966,6 +1084,33 @@ static void push_toast(SvHost *h, const char *text, Uint64 ms) {
 }
 
 void sv_host_toast(SvHost *h, const char *text) { push_toast(h, text, 2600u); }
+
+/* ---- ADR 0427: online play ---- */
+void sv_host_set_notice(SvHost *h, const char *text) { if (h != NULL) snprintf(h->notice, sizeof h->notice, "%s", text != NULL ? text : ""); }
+void sv_host_set_idle(SvHost *h, void (*idle)(void *ctx), void *ctx) { if (h != NULL) { h->idle = idle; h->idle_ctx = ctx; } }
+void sv_host_offer_players(SvHost *h) { if (h != NULL) h->players_offered = 1; }
+void sv_host_set_online(SvHost *h, int online) { if (h != NULL) h->online = online != 0; }
+void sv_host_set_net_info(SvHost *h, void (*read)(void *ctx, struct SvNetplayInfo *out), void *ctx) { if (h != NULL) { h->net_read = read; h->net_ctx = ctx; } }
+void sv_host_refresh(SvHost *h) {
+  if (h == NULL) return;
+  draw_scene(h, 0);
+  SDL_RenderPresent(h->renderer);
+}
+void sv_host_set_second(SvHost *h, const uint8_t *rgb, int w, int hgt, int side, int pitch, SvPlayersParts parts) {
+  const int whole = w + 2 * side;
+  void *to = NULL;
+  int to_pitch = 0, j;
+  if (h == NULL) return;
+  h->second_w = 0;
+  if (rgb == NULL || w <= 0 || hgt <= 0 || w > h->cfg.max_w || hgt > h->cfg.max_h || side < 0 || side > SV_EXT_MAX_SIDE || pitch < whole * 3) return;
+  if (h->second_tex != NULL && (h->second_tex->w != whole || h->second_tex->h != hgt)) { SDL_DestroyTexture(h->second_tex); h->second_tex = NULL; }
+  if (h->second_tex == NULL) h->second_tex = SDL_CreateTexture(h->renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, whole, hgt);
+  if (h->second_tex == NULL || !SDL_LockTexture(h->second_tex, NULL, &to, &to_pitch)) return;
+  for (j = 0; j < hgt; ++j) tex_row((uint32_t *)(void *)((uint8_t *)to + (size_t)j * (size_t)to_pitch), rgb + (size_t)j * (size_t)pitch, whole);
+  SDL_UnlockTexture(h->second_tex);
+  h->second_w = w; h->second_h = hgt; h->second_side = side; h->second_parts = parts;
+}
+static void run_idle(SvHost *h) { if (h->idle != NULL) h->idle(h->idle_ctx); }
 
 /* ------------------------------------------------------------------------------------------------------------------ screenshots */
 
@@ -1099,6 +1244,10 @@ static void drop_renderer(SvHost *h) {
   volume_textures_destroy(&h->volume);
   crt_state_destroy(&h->crt);
   crt_state_destroy(&h->crt_preview);
+  crt_state_destroy(&h->crt_second);
+  if (h->second_tex != NULL) SDL_DestroyTexture(h->second_tex);
+  h->second_tex = NULL;
+  h->second_w = 0;
   crt_state_destroy(&h->inspect.look);
   crt_state_destroy(&h->inspect.marks);
   if (h->inspect.probe != NULL) SDL_DestroyTexture(h->inspect.probe);
@@ -1669,7 +1818,8 @@ int sv_host_visible_side(const SvHost *h) {
   if (h == NULL || h->ext_side <= 0 || h->last_w <= 0 || h->side_blocked) return 0;
   /* a retained surface produced above the currently requested level is never shown (stepping down to Level 2 or Original hides the extension at once) */
   if ((int)h->ext_prod_mode > (int)h->settings.video.widescreen) return 0;
-  return sv_geom_resolve_visible(&h->settings.video, h->last_w, h->last_h, h->ext_side); /* SEG-139: legacy width unless an exact ratio is set */
+  const SvVideoSettings video = sv_host_video_for(h, window_parts(h));
+  return sv_geom_resolve_visible(&video, h->last_w, h->last_h, h->ext_side); /* SEG-139: legacy width unless an exact ratio is set */
 }
 void sv_host_visible_columns(const SvHost *h, int *left, int *right) {
   ExtView v;
@@ -1787,7 +1937,10 @@ static void account_frame(SvHost *h) {
 
 /* ADR 0398 */
 int sv_host_plan_side(SvHost *h, int w, int hgt, int most) {
-  h->fine_side = h->settings.video.widescreen == SV_WIDESCREEN_ORIGINAL ? 0 : sv_geom_resolve_visible(&h->settings.video, w, hgt, most);
+  {
+    const SvVideoSettings video = sv_host_video_for(h, window_parts(h));
+    h->fine_side = video.widescreen == SV_WIDESCREEN_ORIGINAL ? 0 : sv_geom_resolve_visible(&video, w, hgt, most);
+  }
   return h->fine_side;
 }
 SDL_GPUDevice *sv_host_gpu(const SvHost *h) { return h != NULL ? h->gpu : NULL; }
@@ -1993,7 +2146,8 @@ int sv_host_present(SvHost *h, const uint8_t *rgb, int w, int hgt, int pitch) { 
 
 /* SEG-139-T004: the aspect the user asked for (4:3 in Original; else the exact ratio when set, else the legacy width as the exact rational (300+width)/225). */
 static SvDisplayRatio requested_ratio(const SvHost *h) {
-  SvDisplayRatio r = h->settings.video.widescreen_ratio;
+  const SvVideoSettings video = sv_host_video_for(h, window_parts(h));
+  SvDisplayRatio r = video.widescreen_ratio;
   if (h->settings.video.widescreen == SV_WIDESCREEN_ORIGINAL) { r.num = 4; r.den = 3; return r; }   /* Original asks for no extension at all: a saved ratio is not a request while it is off */
   if (!sv_ratio_valid(r)) sv_widescreen_width_ratio(h->settings.video.widescreen_width, &r.num, &r.den);
   return r;
@@ -2099,15 +2253,16 @@ static int present_extended(SvHost *h, const uint8_t *rgb, int w, int hgt, int p
   /* SEG-121: a surface produced under a higher level than the one now requested (the user stepped down while a frame was pending) is stale for presentation: the picture shown
    * must never contain Level 3 sprites once Level 2 or Original is selected. */
   const int offered = ext != NULL && ext->status != SV_WS_UNAVAILABLE && ext->sequence == sequence;
+  const SvVideoSettings video = sv_host_video_for(h, window_parts(h));
   {   /* SEG-139: a planner rejection of the exact ratio (for example needing more than the 672-pixel bound) is shown, once per entry, instead of silently showing the native picture */
     SvGeomStatus st = SV_GEOM_OK;
-    if (h->settings.video.widescreen != SV_WIDESCREEN_ORIGINAL && sv_ratio_valid(h->settings.video.widescreen_ratio)) {
+    if (h->settings.video.widescreen != SV_WIDESCREEN_ORIGINAL && sv_ratio_valid(video.widescreen_ratio)) {
       SvGeomPlan plan;
-      st = sv_geom_plan(w, hgt, h->settings.video.aspect, h->settings.video.widescreen_ratio, &plan);
+      st = sv_geom_plan(w, hgt, video.aspect, video.widescreen_ratio, &plan);
     }
     if (st != SV_GEOM_OK && h->geom_status == SV_GEOM_OK) {
       char r[24], text[96];
-      (void)sv_ratio_format(h->settings.video.widescreen_ratio, r, sizeof r);
+      (void)sv_ratio_format(video.widescreen_ratio, r, sizeof r);
       snprintf(text, sizeof text, "Aspect %.12s does not fit this picture: native picture only", r);
       push_toast(h, text, 4000u);
     }
@@ -2159,7 +2314,7 @@ static int present_extended(SvHost *h, const uint8_t *rgb, int w, int hgt, int p
      * (the native picture only under a narrower plan). Scenery needs at least one visible extension column; a sprite drawn in a side column needs that very side to be visible. */
     int vis_l = 0, vis_r = 0;
     if (accepted && ext->side > 0) {
-      const int vis = sv_geom_resolve_visible(&h->settings.video, w, hgt, ext->side);
+      const int vis = sv_geom_resolve_visible(&video, w, hgt, ext->side);
       if (ext->shift == 0) { vis_l = vis_r = vis; }
       else if (vis == ext->side) { vis_l = ext->side + ext->shift; vis_r = ext->side - ext->shift; }
     }
@@ -2324,6 +2479,7 @@ static void run_menu(SvHost *h) {
   sv_pages_open_main(h);
   while (h->menu_open && !h->quit) {
     int got = SDL_WaitEventTimeout(&e, 16);
+    run_idle(h);
     while (got) {
       common_event(h, &e);
       if (e.type == SDL_EVENT_KEY_DOWN) {
@@ -2454,6 +2610,7 @@ int sv_host_open_photo(SvHost *h) {
   while (!done && !h->quit) {
     int got = SDL_WaitEventTimeout(&e, 8), i;
     float turn[2] = {0.0f, 0.0f}, move[2] = {0.0f, 0.0f}, zoom = 0.0f, dt;
+    run_idle(h);
     while (got) {
       common_event(h, &e);
       if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
@@ -2569,6 +2726,7 @@ int sv_host_open_rewind(SvHost *h) {
   while (!done && !h->quit) {
     int got = shots && settle < 16 ? 0 : SDL_WaitEventTimeout(&e, 16);
     int confirm = 0, cancel = 0;
+    run_idle(h);
     if (shots && settle < 16) SDL_Delay(16);
     while (got) {
       common_event(h, &e);
@@ -2789,6 +2947,12 @@ void sv_host_service(SvHost *h, SvSample *out) {
         h->settings.video.hardware = !h->settings.video.hardware;
         sv_host_mark_dirty(h);
         sv_host_toast(h, h->settings.video.hardware ? "Renderer: hardware" : "Renderer: software");
+      }
+      else if (sc == SDL_SCANCODE_F3 && (e.key.mod & SDL_KMOD_SHIFT) != 0 && h->net_read != NULL) {   /* ADR 0428: the same for the connection */
+        static const char *const names[SV_NET_INFO_COUNT] = {"Connection info: off", "Connection info: simple", "Connection info: advanced"};
+        h->settings.video.net_info = (h->settings.video.net_info + 1) % SV_NET_INFO_COUNT;
+        sv_host_mark_dirty(h);
+        sv_host_toast(h, names[h->settings.video.net_info]);
       }
       else if (sc == SDL_SCANCODE_F9 && !key_is_bound(h, sc)) {   /* ADR 0418: the looks in the running game */
         if ((e.key.mod & SDL_KMOD_SHIFT) == 0) sv_host_tv_next(h);

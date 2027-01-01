@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "sv_players.h"
 #include "sv_settings.h"
 
 #ifdef __cplusplus
@@ -219,6 +220,9 @@ typedef struct SvGeomDecl {
 /* Parses the compact text. 0 on success; -1 on anything malformed (out is then present = 1, invalid = 1). NULL or an empty text is present = 0 (no declaration: nothing is claimed
  * and nothing is restricted). Ids are tokens of [a-z0-9_-], at most SV_COV_ID_MAX, strictly ascending, unique; at most 2048 characters (the longest legal declaration is 1884); ratios use sv_ratio_parse; min <= max. */
 int sv_geomdecl_parse(const char *text, SvGeomDecl *out);
+/* ADR 0427: the settings for a picture that has only its part of the window: the aspect that fills an upper / lower half (twice as wide) or a left / right half (half as wide), inside 4:3 .. 32:9 and inside what `decl`
+ * (may be NULL) supports. The video settings themselves for the whole window and in Original. */
+SvVideoSettings sv_geom_for_parts(const SvVideoSettings *video, SvPlayersParts parts, const SvGeomDecl *decl);
 /* 1 when `requested` lies inside the declared range, or when nothing is declared (an undeclared package is not restricted). 0 for an invalid declaration or an out-of-range ratio. */
 int sv_geomdecl_in_range(const SvGeomDecl *decl, SvDisplayRatio requested);
 

@@ -125,6 +125,33 @@ def test_validate_accepts_and_rejects():
     d = runtime_report(); d["config"]["target_frame_ns"] = -5; rejects(d, "negative target")
 
 
+def netplay_report(**figures):
+    d = runtime_report()
+    d["runtime"]["spans"] += [{"name": n, "class": "inclusive", "parent": "emulation", "count": 60, "total_ns": 60 * ns, "max_ns": 2 * ns} for n, ns in
+                              (("net_save", 40_000), ("net_load", 70_000), ("net_again", 900_000), ("net_check", 20_000))]
+    d["runtime"]["netplay"] = {"sessions": 1, "delay_frames": 1, "frames": 600, "rollbacks": 40, "frames_again": 90, "deepest": 3, "rollbacks_3": 40, "wait_ms": 12, "checks": 9, "saves_spared": 50, "ping_avg_ms": 92,
+                               "ping_max_ms": 130, "sent": 610, "sent_bytes": 48000, "received": 600, "received_bytes": 47000, "missing": 4, "late": 1, "handover_ms": 210, "handover_bytes": 180000} | figures
+    return d
+
+
+def test_netplay_section():
+    d = netplay_report()
+    text = pr.summary_text(d)
+    require("40 corrections with 90 frames run again" in text and "ping 92 ms (max 130)" in text and "4 lost, 1 late" in text, "the session is summed up:\n" + text)
+    require("cost per frame [derived]: " in text and "again 0.90 ms" in text, "with its cost:\n" + text)
+    require("online play" not in pr.summary_text(runtime_report()), "and only when there was one")
+    require("Online play" in pr.html_report([d], ["a"]) and "Online play" not in pr.html_report([runtime_report()], ["a"]), "in the page too")
+    require("online: frames run again per 1000 frames" in pr.compare_text(d, netplay_report(frames_again=900)), "two sessions are compared")
+    require(pr.sanitize(d)["runtime"]["netplay"] == d["runtime"]["netplay"], "counts and times are shareable")
+    for bad in ({"address": 1}, {"sent": -1}, {"sent": "many"}):
+        rejects(netplay_report(**bad), f"netplay {bad}")
+    r = runtime_report()
+    r["runtime"]["netplay"] = {"rehearsal_depth": 4, "frames": 600, "frames_again": 2388, "frames_different": 0}
+    require("rehearsed 4 frames deep" in pr.summary_text(r) and "0 came out different" in pr.summary_text(r) and "outside its saved state" not in pr.summary_text(r), "a rehearsal")
+    r["runtime"]["netplay"]["frames_different"] = 3
+    require("outside its saved state" in pr.summary_text(r), "that found something")
+
+
 def test_load_rejects_bad_files(tmp):
     cases = {"empty.json": "", "garbage.json": "{not json", "nan.json": '{"schema":"x","v":NaN}', "inf.json": '{"a":Infinity}', "deep.json": "[" * 5000 + "]" * 5000, "bin.json": None}
     for name, text in cases.items():
@@ -310,6 +337,7 @@ def test_cli(tmp):
 def main():
     test_validate_accepts_and_rejects()
     test_summary_labels_and_content()
+    test_netplay_section()
     test_failed_and_skipped_jobs_are_reported_apart()
     test_compare_build()
     test_compare_runtime()

@@ -5,7 +5,7 @@ ABI 1 is DEPRECATED, not removed: write new providers against ABI 2 (sdk/native-
 Existing ABI 1 packages keep working. Links inside the shipped documents that point elsewhere in the source repository
 resolve only there.
 
-  runtime/platforms/genesis/sdk/segarecomp_mod_genesis.h     the ABI 2 Genesis provider header (with runtime/platforms/sdk/segarecomp_mod.h and, for render.canvas, segarecomp_mod_canvas.h)
+  runtime/platforms/genesis/sdk/segarecomp_mod_genesis.h     the ABI 2 Genesis provider header (with runtime/platforms/sdk/segarecomp_mod.h and, for render.canvas, segarecomp_mod_canvas.h; for render.players, segarecomp_mod_players.h and segarecomp_mod_view.h)
   sdk/native-abi-migration.md                                ABI 1 to ABI 2, one example per facility; compatibility policy
   sdk/sample/abi2/                                           a complete SYNTHETIC ABI 2 example project (schema 3)
 

@@ -102,7 +102,7 @@ void end_menu();
 bool menu_item(Ctx &ctx, const char *id, const char *label, const char *hint, SDL_Texture *icon, float width, bool enabled = true, bool danger = false);
 void menu_separator(Ctx &ctx, float width);
 void badge(Ctx &ctx, ImDrawList *dl, ImVec2 pos, const char *text, ImU32 color, float px, ImVec2 *size_out = nullptr);
-bool input_text(Ctx &ctx, const char *id, char *buffer, size_t capacity, float width, const char *hint = nullptr, bool *active = nullptr);
+bool input_text(Ctx &ctx, const char *id, char *buffer, size_t capacity, float width, const char *hint = nullptr, bool *active = nullptr, const char *icon = "search");
 void tooltip(Ctx &ctx, const char *text);
 
 } // namespace ui

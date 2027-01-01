@@ -14,6 +14,7 @@ What it answers:
 | Does the game keep its intended speed? | emulation speed (derived), `frame_interval` p50/p95/p99/max, `pacing.missed_deadlines` |
 | What changed between two builds or sessions? | `perf_report.py compare` |
 | Can players see it without developer tools? | the in-game overlay (F3) |
+| What does online play cost, and how is the connection? | [online play](#online-play): the `net_*` spans, `runtime.netplay`, `tools/netplay_perf.py`, and Shift+F3 in the game |
 
 ## Commands
 
@@ -120,6 +121,61 @@ timeline. Reports never contain ROM bytes, addresses, PCs, ROM paths or hashes, 
 - **Unavailable** measurements are listed with the reason: separate M68K/Z80 time (they interleave inside one retirement loop; a clock read per instruction is not
   acceptable), DMA/interrupt counts (no cheap existing counter), Sega CD main/sub split, Windows peak RSS.
 
+## Online play
+
+Design: [ADR 0428](../decisions/0428-what-online-play-costs-and-what-the-player-is-told.md). Genesis viewer programs only.
+
+**In a report.** Four spans inside `emulation`: `net_save` (keep the machine), `net_load` (put it back), `net_again` (one frame run again), `net_check` (the comparison every 60 frames). `runtime.netplay` has the
+session's counts: frames, corrections by depth, waiting time, ping, datagrams and bytes while playing, lost and late ones, and the handover of the game to the player who joined.
+`perf_report.py summary`, `compare` and `html` show them, and they are part of the shareable form. No address and no code is in a report.
+
+**Rehearse, without a second player:**
+
+```
+SEGARECOMP_NET_REHEARSE=8 SEGARECOMP_VIEWER_UNTHROTTLED=1 SEGARECOMP_PERF_REPORT=run.json ./out/game
+```
+
+Every frame is put back that many frames (1 to 8) and run again. It is the worst that online play can ask of this computer, and `NETPLAY_REHEARSAL` at the end says how many frames came out `different`: 0, or the
+machine or a mod keeps something outside its saved state.
+
+**Measure everything at once** (Linux and macOS, about a minute; loopback only):
+
+```
+python3 tools/netplay_perf.py out --json before.json
+python3 tools/netplay_perf.py out --lines home,wireless --delay 2 --compare before.json
+```
+
+It rehearses 0, 1, 4 and 8 frames, then plays the program against itself over lines with a delay, a variation and a loss (`--lines`, one of `lan`, `good`, `home`, `far`, `wireless`, `bad`). `--pads` takes your own
+button scripts, and `--keep` the reports of every run.
+
+### Figures (2026-12-31)
+
+Sonic 2, translated without a mod, software renderer, dummy video and sound, a shared Linux x86-64 virtual machine with 4 processors. One frame of the console lasts 16.7 ms. A run of the same program varies by
+10 to 30 %.
+
+| every frame goes back | time per frame, average | p99 |
+|---|---|---|
+| not at all | 1.9 ms | 2.3 ms |
+| 1 frame | 2.5 ms | 3.1 ms |
+| 4 frames | 4.3 ms | 5.8 ms |
+| 8 frames, the most there is | 6.6 ms | 11.2 ms |
+
+One operation: saving 0.03 ms, loading 0.07 ms, one frame again 0.55 to 0.8 ms. With a mod that draws a picture for each player the row for 8 frames is 7.5 and 14.9 ms.
+
+What the changes of ADR 0428 gave, 20 seconds on each line with a delay of 1, before and after:
+
+| line, one way | datagrams for each 1000 frames | sent | cost of online play per frame | ping shown |
+|---|---|---|---|---|
+| 15 ms +4 | 1909 → 1003 | -47 % | -18 % host, -40 % joined | 48 → 39 ms |
+| 30 ms +10, 0.5 % lost | 1931 → 1004 | -47 % | -14 %, -25 % | 84 → 74 ms |
+| 60 ms +15, 1 % lost | 1915 → 1003 | -46 % | -22 %, -19 % | 147 → 138 ms |
+| 25 ms +40, 3 % lost | 1923 → 1003 | -46 % | -20 %, -20 % | 86 → 85 ms |
+
+Online play costs 0.08 to 0.15 ms per frame on these lines and sends about 5 kB a second each way. On the first line the joined side had 24 corrections for each 1000 frames before and none after, because buttons leave earlier.
+On the other lines the number of corrections is the same: it depends on the line.
+
+Not measured: a real connection between two places, Windows, macOS, a weak computer, a graphics processor.
+
 ## Status of a report
 
 `complete`: the session or build ended as requested. `incomplete`: a typed guest stop ended the session (numbers are valid up to it), or the report is the start-of-session
@@ -163,7 +219,7 @@ Not measured: Windows/macOS, a hardware (non-software) renderer, or a real game;
   `platforms/genesis/runtime/genesis_sound_hook.c` (headless), `platforms/genesis/viewer/viewer_main_hook.c`, `platforms/master-system/viewer/sms_viewer_main.c`,
   `platforms/sega-cd/viewer/scd_viewer.c`; the shared host (`libs/viewer/src/sv_host.c`) times its own present/upload and draws the overlay.
 - Build profiler: `apps/segarecomp/build_profile.hpp` (+ the stage markers and `ProfileSpan` call sites in `build_command.cpp`; per-process CPU/RSS from `process_run.cpp`).
-- Tests: `sv_perf_test`, `sv_perf_overlay_test`, `build_profile_test`, `perf_report_test`, `perf_integration_test`.
+- Tests: `sv_perf_test`, `sv_perf_overlay_test`, `sv_net_info_test`, `build_profile_test`, `perf_report_test`, `perf_integration_test`.
 - Adding a metric: add it to the collector, give it a name in the adapter's `counter_names` (or a span id), list it in the ADR table, and make the reader validate it. If it
   cannot be measured cheaply on some platform, report it under `unavailable` with the reason instead of a zero.
 
