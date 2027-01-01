@@ -486,6 +486,7 @@ std::string native_audio_identity(const Layout &layout) {
 std::string platform_key(const RomView &rom, const Layout *layout_for_key) {
   // ADR 0390: another map or BIOS image makes another program.
   if (rom.platform_id == "32x" || rom.platform_id == "dreamcast") return rom.platform_id + ":map=" + rom.recomp_map_sha256;
+  if (rom.platform_id == "saturn" && rom.automatic_map) return "saturn:mode=" + rom.aot_policy + ":firmware=" + rom.firmware_sha256 + (rom.found_programs ? ":found=" + std::to_string(rom.found_programs) : std::string());   // ADR 0424
   if (rom.platform_id == "saturn") return "saturn:map=" + rom.recomp_map_sha256 + ":firmware=" + rom.firmware_sha256;
   // Compatibility keeps the historical Genesis key; Optimized adds the policy, so the two never share a cache entry (ADR 0096).
   if (rom.platform_id != "master-system") {
@@ -1713,9 +1714,10 @@ void BuildJob::run() {
     args.insert(args.end(), {"--mapper", rom_.mapper});  // SEG-122-T009: the launcher's selection, explicit to the build tool (ADR 0268); a standard cartridge passes nothing, as ever
   }
   if (rom_.platform_id == "saturn") {   // ADR 0390: the disc, the BIOS image and the map; the product checks that the three belong together
-    args = {utf8(layout_.cli), "saturn", "build", "--disc", utf8(rom_.path), "--firmware", utf8(rom_.firmware), "--map", utf8(rom_.recomp_map), "--output", utf8(partial),
+    args = {utf8(layout_.cli), "saturn", "build", "--disc", utf8(rom_.path), "--firmware", utf8(rom_.firmware), rom_.automatic_map ? "--mode" : "--map", rom_.automatic_map ? rom_.aot_policy : utf8(rom_.recomp_map), "--output", utf8(partial),
             "--cc", utf8(layout_.cc), "--cc-arg", "cc", "--cc-arg", "-target", "--cc-arg", zig_target(), "--runtime-dir", utf8(layout_.runtime_root), "--viewer", "1",
             "--cache-dir", utf8(cache_root() / "saturn-objects"), "--sdl3-include", utf8(layout_.sdl_include), "--sdl3-lib", utf8(layout_.sdl_lib)};
+    if (rom_.automatic_map && rom_.found_programs) args.insert(args.end(), {"--found", utf8(rom_.found_folder)});
   }
   if (rom_.platform_id == "dreamcast")   // ADR 0432: the disc and the map; no BIOS image
     args = {utf8(layout_.cli), "dreamcast", "build", "--disc", utf8(rom_.path), "--map", utf8(rom_.recomp_map), "--output", utf8(partial),

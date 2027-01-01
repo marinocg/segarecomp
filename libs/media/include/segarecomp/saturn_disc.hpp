@@ -48,4 +48,7 @@ struct SaturnDisc {
 // Whether the first sector says "SEGA SEGASATURN": a cheap look that tells it from another console's disc.
 [[nodiscard]] bool looks_like_saturn_disc(const std::filesystem::path &disc);
 
+// The letters of the areas a Saturn disc is for ("JTU"), read from its first sector alone; empty for anything else.
+[[nodiscard]] std::string saturn_disc_area(const std::filesystem::path &disc);
+
 }  // namespace segarecomp

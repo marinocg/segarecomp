@@ -121,7 +121,7 @@ sh2_stop sat_smpc(sat_machine *m, unsigned off, int write, uint32_t *x) {
   if (off == 0x7d) {
     if (!write)
       *x = m->smpc.iosel;
-    else if (*x <= 3 && !m->command)
+    else if (*x <= 3 && (!m->command || m->command == 0x10))
       m->smpc.iosel = (uint8_t)*x;
     else
       return SH2_UNSUPPORTED;
@@ -129,7 +129,8 @@ sh2_stop sat_smpc(sat_machine *m, unsigned off, int write, uint32_t *x) {
   }
   if (off >= 0x75 && off <= 0x7b) {
     unsigned port = (off >> 1) & 1;
-    if (m->command || (off < 0x79 && !(m->smpc.iosel & (1u << port))))
+    // The ports are the processor's own while the SMPC gathers what INTBACK asked for.
+    if ((m->command && m->command != 0x10) || (off < 0x79 && !(m->smpc.iosel & (1u << port))))
       return SH2_BUS_ERROR;
     if (off >= 0x79) {
       if (!write)
@@ -162,6 +163,17 @@ sh2_stop sat_smpc(sat_machine *m, unsigned off, int write, uint32_t *x) {
       return SH2_UNSUPPORTED;
     return SH2_OK;
   }
+  if (m->command == 0x10 && off <= 13) { // it has read its own already
+    m->smpc.in[off / 2] = (uint8_t)*x;
+    return SH2_OK;
+  }
+  if (m->command == 0x10 && off == 0x63 && *x == 1)
+    return SH2_OK;
+  // A command nothing can refuse waits its turn: sound on and off, and the reset button.
+  if (m->command == 0x10 && off == 0x1f && (*x == 6 || *x == 7 || *x == 0x19 || *x == 0x1a)) {
+    m->smpc.waiting = (uint8_t)(0x80 | *x);
+    return SH2_OK;
+  }
   if (m->command)
     return SH2_BUS_ERROR;
   if (off == 1 && m->smpc.position < m->smpc.length) {
@@ -170,14 +182,16 @@ sh2_stop sat_smpc(sat_machine *m, unsigned off, int write, uint32_t *x) {
       m->smpc.status = 0;
       return SH2_OK;
     }
-    if (((*x ^ m->smpc.in[0]) & 128) && m->command_ticks &&
-        UINT64_MAX - m->now >= m->command_ticks) {
+    if ((*x ^ m->smpc.in[0]) & 128) {
+      if (!m->command_ticks || UINT64_MAX - m->now < m->command_ticks)
+        return SH2_BUS_ERROR;
       m->smpc.in[0] = (uint8_t)*x;
       m->command = 0x110;
       m->command_due = m->now + m->command_ticks;
       return SH2_OK;
     }
-    return SH2_BUS_ERROR;
+    // Neither continue nor break: the register is only stored, for the next command,
+    // which ends this one.
   }
   if (off <= 13) {
     m->smpc.in[off / 2] = (uint8_t)*x;
@@ -187,8 +201,8 @@ sh2_stop sat_smpc(sat_machine *m, unsigned off, int write, uint32_t *x) {
     m->smpc.sf = (uint8_t)*x;
     return SH2_OK;
   }
-  if (off != 0x1f || !m->command_ticks ||
-      UINT64_MAX - m->now < (uint64_t)m->command_ticks + (*x == SAT_SSHON ? m->release_ticks : 0u))
+  const uint32_t after = *x == SAT_SSHON ? m->release_ticks : *x == 0x10 ? m->intback_ticks : 0;
+  if (off != 0x1f || !m->command_ticks || UINT64_MAX - m->now < (uint64_t)m->command_ticks + after)
     return SH2_BUS_ERROR;
   // MSHON: the master SH-2 is already running, so the command only
   // completes. Its code is zero, the idle sentinel, so track it as 0x100.
@@ -234,7 +248,12 @@ sh2_stop sat_smpc(sat_machine *m, unsigned off, int write, uint32_t *x) {
     return SH2_BUS_ERROR;
   }
   m->command = *x;
+  m->smpc.asked[0] = m->smpc.in[0], m->smpc.asked[1] = m->smpc.in[1];
   m->command_due = m->now + m->command_ticks;
+  // The SMPC gathers the clock and the pads first. A program may note that it asked after asking,
+  // and its interrupt must not come before that.
+  if (*x == 0x10)
+    m->command_due += m->intback_ticks;
   // A change of the clock takes a tenth of a second. The firmware sleeps in standby meanwhile.
   if (*x == 0xe || *x == 0xf)
     m->command_due += SAT_HZ / 10;
@@ -305,10 +324,10 @@ void sat_smpc_complete(sat_machine *m) {
     memset(out, 0, 32);
     if (m->command == 16) {
       m->smpc.length = m->smpc.position = 0;
-      if (m->smpc.in[1] & 8)
+      if (m->smpc.asked[1] & 8)
         capture(m);
     }
-    if (m->command == 16 && m->smpc.in[0]) {
+    if (m->command == 16 && m->smpc.asked[0]) {
       out[9] = m->smpc.region;
       out[10] = (uint8_t)(m->smpc.hz == SAT_HZ ? 0x40 : 0);
       m->smpc.status = m->smpc.length ? 0x60 : 0x40;
@@ -338,4 +357,9 @@ void sat_smpc_complete(sat_machine *m) {
   m->smpc.sf = 0;
   m->command = 0;
   ++m->completed;
+  if (m->smpc.waiting) {
+    uint32_t next = m->smpc.waiting & 0x7f;
+    m->smpc.waiting = 0;
+    (void)sat_smpc(m, 0x1f, 1, &next);
+  }
 }

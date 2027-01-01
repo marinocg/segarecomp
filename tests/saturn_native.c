@@ -56,7 +56,7 @@ static void memory(void) {
       gap(master, end, 4, 1, 0);
     gap(master, 0, 4, 1, 0);
     gap(master, 0x05d00000, 4, 1, 0);
-    uint32_t invalid[] = {end - 3, 0x86000000, UINT32_MAX};
+    uint32_t invalid[] = {end - 3, 0xa6000000, UINT32_MAX};
     uint32_t x = 0;
     for (unsigned j = 0; j < sizeof invalid / sizeof *invalid; ++j)
       assert(sat_bus(master->ctx, invalid[j], 4, 1, &x) == SH2_BUS_ERROR);
@@ -110,6 +110,22 @@ static void deferred_irq(void) {
   m.defer_slot_irq = 1;
   assert(sat_run(&m, 1) == SH2_BUDGET && !master->pending && master->r[1] == 1 && m.smpc.pending);
   assert(sat_run(&m, 1) == SH2_BUDGET && !m.smpc.pending && master->pc == SAT_HIGH);
+  // An on-chip source, here the watchdog's interval timer, waits for the slot as well.
+  boot();
+  master->image = 5;
+  master->pc = SAT_HIGH;
+  store(master, SAT_HIGH, 4, 0xa0007101);
+  store(master, SAT_LOW + 0x51 * 4, 4, SAT_HIGH);
+  assert(sh2_run(master, 1) == SH2_BUDGET && master->pending);
+  master->untaken = 1;
+  master->sr = 0;
+  m.chip[0].io.ipra = 0xf0;
+  m.chip[0].io.vcrwdt = 0x5100;
+  m.chip[0].io.wtcsr |= 128;
+  assert(sat_run(&m, 1) == SH2_UNSUPPORTED_SLOT);
+  m.defer_slot_irq = 1;
+  assert(sat_run(&m, 1) == SH2_BUDGET && !master->pending && master->r[1] == 1);
+  assert(sat_run(&m, 1) == SH2_BUDGET && master->pc == SAT_HIGH && ((master->sr >> 4) & 15) == 15);
 }
 
 static void mailboxes(void) {
@@ -784,10 +800,12 @@ static void caches(void) {
     for (unsigned j = 0; j < 5; j++)
       (void)get(s, SAT_HIGH + j * 1024, 4);
     assert(get(s, 0xc0000000u, 4) == 42);
-    // The reserved area 100 reads the same array and wraps. It is not writable.
+    // The reserved area 100 is the same array and wraps.
     assert(get(s, 0x80000000u, 4) == 42 && get(s, 0x86041002u, 2) == 42);
+    store(s, 0x9d0a1000u, 4, 43);
+    assert(get(s, 0xc0000000u, 4) == 43);
     uint32_t reserved = 1;
-    assert(sat_bus(s->ctx, 0x80000000u, 4, 1, &reserved) == SH2_BUS_ERROR);
+    assert(sat_bus(s->ctx, 0xa0000000u, 4, 0, &reserved) == SH2_BUS_ERROR);
     store(peer, SAT_HIGH, 4, 0xa0007101);
     store(s, CCR, 1, 17);
     s->image = 5;

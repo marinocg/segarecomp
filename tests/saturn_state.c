@@ -120,6 +120,19 @@ int main(void) {
   assert(size_b == size_c && !memcmp(b, c, size_b));
   free(c);
 
+  // With the Extended RAM Cartridge its memory belongs to the state.
+  static uint8_t memory[2][SAT_EXPANSION_SIZE];
+  one->board.expansion = memory[0];
+  memory[0][5] = 1, memory[0][SAT_EXPANSION_SIZE - 1] = 2;
+  assert(!sat_state_save(&one->board, program, 0, 0, NULL, &c, &size_c));
+  assert(sat_state_load(&two->board, program, c, size_c, 1));
+  two->board.expansion = memory[1];
+  assert(!sat_state_load(&two->board, program, c, size_c, 1));
+  assert(two->board.expansion == memory[1] && !memcmp(memory[0], memory[1], SAT_EXPANSION_SIZE));
+  assert(sat_state_load(&two->board, program, b, size_b, 1));
+  one->board.expansion = two->board.expansion = NULL;
+  free(c);
+
   // Refusals leave the machine alone.
   assert(sat_state_load(&two->board, other, b, size_b, 1));
   for (unsigned i = 0; i < 300; ++i) {

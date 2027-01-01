@@ -379,7 +379,7 @@ masked completion reuse, and DSP transfers involving VDP1 and sound RAM.
 The VDP1 command walker preflights a list up to physical table capacity.
 Three options remain experimental. The reset runner accepts
 `--va2-low-mirror` for the additional low RAM alias and `--defer-slot-irq`
-to sample latched external sources after the pending slot. The DSP producer
+to sample latched interrupts after the pending slot (ADR 0424). The DSP producer
 accepts `--dsp-compat` to leave P unchanged for a reserved X-bus selector.
 The strict paths retain their existing refusals. No hardware qualification
 or equivalence of firmware services is implied. Reaching firmware RAM code
@@ -475,8 +475,8 @@ layout is cited.
   longword beats; its bus hold is not modeled (not hardware-qualified).
 - **SH-2 DMAC and the raster edge:** a beat that waits for a blanking edge moves one tick after
   it, because on-chip events of a tick run before that tick's edge.
-- **SH-2 reserved area 100** (0x80000000) reads the cache data array like area 110 (Mednafen
-  reference, not hardware-qualified). Writes there and any use of area 101 are refused.
+- **SH-2 reserved area 100** (0x80000000) is the cache data array like area 110 (Mednafen
+  reference, not hardware-qualified). Any use of area 101 is refused.
 - **CD Get Buffer Size (0x50)** may be asked during a sector transfer, like Get Status. It leaves
   the transfer and its latched flags in place.
 - **SCU indirect DMA with ADD=1** is admitted when every table span writes a B-bus device. Two

@@ -106,10 +106,14 @@ static void long_list(void) {
   v.edge = UINT64_MAX;
   assert(sat_bus(master, SAT_PTMR, 2, 1, &trigger) == SH2_OK);
   // Drawn once, and then never reported as done.
+  for (unsigned i = 0; i < 810; ++i)
+    assert(sat_video_edge(&v) == SH2_OK);
+  assert(v.done && !v.drawn && !(v.pending & (1u << (SAT_DRAW - SAT_VIN))) && v.cursor == 801);
+  // Until the program ends the list: the chip reads it anew.
+  v.v1[32 * 800] = 0x80;
   while (v.done)
     assert(sat_video_edge(&v) == SH2_OK);
-  assert(!v.drawn && !(v.pending & (1u << (SAT_DRAW - SAT_VIN))) && v.cursor == 801);
-  v.v1[32 * 800] = 0x80;
+  assert(v.drawn && (v.pending & (1u << (SAT_DRAW - SAT_VIN))) && v.cursor == 800);
   assert(sat_bus(master, SAT_PTMR, 2, 1, &trigger) == SH2_OK);
   assert(v.list[800].address == 3200 && v.list[800].bytes[0] == 128);
   // The change of the field takes the buffer, done with or not: nothing is left to finish.

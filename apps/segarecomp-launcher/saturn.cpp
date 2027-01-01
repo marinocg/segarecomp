@@ -2,10 +2,13 @@
 
 #include "json_lite.hpp"
 #include "recomp_maps.hpp"
+#include "segarecomp/saturn_disc.hpp"
 #include "segarecomp/sha256.hpp"
 
 #include <algorithm>
 #include <fstream>
+#include <map>
+#include <mutex>
 
 namespace fs = std::filesystem;
 
@@ -28,6 +31,17 @@ std::string read_file(const fs::path &path, std::uint64_t limit) {
   std::string text(static_cast<std::size_t>(size), '\0');
   if (!in.read(text.data(), static_cast<std::streamsize>(size))) return {};
   return text;
+}
+
+// The areas of the disc with this identity: read once, because pages ask every second.
+std::string disc_areas(const fs::path &disc, const std::string &identity) {
+  static std::mutex lock;
+  static std::map<std::string, std::string> known;
+  const std::lock_guard hold(lock);
+  if (const auto it = known.find(identity); it != known.end()) return it->second;
+  std::error_code ec;
+  if (!fs::is_regular_file(disc, ec)) return {};
+  return known[identity] = segarecomp::saturn_disc_area(disc);
 }
 
 }  // namespace
@@ -100,12 +114,40 @@ std::string Firmwares::remember(const fs::path &image, const std::string &wanted
   return save() ? std::string() : "The library folder cannot be written.";
 }
 
+std::string automatic_firmware(const std::string &areas, const Firmwares &known) {
+  // One line for each file in platforms/saturn/firmware: its image and the area letter of the console it is from.
+  static constexpr std::pair<char, std::string_view> profiled[] = {{'J', "ae4058627bb5db9be6d8d83c6be95a4aa981acc8a89042e517e73317886c8bc2"},
+                                                                   {'U', "96e106f740ab448cf89f0dd49dfbac7fe5391cb6bd6e14ad5e3061c13330266f"}};
+  std::string first;
+  for (const auto &[area, digest] : profiled) {
+    if (areas.find(area) == std::string::npos) continue;
+    if (!known.find(std::string(digest)).empty()) return std::string(digest);
+    if (first.empty()) first = digest;
+  }
+  return first;
+}
+
+std::size_t found_programs(const fs::path &folder) {
+  std::error_code ec;
+  std::size_t count = 0;
+  for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) count += it->path().extension() == ".found";
+  return count;
+}
+
 void attach(RomView &view, const fs::path &library) {
   const maps::Installed map = maps::find(library, "saturn", view.sha256);
   view.recomp_map = map.path;
   view.recomp_map_sha256 = map.map_sha256;
   view.firmware_sha256 = map.firmware;
-  view.firmware = Firmwares(library).find(map.firmware);
+  const Firmwares known(library);
+  if (map.path.empty()) {
+    view.firmware_sha256 = automatic_firmware(disc_areas(view.path, view.sha256), known);
+    view.automatic_map = !view.firmware_sha256.empty();
+    if (view.aot_policy != "optimized") view.aot_policy = "compatibility";
+    view.found_folder = library / "saturn-found" / view.sha256;
+    view.found_programs = found_programs(view.found_folder);
+  }
+  view.firmware = known.find(view.firmware_sha256);
 }
 
 fs::path save_file(const fs::path &library, const std::string &disc, const std::string &mod) {

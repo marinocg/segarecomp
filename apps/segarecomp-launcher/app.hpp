@@ -285,7 +285,7 @@ private:
   void remove_cover(LibraryEntry &entry);
   [[nodiscard]] std::string details_primary_label(const LibraryEntry &entry, const StatusInfo &info) const;   // the one primary action of the header in this state (script `expect primary_action=`)
   [[nodiscard]] std::string prepare_label(const LibraryEntry &entry, const StatusInfo &info) const;   // the Details primary action's words (the library's vocabulary)
-  float draw_saturn_inputs(const LibraryEntry &entry, float w);   // ADR 0390, 0421, 0432: the recompilation map (and a Saturn game's BIOS), in place of the cartridge build options
+  float draw_saturn_inputs(LibraryEntry &entry, float w);   // ADR 0390, 0421, 0432: the recompilation map (and a Saturn game's BIOS), in place of the cartridge build options
   float draw_build_config(LibraryEntry &entry, const StatusInfo &info, float w);
   void draw_provenance(LibraryEntry &entry, const StatusInfo &info, float w);
   // SEG-122 (ADR 0266): the Patches / Variants card of a Genesis game's Details page and its actions.
@@ -360,8 +360,9 @@ private:
   void saturn_ask_review_firmware();   // the same sheet before the game is added
   int saturn_firmware_known_ = -1;     // review: a Saturn BIOS is remembered (0 / 1; -1 = look again)
   void saturn_firmware_chosen(std::string id, const std::string &path);   // by value: the sheet that holds the id is closed meanwhile
-  RomView saturn_view_;        // the map and BIOS shown on the open game's page
-  Uint64 saturn_view_at_ = 0;
+  const RomView &saturn_inputs(const LibraryEntry &entry) const;   // the map and BIOS of the open game, looked at again after a second
+  mutable RomView saturn_view_;
+  mutable Uint64 saturn_view_at_ = 0;
   // The user-facing way to build: starts now when idle, otherwise joins the FIFO queue (one build at a time; the UI stays usable).
   void request_build(const std::string &id);
   void dequeue_build(const std::string &id);

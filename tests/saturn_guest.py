@@ -801,7 +801,7 @@ def wide_edges(aot, out, cc, cxx, root, board, flags, objects, firmware, documen
         doc["machine"] = {"region": "0x4", "side": side}
         made = make(edge)
         del doc["machine"]
-        if made.returncode != code or (not code and b"sat_profile[]={4u,0u,0u,0u,64u}" not in made.stdout):
+        if made.returncode != code or (not code and b"sat_profile[]={4u,0u,0u,0u,64u,0u}" not in made.stdout):
             raise AssertionError(f"a limit of {side} dots beside the picture")
     if make({**plain, "wide": [good, good]}).returncode != 2 or make({**plain, "wide": []}).returncode != 2:
         raise AssertionError("a repeated screen edge, or none, was admitted")
@@ -911,6 +911,96 @@ def product_build(cli, out, cc, cxx, root, firmware, disc, expected):
         arguments[arguments.index("--disc") + 1], arguments[arguments.index("--output") + 1] = str(iso), str(work)
         return subprocess.run(arguments, capture_output=True, text=True, timeout=600)
     mods(cli, out, root, firmware, disc, with_mod)
+
+
+def without_map(cli, out, cc, cxx, root, firmware, disc, expected):
+    """A disc nobody made a map for builds from a profile of its firmware alone, in both modes (ADR 0424)."""
+    import json
+    import re
+    import shutil
+    runtime = out / "runtime"   # the product's sources with the profile of the authored firmware
+    for part in ("platforms/saturn", "platforms/sdk", "libs"):
+        shutil.copytree(root / part, runtime / part)
+    profiles = runtime / "platforms/saturn/firmware"
+    shutil.rmtree(profiles)
+    profiles.mkdir()
+    rom = firmware.read_bytes()
+    profile = {
+        "format": "segarecomp-recompilation-map", "schema": 1, "platform": "saturn",
+        "identity": {"disc": "0" * 64, "firmware": sha256(rom).hexdigest()},
+        "provenance": {"tool": "saturn_guest", "tool_version": "1", "human_reviewed": True, "evidence": "static-proven"},
+        "sources": [{"id": "firmware", "kind": "firmware", "size": "0x80000", "sha256": sha256(rom).hexdigest()}],
+        "stages": [{"images": [], "roots": ["0x200"]}], "machine": {"region": "0x4", "defer_slot_irq": True}}
+    (profiles / "authored.map.json").write_text(json.dumps(profile))
+    disc = bytearray(disc)
+    disc[0x40:0x4a] = b"JTU       "
+    image = out / "mapless.iso"
+    image.write_bytes(disc)
+    high = bytearray(1048576)
+    high[0x2000:0x2800] = disc[:2048]
+    high[0x4000:0x4800] = disc[19*2048:20*2048]
+    expected = re.sub(r"high=[0-9a-f]{64}", "high=" + sha256(high).hexdigest(), expected)
+
+    def build(work, *extra, source=image):
+        return subprocess.run([cli, "saturn", "build", "--disc", source, "--firmware", firmware, "--output", out / work, "--runtime-dir", runtime,
+                               "--cc", cc, "--cxx", cxx, "--cache-dir", out / "saturn-objects", "--optimize", "0", *extra],
+                              capture_output=True, text=True, timeout=300)
+
+    maps = []
+    for mode in ("optimized", "compatibility", None):
+        work = out / f"mapless-{mode}"
+        built = build(work, *(["--mode", mode] if mode else []))
+        if built.returncode:
+            raise AssertionError(f"build without a map refused: {built.stdout} {built.stderr} {(work / 'build.log').read_text()}")
+        status = json.loads((work / "status.json").read_text())
+        if (status["map_origin"], status["mode"]) != ("automatic", mode or "compatibility"):
+            raise AssertionError(f"wrong build record {status}")
+        maps.append((work / "automatic.map.json").read_bytes())
+        program = work / ("program.exe" if os.name == "nt" else "program")
+        ran = subprocess.run([program, firmware, "600000", work / "disc.track"], text=True, capture_output=True, timeout=15)
+        if ran.returncode or ran.stdout != expected:
+            raise AssertionError(f"{mode} without a map diverged: {ran.stdout} {ran.stderr}\n{expected}")
+    if len(set(maps)) != 1:
+        raise AssertionError("the automatic map is not deterministic")
+
+    # A program the disc only holds scrambled. The build runs the disc, meets it, and compiles it; without that run the
+    # program stops there, and what it leaves behind serves the next build as well.
+    loader = bytes.fromhex("d106d207d307d408" "6016204a2202720443108bf9" "d505452b00090009"
+                           "06004040" "26010000" "00000020" "5a5aa5a5" "06010000")
+    hidden = bytes.fromhex("d102e25a2122affe" "00090009" "06020000") + bytes(k * 7 + 3 & 255 for k in range(112))
+    scrambled = b"".join((int.from_bytes(hidden[k:k + 4], "big") ^ 0x5a5aa5a5).to_bytes(4, "big") for k in range(0, 128, 4))
+    packed = bytearray(disc)
+    packed[19*2048:20*2048] = (loader.ljust(64, b"\0") + scrambled).ljust(2048, b"\0")
+    entry = packed.index(b"BOOT.BIN;1", 18*2048) - 33   # its size, in both byte orders
+    packed[entry + 10:entry + 18] = (2048).to_bytes(4, "little") + (2048).to_bytes(4, "big")
+    (out / "packed.iso").write_bytes(packed)
+    high[0x2000:0x2800] = packed[:2048]
+    high[0x4000:0x4800] = packed[19*2048:20*2048]
+    high[0x10000:0x10080] = hidden
+    high[0x20003] = 0x5a
+    met = out / "met"
+    for work, extra, found, works in (("packed", [], 1, True), ("packed-blind", ["--explore", "0"], 0, False),
+                                      ("packed-met", ["--explore", "0", "--found", met], 1, True)):
+        built = build(work, *extra, source=out / "packed.iso")
+        if built.returncode or json.loads((out / work / "status.json").read_text())["found"] != found:
+            raise AssertionError(f"{work}: {built.stdout} {(out / work / 'build.log').read_text()}")
+        program = out / work / ("program.exe" if os.name == "nt" else "program")
+        ran = subprocess.run([program, firmware, "600000", out / work / "disc.track", f"--found={met}"], text=True, capture_output=True, timeout=60)
+        if (ran.returncode == 0, "high=" + sha256(high).hexdigest() in ran.stdout) != (works, works) or len(list(met.glob("*.found"))) != (work != "packed"):
+            raise AssertionError(f"{work}: {ran.stdout} {ran.stderr}")
+
+    def refused(text, change):
+        other = bytearray(disc)
+        change(other)
+        (out / "refused.iso").write_bytes(other)
+        bad = build("mapless-refused", source=out / "refused.iso")
+        if bad.returncode != 3 or text not in bad.stdout:
+            raise AssertionError(f"expected '{text}': {bad.returncode} {bad.stdout}")
+    refused("another area", lambda d: d.__setitem__(slice(0x40, 0x4a), b"E         "))
+    refused("names no program", lambda d: d.__setitem__(slice(0xf0, 0xf4), bytes(4)))
+    refused("file system", lambda d: d.__setitem__(16 * 2048 + 1, 0))
+    (profiles / "authored.map.json").unlink()
+    refused("this BIOS version", lambda d: None)
 
 
 def mods(cli, out, root, firmware, disc, build):
@@ -1704,6 +1794,7 @@ def run(out, cc, cxx, aot, root, media, sound, cli=None):
     wide_edges(aot, out, cc, cxx, root, board, flags, objects, guest, document, (out / "fixture.track").read_bytes())
     if cli:
         product_build(cli, out, cc, cxx, root, guest, bytes(disc), first.stdout)
+        without_map(cli, out, cc, cxx, root, guest, bytes(disc), first.stdout)
     if subprocess.check_output([*run_reset, "--clock-set", "--region=1"], text=True, timeout=15) != first.stdout:
         raise AssertionError("unused clock input changed reset")
     for flags in (["--region=0"], ["--region=16"], ["--region=1", "--region=4"],

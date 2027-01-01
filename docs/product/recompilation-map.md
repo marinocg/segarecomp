@@ -77,11 +77,11 @@ map's derivations (see *Building with derivations*); no memory dump is used for 
 - **Code.** Optional. Each entry names a declared source once and the sorted, unique,
   even offsets of its roots inside it. The source is compiled without a guest address from
   those roots and bound at run time wherever Work RAM holds an exact copy of it (at least
-  64 bytes around the PC, word-aligned base, unambiguous). Its data is never compiled. A
+  64 bytes around the PC, word-aligned base; of equal matches the first). Its data is never compiled. A
   delay slot is never a root; a literal-loaded target needs its own root. `variants` (optional)
   lists instructions the program rewrites in its own code and the other words they take:
   `{"offset": "0x1b434", "values": ["0xb"]}` ([ADR 0395](../decisions/0395-saturn-second-title.md)).
-  Each must be an instruction the roots reach and each value one the producer can compile.
+  There are at most 256 of them, with at most 16 values each. Each must be an instruction the roots reach and each value one the producer can compile.
   `wide` (optional) lists the comparisons, and the multiplications for them, by which the program leaves out what lies beyond the edge of the screen:
   `{"offset": "0xb746", "register": "r4", "scale": "+1"}`. For a wider picture the register reads there, and only there, as its
   value plus `scale` times the dots added on one side (`-1` for a left edge, `+65536` for a value in 16.16). With `"per": "32"` (2 to 256) it is
@@ -105,12 +105,27 @@ map's derivations (see *Building with derivations*); no memory dump is used for 
   the other values it takes: `{"address": "0x1414", "values": ["0x0", "0x100"]}`.
 - **DSP.** Optional, at most 8 programs: `{"source", "offset", "length"}` of 1 to 256 words, and
   `"reserved_x": true` when the program uses the reserved X-bus selector.
-- **Machine.** Optional: `{"region": "0x1", "va2_low_mirror": true, "defer_slot_irq": true, "analog_pad": true, "side": "0x40"}`.
+- **Machine.** Optional: `{"region": "0x1", "va2_low_mirror": true, "defer_slot_irq": true, "analog_pad": true, "ram_cartridge": true, "side": "0x40"}`.
   The area code the console reports (`0x1` to `0xf`), the runtime's two opt-in assumptions, neither of
-  which is hardware-qualified, whether the title reads the 3D Control Pad, and how many dots beside its picture it can fill at most (`0x1` to `0x200`; without it, any number).
+  which is hardware-qualified, whether the title reads the 3D Control Pad, whether it has the 4 MiB Extended RAM Cartridge, and how many dots beside its picture it can fill at most (`0x1` to `0x200`; without it, any number).
 - **Bounds.** 16 MiB of text, 8 stages, 4,096 images a stage, 65,536 segments an image,
   131,072 roots a stage or code entry, 4,096 ranges of each kind a stage, 4,096 sources and
 code entries, 1 MiB a source.
+
+## Without a map
+
+`segarecomp saturn build` without `--map` makes one from the disc itself
+([ADR 0424](../decisions/0424-saturn-builds-without-a-map.md)) and keeps it as `automatic.map.json` beside the program.
+It needs one of the two BIOS versions `platforms/saturn/firmware` has a profile of, and builds in one of two modes:
+
+- `--mode compatibility` (the default): the code found on the disc, and every other place that could be code.
+- `--mode optimized`: only the code found, and the sound programs whole.
+
+A program packed on the disc has no translation until the game has unpacked it. The build therefore runs the game for a
+moment, without a window, first as it is and then pressing its buttons, and compiles what it meets, up to twelve times (`--explore <runs>`, 0 for never). What only a
+player reaches stops the game; a program run with `--found=DIR` leaves that code in the folder, and
+`saturn build --found DIR` compiles it. The launcher does both. The folder holds the game's memory: keep it to yourself.
+A `--mode` with a map widens what the map lists in the same way.
 
 ## Trust
 
@@ -144,7 +159,7 @@ CHD, CUE/BIN or ISO. The separate steps are:
    address. Outputs are written in map order (exit status 2 if any failed).
 3. `saturn-aot --map MAP FIRMWARE TRACK DERIVED.bin` uses each output whose digest matches.
 
-The title is never run to produce its SH-2 code, and these steps use no memory dump.
+In a build from a map the title is never run to produce its SH-2 code, and these steps use no memory dump.
 
 4. When the map has them, `saturn-sound-aot --map` and `saturn-aot --map-dsp`, with the same
    arguments as step 3, generate the sound and DSP programs.

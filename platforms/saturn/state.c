@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { VERSION = 1, HEAD = 96, PARTS = 6, MAX_PICTURE = 352 * 256 * 2 };
+enum { VERSION = 1, HEAD = 96, PARTS = 7, MAX_PICTURE = 352 * 256 * 2 };
 
 // The live structures in order. The picture the host shows and its notes are not machine state.
 typedef struct {
@@ -23,6 +23,8 @@ static size_t parts(const sat_machine *m, part p[PARTS]) {
       {(uint8_t *)&v->erase, offsetof(sat_video, note) - offsetof(sat_video, erase)},
       {(uint8_t *)&v->edge, sizeof *v - offsetof(sat_video, edge)},
       {(uint8_t *)m->synth, sizeof *m->synth},
+      {m->expansion,
+       m->expansion ? SAT_EXPANSION_SIZE : 0}, // its size is in the header's total only
   };
   size_t total = 0;
   for (unsigned i = 0; i < PARTS; ++i)
@@ -76,6 +78,7 @@ static void outside(copy *c, const sat_machine *live) {
   b->dynamic = m->dynamic;
   b->dynamic_count = m->dynamic_count;
   b->rom = m->rom;
+  b->expansion = m->expansion;
   b->serial_tx = m->serial_tx;
   b->trace = m->trace;
   b->boundary = m->boundary;
@@ -118,7 +121,7 @@ static void outside(copy *c, const sat_machine *live) {
 static void layout(const sat_machine *m, uint8_t sizes[24]) {
   part p[PARTS];
   parts(m, p);
-  for (unsigned i = 0; i < PARTS; ++i)
+  for (unsigned i = 0; i < 6; ++i)
     state_put(sizes + 4 * i, p[i].size, 4);
 }
 
@@ -279,8 +282,14 @@ const char *sat_state_load(sat_machine *m, const uint8_t program[32], const uint
   parts(&c->board, p);
   const uint8_t *in = data + HEAD + (size_t)info.width * info.height * 2;
   int good = 1;
-  for (unsigned i = 0; good && i < PARTS; ++i)
+  for (unsigned i = 0; good && i < 6; ++i)
     good = state_unpack(&in, data + size, p[i].at, p[i].size);
+  uint8_t *expansion = NULL;
+  if (m->expansion) {
+    good = good && (expansion = malloc(SAT_EXPANSION_SIZE)) != NULL &&
+           state_unpack(&in, data + size, expansion, SAT_EXPANSION_SIZE);
+  } else
+    good = good && in != data + size && !*in++; // the empty run of an absent one
   const sat_dsp_image *active = NULL;
   if (good) {
     outside(c, m);
@@ -305,6 +314,8 @@ const char *sat_state_load(sat_machine *m, const uint8_t program[32], const uint
     parts(m, live);
     for (unsigned i = 2; i < 5; ++i)
       memcpy(live[i].at, p[i].at, p[i].size);
+    if (expansion)
+      memcpy(m->expansion, expansion, SAT_EXPANSION_SIZE);
     v->noted = 0;
     memset(v->early, 0, sizeof v->early);
     if (v->buffers)
@@ -317,6 +328,7 @@ const char *sat_state_load(sat_machine *m, const uint8_t program[32], const uint
       m->synth->count = 0; // sound already handed over belongs to the time left behind
     }
   }
+  free(expansion);
   free(c);
   return good ? NULL : "the save state is damaged";
 }

@@ -14,6 +14,15 @@ add_executable(saturn-aot aot.cpp)
 target_link_libraries(saturn-aot PRIVATE segarecomp::media segarecomp::codegen_c11_sh2)
 segarecomp_enable_warnings(saturn-aot)
 
+if(BUILD_TESTING)
+  # Finding a disc's code without a map (ADR 0424).
+  add_executable(saturn_discover_test ${PROJECT_SOURCE_DIR}/tests/saturn_discover_test.cpp)
+  target_link_libraries(saturn_discover_test PRIVATE saturn_runtime segarecomp::media segarecomp::codegen_c11_sh2 segarecomp::codegen_c11_m68k)
+  segarecomp_enable_warnings(saturn_discover_test)
+  add_test(NAME saturn_discover_test COMMAND saturn_discover_test)
+  set_property(TEST saturn_discover_test APPEND PROPERTY LABELS full fast)
+endif()
+
 # A generated image set supplies the one SH-2 dispatcher at link time.
 set(SATURN_PROGRAM "" CACHE FILEPATH "C11 output from saturn-aot")
 if(SATURN_PROGRAM)

@@ -27,7 +27,7 @@ void App::saturn_ask_firmware(const std::string &id, bool then_build) {
   if (entry == nullptr) return;
   trace("saturn=firmware_needed");
   request_status_refresh();   // the map that names the BIOS may have arrived a moment ago: the card says "Add BIOS" from now on
-  const std::string name = saturn::firmware_name(maps::find(library_dir_, "saturn", entry->sha256).firmware);
+  const std::string name = saturn::firmware_name(view_for(*entry).firmware_sha256);
   modal_ = Modal{};
   modal_.kind = Modal::Kind::saturn_bios;
   modal_.title = "One more file: your Saturn BIOS";
@@ -60,7 +60,7 @@ void App::saturn_firmware_chosen(std::string id, const std::string &path) {
     const std::string digest = saturn::firmware_digest(from_u8(path));
     if (!digest.empty() && saturn::firmware_name(digest).empty()) problem = "This file is not a Saturn BIOS version Segarecomp knows.";
   }
-  if (problem.empty()) problem = saturn::Firmwares(library_dir_).remember(from_u8(path), entry != nullptr ? maps::find(library_dir_, "saturn", entry->sha256).firmware : std::string());
+  if (problem.empty()) problem = saturn::Firmwares(library_dir_).remember(from_u8(path), entry != nullptr ? view_for(*entry).firmware_sha256 : std::string());
   trace(std::string("saturn=firmware_") + (problem.empty() ? "accepted" : "refused"));
   if (!problem.empty()) {   // the sheet stays open with the reason: another file can be dropped at once
     if (!asked) saturn_ask_firmware(id, false);

@@ -4,6 +4,7 @@
 // digest of the data track, so one disc is one game in every container. Two more inputs make a program, and neither is a question about formats:
 //   * the recompilation map (docs/product/recompilation-map.md) that says which code the disc holds, found by the disc's digest: launcher::maps, as for any console;
 //   * the player's Saturn BIOS image, referenced by path. The map names the exact image it is for, so a chosen file is right or wrong, never "maybe".
+// A disc nobody made a map for builds from itself (ADR 0424) with a BIOS image Segarecomp has a profile of and the disc's area fits.
 
 #include "launcher_core.hpp"
 
@@ -35,8 +36,13 @@ private:
 // The digest of a file that has a Saturn BIOS's size, else "".
 [[nodiscard]] std::string firmware_digest(const std::filesystem::path &image);
 
+// The BIOS image a disc without a map is built with: of the profiled ones for the disc's areas the first `known`, else the first; "" when none fits.
+[[nodiscard]] std::string automatic_firmware(const std::string &areas, const Firmwares &known);
+
 // Fills a Saturn view's map (from launcher::maps) and the BIOS that map names.
 void attach(RomView &view, const std::filesystem::path &library);
+// How many programs a game left there for its next build (ADR 0424).
+std::size_t found_programs(const std::filesystem::path &folder);
 
 // Where the game's backup RAM lives: <library>/saves/saturn/<disc sha256>/backup.sav, and for a mod (its package identity) in mods/<identity> below that folder: a mod never shares the original's saves.
 [[nodiscard]] std::filesystem::path save_file(const std::filesystem::path &library, const std::string &disc, const std::string &mod = {});

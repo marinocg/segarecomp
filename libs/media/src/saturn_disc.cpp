@@ -165,21 +165,36 @@ SaturnDisc identify_saturn_disc(const std::filesystem::path &disc, const std::fu
   return result;
 }
 
-bool looks_like_saturn_disc(const std::filesystem::path &disc) {
+namespace {
+// The start of the data track's first sector, or nothing for another console's disc.
+std::vector<std::uint8_t> saturn_start(const std::filesystem::path &disc) {
   const std::string ext = extension(disc);
-  bool saturn = false;
+  std::vector<std::uint8_t> start;
   if (ext == ".chd") {
     (void)read_chd_data_track(disc, [&](std::span<const std::uint8_t> block) {
-      saturn = saturn_header(block);
+      start.assign(block.begin(), block.end());
       return false;
     });
-    return saturn;
+    return saturn_header(start) ? start : std::vector<std::uint8_t>{};
   }
   const std::filesystem::path data = ext == ".cue" ? first_cue_file(disc) : ext == ".iso" ? disc : std::filesystem::path();
-  std::array<std::uint8_t, 32> start{};
+  if (data.empty()) return {};
+  start.resize(16 + kHeaderBytes);
   std::ifstream in(data, std::ios::binary);
-  if (data.empty() || !in.read(reinterpret_cast<char *>(start.data()), start.size())) return false;
-  return saturn_header(start) || saturn_header(std::span(start).subspan(16));  // cooked, or raw after sync and header
+  in.read(reinterpret_cast<char *>(start.data()), static_cast<std::streamsize>(start.size()));
+  start.resize(static_cast<std::size_t>(std::max<std::streamsize>(in.gcount(), 0)));
+  if (saturn_header(start)) return start;
+  if (start.size() < 16) return {};
+  start.erase(start.begin(), start.begin() + 16);  // raw: after sync and header
+  return saturn_header(start) ? start : std::vector<std::uint8_t>{};
+}
+}  // namespace
+
+bool looks_like_saturn_disc(const std::filesystem::path &disc) { return !saturn_start(disc).empty(); }
+
+std::string saturn_disc_area(const std::filesystem::path &disc) {
+  const auto start = saturn_start(disc);
+  return start.size() < kHeaderBytes ? std::string() : field(start, 0x40, 10);
 }
 
 }  // namespace segarecomp

@@ -539,7 +539,7 @@ Catalog::ImportResult Catalog::import_rom(const RomView &rom, long long now) {
     fresh.detected_title = clamp_text(rom.title, 200);
     fresh.added_at = now;
     fresh.region = rom.region;
-    fresh.aot_policy = "optimized";  // the launcher default for both platforms; Master System availability is resolved separately
+    fresh.aot_policy = rom.platform_id == "saturn" ? "compatibility" : "optimized";  // the launcher default; Master System availability is resolved separately; Saturn: used only without a map (ADR 0424)
     fresh.aot_model = rom.platform_id == "genesis" ? "gen2" : "v1";
     fresh.mapper = rom.mapper;
     fresh.mapper_manifest_sha256 = rom.mapper_manifest_sha256;

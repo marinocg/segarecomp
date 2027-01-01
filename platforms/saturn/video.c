@@ -162,6 +162,27 @@ static int visible(const sat_video *v, unsigned layer, unsigned x, unsigned y, i
   }
   return result != 0;
 }
+// Vertical cell scroll: where the table of layer `n` (0 or 1) begins, and how many entries later
+// the next column of eight dots has its own. The chip reads an entry whenever the VRAM cycle
+// pattern has such an access, those of layer 0 first, and the last one a layer gets holds. Titles
+// that ask for two a column fill every other entry. (Mednafen reference, not hardware-qualified.)
+static unsigned cells(const sat_video *v, unsigned n, unsigned *stride) {
+  unsigned reads[2] = {0, 0};
+  for (unsigned bank = 0; bank < 4; ++bank) {
+    if (pattern_of(v, bank << 17) != bank || !(v->cycles & (1u << bank)))
+      continue;
+    const unsigned pattern = reg(v, 16 + 4 * bank) << 16 | reg(v, 18 + 4 * bank);
+    for (unsigned t = 0; t < (reg(v, 0) & 2 ? 4u : 8u); ++t) {
+      const unsigned access = pattern >> (28 - 4 * t) & 15;
+      if (access == 12 || access == 13)
+        ++reads[access - 12];
+    }
+  }
+  for (unsigned i = 0; i < 2; ++i)
+    reads[i] = reg(v, 0x9a) >> (8 * i) & 1 ? reads[i] + !reads[i] : 0;
+  *stride = reads[0] + reads[1];
+  return table(v, 0x9c) + 4 * (n * reads[0] + reads[n] - 1);
+}
 static void scroll(const sat_video *v, unsigned n, unsigned *x, unsigned *y) {
   if (n >= 2) {
     *x += reg(v, 0x90 + (n - 2) * 4);
@@ -186,8 +207,8 @@ static void scroll(const sat_video *v, unsigned n, unsigned *x, unsigned *y) {
   if (flags & 8)
     dx = (unsigned)fixed(v, pos, 19);
   if (flags & 1) {
-    unsigned both = (reg(v, 0x9a) & 257) == 257;
-    sy += (unsigned)fixed(v, table(v, 0x9c) + 4 * ((*x / 8) * (1 + both) + n * both), 27);
+    unsigned entries, first = cells(v, n, &entries);
+    sy += (unsigned)fixed(v, first + 4 * (*x / 8) * entries, 27);
   }
   *x = (sx + *x * dx) >> 16;
   *y = (sy + *y * dy) >> 16;
@@ -921,8 +942,8 @@ static void draw_layer(const sat_video *v, unsigned n, unsigned y, layer_line *o
   const int by_cell = n < 2 && (reg(v, 0x9a) >> (8 * n) & 1);
   const travel way = travel_of(v, n, row);
   const unsigned sx = way.sx, sy = way.sy, dx = way.dx;
-  // One table entry an eight-pixel column of the screen, of both layers in turn if both use it.
-  const unsigned both = (reg(v, 0x9a) & 257) == 257, columns = table(v, 0x9c) + 4 * n * both;
+  unsigned entries = 0;
+  const unsigned columns = by_cell ? cells(v, n, &entries) : 0;
   unsigned column = ~0u, shift = 0;
   // Dots of a character's row lie next to each other, unless something stretches or shifts them.
   const int rows = !blocks && !by_cell && !s.bitmap && s.fmt < 2 && (n >= 2 || dx == 65536);
@@ -940,7 +961,7 @@ static void draw_layer(const sat_video *v, unsigned n, unsigned y, layer_line *o
     else {
       if (by_cell && px / 8 != column) {
         column = px / 8;
-        shift = (unsigned)fixed(v, columns + 4 * column * (1 + both), 27);
+        shift = (unsigned)fixed(v, columns + 4 * column * entries, 27);
       }
       px = (sx + px * dx) >> 16, py = (sy + shift) >> 16;
     }
@@ -1276,9 +1297,11 @@ static void describe(sat_video *v) {
     const travel t = travel_of(v, n, d->mosaic ? y - y % (1 + (mosaic >> 12)) : y);
     const unsigned whole = n >= 2 ? 16 : 0;
     d->sx = t.sx << whole, d->sy = t.sy << whole, d->dx = t.dx, d->dy = t.dy;
-    d->both = (reg(v, 0x9a) & 257) == 257;
-    if (n < 2 && (reg(v, 0x9a) >> (8 * n) & 1))
-      d->columns = ((table(v, 0x9c) + 4 * n * d->both) & 0x7ffff) + 1;
+    if (n < 2 && (reg(v, 0x9a) >> (8 * n) & 1)) {
+      unsigned entries;
+      d->columns = (cells(v, n, &entries) & 0x7ffff) + 1;
+      d->between = entries - 1;
+    }
   }
 }
 
@@ -1874,9 +1897,11 @@ int sat_scene_sprites(const sat_video *v, sat_scene_sprite *out, unsigned max) {
 
 // Snapshot command words and the effective clip at issue. Texture, lookup
 // and Gouraud data are sampled when the corresponding primitive executes.
-static sh2_stop prepare(sat_video *v, uint64_t now, sat_draw_command *list) {
-  int max_x = (v->tvmr & 7) == 1 ? 1023 : 511, max_y = (v->tvmr & 7) == 3 ? 511 : 255;
-  sat_drawing d = {max_x, max_y, 0, 0, 0, 0, max_x, max_y};
+// `endless` hears of a list that leads back to itself.
+static sh2_stop prepare(const sat_video *v, uint64_t now, sat_draw_command *list, int *endless) {
+  // The clipping areas and the local origin are registers: they stay from list to list, as the
+  // command where the last drawing ended or was cut short found them. Titles set them once.
+  sat_drawing d = v->list[v->cursor].clip;
   unsigned pc = 0, ret = 0;
   uint32_t seen[SAT_DRAW_LIMIT] = {0}; // where each command returns to, and one more
   for (unsigned i = 1; i <= SAT_DRAW_LIMIT; ++i) {
@@ -1898,8 +1923,11 @@ static sh2_stop prepare(sat_video *v, uint64_t now, sat_draw_command *list) {
     // chains zero-size sprites through cleared VRAM and draws nothing more.
     // This approximation is not hardware-qualified.
     // A list that leads back to itself has no end: the chip draws it over and over until the
-    // frame change stops it, and never reports that it is done. Once is enough here.
+    // frame change stops it, and never reports that it is done. Once is enough here, as long as
+    // the program does not change the list.
     if (again) {
+      if (endless)
+        *endless = 1;
       if (list)
         list[i - 1].bytes[0] = 0xff;
       return SH2_OK;
@@ -1942,11 +1970,11 @@ static sh2_stop prepare(sat_video *v, uint64_t now, sat_draw_command *list) {
       pc += 32;
       break;
     case 1:
-      pc = word(c + 2) * 8;
+      pc = word(c + 2) * 8 & ~31u; // the two low bits of a link are no address
       break;
     case 2: // one level: a call inside a call keeps the first return address
       ret = ret ? ret : pc + 32;
-      pc = word(c + 2) * 8;
+      pc = word(c + 2) * 8 & ~31u;
       break;
     case 3:
       pc = ret ? ret : pc + 32;
@@ -1965,7 +1993,7 @@ static void tell(const sat_video *v, sat_buffer_event event) {
 // Rewalk the validated, unchanged VRAM. This keeps invalid lists atomic
 // without putting a full VRAM-sized snapshot on the C stack.
 static void issue(sat_video *v, uint64_t now) {
-  (void)prepare(v, now, v->list);
+  (void)prepare(v, now, v->list, NULL);
   v->drawn = 0;
   v->cursor = 0;
   v->copr = 0;
@@ -1994,7 +2022,7 @@ static void clear(sat_video *v) {
 static sh2_stop change(sat_video *v) {
   const int swap = !v->manual || (v->asked && v->exchange);
   if (swap && v->automatic) {
-    sh2_stop status = prepare(v, v->edge, NULL);
+    sh2_stop status = prepare(v, v->edge, NULL, NULL);
     if (status != SH2_OK)
       return status;
   }
@@ -2024,6 +2052,7 @@ static sh2_stop change(sat_video *v) {
 
 void sat_video_init(sat_video *v, uint64_t now) {
   memset(v, 0, sizeof *v);
+  v->list[0].clip = (sat_drawing){.right = 1023, .bottom = 511, .end_x = 1023, .end_y = 511};
   v->lower = (63 << 9) | 255;
   v->width = SAT_WIDTH;
   v->output_height = v->height = SAT_HEIGHT;
@@ -2157,7 +2186,7 @@ sh2_stop sat_video_bus(sat_video *v, uint64_t now, uint32_t a, unsigned w, int w
     return SH2_OK;
   }
   if (a == SAT_PTMR && write && (*value & 65535) == 1) {
-    sh2_stop status = prepare(v, now, NULL);
+    sh2_stop status = prepare(v, now, NULL, NULL);
     if (status == SH2_OK) {
       v->automatic = 0;
       issue(v, now);
@@ -2222,11 +2251,19 @@ sh2_stop sat_video_edge(sat_video *v) {
       v->done += (unsigned)cycles;
       return SH2_OK;
     }
-    v->done = 0;
-    if (cmd->bytes[0] != 0xff) { // else it has no end
-      v->drawn = 1;
-      latch(v, SAT_DRAW);
+    if (cmd->bytes[0] == 0xff) {
+      // The chip is still going round, reading the list anew each time. A program that started it
+      // on an old list writes the new one meanwhile, and waits for the end of that.
+      int endless = 0;
+      if (prepare(v, v->done, NULL, &endless) != SH2_OK || endless)
+        v->done += SAT_HZ / 1000;
+      else
+        issue(v, v->done);
+      return SH2_OK;
     }
+    v->done = 0;
+    v->drawn = 1;
+    latch(v, SAT_DRAW);
     return SH2_OK;
   }
   unsigned active = (word(v->reg) & 1) ? 1408u : 1280u;

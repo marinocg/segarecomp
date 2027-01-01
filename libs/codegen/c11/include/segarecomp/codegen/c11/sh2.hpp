@@ -33,6 +33,10 @@ struct DynamicImage {
     uint32_t per = 1;
   };
   std::vector<Wide> wide;
+  // When not empty, the only admitted offsets worth a block (ADR 0424): a producer that admits
+  // whatever could be code compiles as blocks what it found to be code.
+  std::vector<uint32_t> found;
+  const std::vector<uint32_t> &block_offsets() const { return found.empty() ? offsets : found; }
 };
 Emission emit(std::ostream &out, const ExecutableImageSet &images,
               std::span<const DynamicImage> dynamic = {});

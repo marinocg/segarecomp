@@ -562,7 +562,8 @@ std::string App::scd_cartridge_summary(const LibraryEntry &entry) const {
 
 std::string App::selected_mode_label(const LibraryEntry &entry) const {
   if (entry.platform_id == "sega-cd") return scd_mode_name(scd::selected_build_mode(entry.sega_cd));
-  if (entry.aot_policy != "optimized" || entry.platform_id == "saturn" || entry.platform_id == "32x" || entry.platform_id == "dreamcast") return "Compatibility";
+  if (entry.platform_id == "saturn" && !saturn_inputs(entry).automatic_map) return "Compatibility";   // a map says which code there is
+  if (entry.aot_policy != "optimized" || entry.platform_id == "32x" || entry.platform_id == "dreamcast") return "Compatibility";
   if (entry.platform_id == "master-system" && !sms_probe_.valid() && !sms_optimized_available_) return "Compatibility";
   return "Optimized";
 }
@@ -1768,8 +1769,16 @@ float App::draw_library_entry_card(LibraryEntry &entry, const StatusInfo &info, 
   return h;
 }
 
+const RomView &App::saturn_inputs(const LibraryEntry &entry) const {
+  if (saturn_view_.sha256 != entry.sha256 || saturn_view_at_ == 0 || SDL_GetTicks() > saturn_view_at_ + 1000) {   // two small files
+    saturn_view_ = view_for(entry);
+    saturn_view_at_ = SDL_GetTicks();
+  }
+  return saturn_view_;
+}
+
 // ADR 0390: the two inputs of a Saturn game beside its disc, and what its experimental runtime does not do yet.
-float App::draw_saturn_inputs(const LibraryEntry &entry, float w) {
+float App::draw_saturn_inputs(LibraryEntry &entry, float w) {
   const bool saturn = entry.platform_id == "saturn", cartridge = entry.platform_id == "32x";   // ADR 0421, 0432: a 32X or Dreamcast game needs its map only
   const std::string console = platform_short(entry.platform_id);
   ImDrawList *dl = ImGui::GetWindowDrawList();
@@ -1784,19 +1793,27 @@ float App::draw_saturn_inputs(const LibraryEntry &entry, float w) {
     ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
     y += paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::text2, inner, body) + ctx_.u(6.0F);
   };
-  if (saturn_view_.sha256 != entry.sha256 || SDL_GetTicks() > saturn_view_at_ + 1000) {   // two small files, read again after a second
-    saturn_view_ = RomView{};
-    saturn_view_.sha256 = entry.sha256;
-    if (saturn) saturn::attach(saturn_view_, library_dir_);
-    else { saturn_view_.platform_id = entry.platform_id; maps::attach(saturn_view_, library_dir_); }
-    saturn_view_at_ = SDL_GetTicks();
+  (void)saturn_inputs(entry);
+  const bool mapped = !saturn_view_.recomp_map_sha256.empty(), automatic = saturn_view_.automatic_map;
+  if (automatic) {   // ADR 0424: without a map the game has the same two modes as a Genesis one
+    int sel = entry.aot_policy == "optimized" ? 1 : 0;
+    ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
+    ImGui::BeginDisabled(is_building(entry.id()) || is_queued(entry.id()) || game_ != nullptr || maintenance_active());
+    if (option_tiles(ctx_, "mode", {"Compatibility", "Optimized"}, {"The default. Everything on the disc that could be code.", "Only code found by following the program. A little smaller."}, &sel, inner, ctx_.u(64.0F), {true, true})) {
+      entry.aot_policy = sel == 1 ? "optimized" : "compatibility";
+      saturn_view_at_ = 0;
+      save_catalog();
+      request_status_refresh();
+    }
+    ImGui::EndDisabled();
+    y += ctx_.u(74.0F);
   }
-  const bool mapped = !saturn_view_.recomp_map_sha256.empty();
   block("Recompilation map", mapped ? "Installed (" + saturn_view_.recomp_map_sha256.substr(0, 12) + "). It tells Segarecomp which code this " + (cartridge ? "cartridge" : "disc") + " holds."
-                                    : std::string("Not installed. It is looked for beside the game file and in the official catalog when you install the game."));
-  if (saturn) block("BIOS image", !mapped ? std::string("The recompilation map names the BIOS version it needs; you are asked for it once.")
+                                    : automatic ? std::string("None. It is looked for beside the disc and in the official catalog when you install the game; if there is none, Segarecomp finds the code on the disc by itself. Not every game works that way.")
+                                                : std::string("Not installed. It is looked for beside the game file and in the official catalog when you install the game."));
+  if (saturn) block("BIOS image", !mapped && !automatic ? std::string("The recompilation map names the BIOS version it needs; you are asked for it once.")
                               : saturn_view_.firmware.empty() ? std::string("Not added yet.") : u8s(saturn_view_.firmware));
-  if (saturn && mapped) {
+  if (saturn && (mapped || automatic)) {
     ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
     if (button(ctx_, "saturn_bios", saturn_view_.firmware.empty() ? "Add BIOS" : "Change BIOS file", ImVec2(ctx_.u(180.0F), ctx_.u(30.0F)), Style::secondary, !is_building(entry.id()))) saturn_ask_firmware(entry.id(), false);
     y += ctx_.u(42.0F);

@@ -35,6 +35,7 @@ extern char **environ;
 #include <functional>
 #include <iostream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -241,7 +242,7 @@ int main(int argc, char **argv) {
       line << '\n';
     }
     for (const char *input : command == "32x" ? std::vector<const char *>{"--rom", "--map"} : command == "dreamcast" ? std::vector<const char *>{"--disc", "--map"} : std::vector<const char *>{"--disc", "--firmware", "--map"})
-      if (!fs::is_regular_file(option(input))) { std::printf("@result failed stage=analyze message=%s is missing\n", input); return 3; }
+      if (!(command == "saturn" && std::string_view(input) == "--map" && !option("--mode").empty()) && !fs::is_regular_file(option(input))) { std::printf("@result failed stage=analyze message=%s is missing\n", input); return 3; }
     if (fail_listed(command)) { std::puts("@result failed stage=compile message=The fake Saturn build failed on request."); return 3; }
     fs::create_directories(out);
     if (command == "saturn") std::ofstream(out / "disc.track") << "track";

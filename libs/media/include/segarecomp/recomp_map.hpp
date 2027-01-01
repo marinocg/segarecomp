@@ -26,7 +26,8 @@ inline constexpr std::size_t kMaxRanges = 4096;   // calls or tables, per stage
 inline constexpr std::uint32_t kMaxSourceBytes = 1U << 20;  // larger than any image the target can hold
 inline constexpr std::size_t kMaxDerivations = 64;
 inline constexpr std::size_t kMaxInputs = 64;     // per derivation
-inline constexpr std::size_t kMaxVariants = 16;    // rewritten words of a sound program or code entry, and values of one
+inline constexpr std::size_t kMaxVariants = 16;    // rewritten words of a sound program, and values of one word
+inline constexpr std::size_t kMaxCodeVariants = 256;   // rewritten words of a code entry
 inline constexpr std::size_t kMaxPrograms = 8;    // sound programs, and DSP programs
 inline constexpr std::size_t kMaxSoundWords = 64;   // literal words, per sound program
 inline constexpr std::uint32_t kSoundRamBytes = 512U * 1024U;
@@ -144,6 +145,7 @@ struct Machine {
   std::uint32_t region{};  // SMPC area code, 1 to 15; 0 = not stated
   bool va2_low_mirror{}, defer_slot_irq{};
   bool analog_pad{}; // the title reads the 3D Control Pad
+  bool ram_cartridge{}; // the title uses the 4 MiB Extended RAM Cartridge
   std::uint32_t side{}; // dots beside the picture the title can fill at most; 0 = not stated
 };
 

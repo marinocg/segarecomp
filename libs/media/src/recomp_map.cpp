@@ -164,11 +164,11 @@ Map read(const Value &doc) {
   }
 
   // Words a program rewrites in its own code: even places from `first` to the end of `size`.
-  auto variants_of = [](const Value &item, const char *place, std::uint32_t size, std::uint32_t first) {
+  auto variants_of = [](const Value &item, const char *place, std::uint32_t size, std::uint32_t first, std::size_t most) {
     std::vector<OperandVariant> result;
     const Value *variants = item.find("variants");
     if (variants == nullptr) return result;
-    if (variants->kind != Kind::array || variants->items.size() > kMaxVariants) fail("a program has at most 16 variants");
+    if (variants->kind != Kind::array || variants->items.size() > most) fail("a program has at most 16 variants, a code entry 256");
     for (const Value &v : variants->items) {
       closed(v, {place, "values"}, "a variant");
       OperandVariant variant;
@@ -202,7 +202,7 @@ Map read(const Value &doc) {
         if (!entry.roots.empty() && offset <= entry.roots.back()) fail("code roots are not sorted and unique");
         entry.roots.push_back(offset);
       }
-      entry.variants = variants_of(item, "offset", found->second, 0);
+      entry.variants = variants_of(item, "offset", found->second, 0, kMaxCodeVariants);
       if (const Value *wide = item.find("wide")) {
         if (wide->kind != Kind::array || wide->items.empty() || wide->items.size() > 4096) fail("\"wide\" is an array of one to 4096 comparisons");
         for (const Value &w : wide->items) {
@@ -270,17 +270,18 @@ Map read(const Value &doc) {
         if (!program.roots.empty() && pc <= program.roots.back()) fail("sound roots are not sorted and unique");
         program.roots.push_back(pc);
       }
-      program.variants = variants_of(item, "address", kSoundRamBytes, 8);
+      program.variants = variants_of(item, "address", kSoundRamBytes, 8, kMaxVariants);
       map.sound.push_back(std::move(program));
     }
   }
   if (const Value *machine = doc.find("machine")) {
-    closed(*machine, {"region", "va2_low_mirror", "defer_slot_irq", "analog_pad", "side"}, "\"machine\"");
+    closed(*machine, {"region", "va2_low_mirror", "defer_slot_irq", "analog_pad", "ram_cartridge", "side"}, "\"machine\"");
     map.machine.region = hex(*machine, "region", "the machine region");
     if (!map.machine.region || map.machine.region > 15) fail("the machine region is not 0x1 to 0xf");
     if (machine->find("va2_low_mirror") != nullptr) map.machine.va2_low_mirror = member(*machine, "va2_low_mirror", Kind::boolean).flag;
     if (machine->find("defer_slot_irq") != nullptr) map.machine.defer_slot_irq = member(*machine, "defer_slot_irq", Kind::boolean).flag;
     if (machine->find("analog_pad") != nullptr) map.machine.analog_pad = member(*machine, "analog_pad", Kind::boolean).flag;
+    if (machine->find("ram_cartridge") != nullptr) map.machine.ram_cartridge = member(*machine, "ram_cartridge", Kind::boolean).flag;
     if (machine->find("side") != nullptr) {
       map.machine.side = hex(*machine, "side", "the machine's side");
       if (!map.machine.side || map.machine.side > 512) fail("the machine's side is not 0x1 to 0x200 dots");

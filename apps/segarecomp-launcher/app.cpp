@@ -77,7 +77,7 @@ std::map<std::string, StatusInfo> compute_statuses(std::vector<LibraryEntry> ent
     info.compat_known = fs::is_regular_file(layout.runtime / "compat" / (e.sha256 + ".json"), ec);
     info.entry = entry_dir(view, layout);
     info.key = u8s(info.entry.filename());
-    info.bios_missing = e.platform_id == "saturn" && !view.firmware_sha256.empty() && view.firmware.empty();
+    info.bios_missing = e.platform_id == "saturn" && !view.automatic_map && !view.firmware_sha256.empty() && view.firmware.empty();
     info.variant = view.variant_id();
     if (e.platform_id == "genesis" || e.platform_id == "master-system" || e.platform_id == "saturn" || e.platform_id == "32x" || e.platform_id == "dreamcast") {  // SEG-122: every variant's build state, whichever is selected (SEG-147-T016: Master System mods too)
       info.vanilla_ready = entry_ready_for(entry_dir(view_for_variant(e, std::string()), layout), view_for_variant(e, std::string()), layout);
@@ -1350,6 +1350,7 @@ bool App::launch(const std::string &id, bool restarted) {
     fs::create_directories(save.parent_path(), ec);
     fs::remove_all(fs::path(save).concat(".writing"), ec);   // left by a run that was killed while saving; the save itself is replaced only by a complete one
     arguments = {u8s(view.firmware), u8s(dir / "disc.track"), "--clock-set", "--backup=" + u8s(save)};
+    if (view.automatic_map) arguments.push_back("--found=" + u8s(view.found_folder));
   }
   if (view.platform_id == "dreamcast") arguments = {u8s(view.path), "--instruction-budget", "0"};   // ADR 0432: the disc itself; played until the window is closed
   if (view.platform_id == "32x") {   // ADR 0421: the cartridge itself (the program holds only its code) and its battery memory; played until the window is closed
@@ -1426,6 +1427,8 @@ void App::finish_run() {
   }
   if (exit_code == 0) { request_status_refresh(); return; }
   failures_[id] = "The game stopped unexpectedly.";
+  if (ran.automatic_map && saturn::found_programs(ran.found_folder) > ran.found_programs)   // another key now: Play builds it again
+    failures_[id] = "The game reached a program it unpacks from its disc, which the build did not know. It is known now: play again to rebuild with it.";
   diagnostics_[id] = read_tail((game_dir_.empty() ? entry_dir(view_for(*entry), layout_) : game_dir_) / "run.log", 24000);
   trace("state=failed reason=game_stopped_unexpectedly");
   request_status_refresh();

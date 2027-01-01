@@ -485,13 +485,17 @@ void App::poll_map_lookup() {
   if (!lookup.note.empty()) map_notes_[id] = lookup.note;
   if (lookup.found == maps::Found::refused) toast(lookup.note, true);
   if (const LibraryEntry *entry = catalog_.find_id(id); map_job_build_ && entry != nullptr && maps::platform(entry->platform_id)->required &&
-                                                        maps::find(library_dir_, entry->platform_id, entry->sha256).path.empty()) {
+                                                        maps::find(library_dir_, entry->platform_id, entry->sha256).path.empty() && !view_for(*entry).automatic_map) {
     map_looked_.erase(id);
     restart_pending_ = false;
     show_message("This game cannot be installed yet", {lookup.note.empty() ? "Segarecomp has no recompilation map for it, and needs one for this console." : lookup.note,
                                                       "Check your connection and try again. A map file (.map.json) next to the game file also works."});
     modal_.retry_id = id;
     return;
+  }
+  if (const LibraryEntry *entry = catalog_.find_id(id); map_job_build_ && entry != nullptr && entry->platform_id == "saturn" && view_for(*entry).automatic_map) {
+    trace("saturn=automatic_map");
+    if (lookup.found != maps::Found::refused) toast("There is no recompilation map for this game: Segarecomp finds its code by itself. It may not work.");
   }
   if (map_job_build_) { if (!start_build(id, map_job_restart_)) restart_pending_ = false; return; }
   if (lookup.found == maps::Found::beside || lookup.found == maps::Found::catalog) toast("A recompilation map was added for this game. Update the game to use it.");
