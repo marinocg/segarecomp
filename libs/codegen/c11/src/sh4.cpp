@@ -47,6 +47,12 @@ class Translator {
         if ((word & 1U) || !inside(word, 2) || leaders_.contains(word)) continue;
         ++out_.candidates;
         if (!explore(word, true)) ++out_.rejected;
+        // What a guess calls is a guess of its own: one that fails does not take its callers along.
+        while (!called_.empty()) {
+          const std::uint32_t callee = called_.back();
+          called_.pop_back();
+          if (!leaders_.contains(callee)) explore(callee, true);
+        }
       }
     }
     build_blocks();
@@ -102,16 +108,21 @@ class Translator {
     }
   }
 
-  // The targets of BRAF through a table of offsets: MOVA, an indexed load, and sometimes a shift or a zero extension.
+  // The targets of BRAF through a table of offsets: MOVA or a constant, an indexed load, and sometimes a shift or a zero extension.
   std::vector<std::uint32_t> switch_targets(const Instruction &branch) const {
     std::optional<std::uint32_t> table;
-    unsigned width = 0, scale = 1;
+    unsigned width = 0, scale = 1, base = 0;
     bool zero = false;
     for (unsigned k = 1; k <= 10 && inside(branch.pc - 2 * k, 2); ++k) {
       const Instruction i = at(branch.pc - 2 * k);
       if (i.op != Op::shared) continue;
       if (i.base.effect == Effect::mova) { table = literal_address(i); break; }
-      if (!width && i.base.effect == Effect::load && i.base.mode == AddressMode::indexed) width = i.base.width;
+      // Or the table's address is a constant; it follows the branch.
+      if (width && i.base.effect == Effect::literal && i.base.width == 4 && (i.base.n == 0 || i.base.n == base)) {
+        const std::uint32_t from = literal_address(i);
+        if (const std::uint32_t value = inside(from, 4) ? word32(from) : 0; value > branch.pc && value - branch.pc < 0x100U) { table = value; break; }
+      }
+      if (!width && i.base.effect == Effect::load && i.base.mode == AddressMode::indexed) width = i.base.width, base = i.base.m;
       if (!width && i.base.effect == Effect::extu_b) zero = true;
       if (!width && i.base.effect == Effect::extu_w) zero = true;
       if (!width && (i.base.effect == Effect::shll || (i.base.effect == Effect::add && i.base.n == i.base.m))) scale = 2;
@@ -124,6 +135,7 @@ class Translator {
       if (!zero && width < 4) value = width == 2 ? static_cast<std::uint32_t>(static_cast<std::int16_t>(value)) : static_cast<std::uint32_t>(static_cast<std::int8_t>(value));
       const std::uint32_t target = branch.pc + 4 + value * scale;
       if ((target & 1U) || !inside(target, 2) || !at_legal(target)) break;
+      if (target > branch.pc && target < at + width) break;  // inside the table: padding after its last entry
       if (target > *table) lowest = std::min(lowest, target);
       targets.push_back(target);
     }
@@ -134,7 +146,7 @@ class Translator {
   // Follows code from `root`. A guess that meets something which is no code is forgotten whole.
   bool explore(std::uint32_t root, bool guess) {
     if (!inside(root, 2) || (root & 1U)) return false;
-    std::vector<std::uint32_t> work{root};
+    std::vector<std::uint32_t> work{root}, calls;
     std::set<std::uint32_t> leaders, seen;
     std::map<std::uint32_t, std::vector<std::uint32_t>> tables;
     bool good = true;
@@ -160,12 +172,12 @@ class Translator {
         switch (i.flow()) {
           case Flow::branch: work.push_back(i.base.immediate); break;
           case Flow::conditional: work.push_back(i.base.immediate), work.push_back(after); break;
-          case Flow::call: work.push_back(i.base.immediate), work.push_back(after); break;
+          case Flow::call: (guess ? calls : work).push_back(i.base.immediate), work.push_back(after); break;
           case Flow::indirect_call:
             work.push_back(after);
             if (const auto to = constant(pc, i.base.n)) {
               const std::uint32_t target = (i.base.register_relative ? pc + 4 + *to : *to) & 0xdfffffffU;
-              if (inside(target, 2) && !(target & 1U)) work.push_back(target);
+              if (inside(target, 2) && !(target & 1U)) (guess ? calls : work).push_back(target);
             }
             break;
           case Flow::jump:
@@ -188,6 +200,7 @@ class Translator {
     leaders_.merge(leaders);
     seen_.merge(seen);
     tables_.merge(tables);
+    called_.insert(called_.end(), calls.begin(), calls.end());
     return true;
   }
 
@@ -200,7 +213,10 @@ class Translator {
   void build_blocks() {
     // A word whose address the code takes may be one it also writes: no constant.
     for (const std::uint32_t pc : seen_)
-      if (const Instruction i = at(pc); i.op == Op::shared && i.base.effect == Effect::mova) addressed_.insert(literal_address(i));
+      if (const Instruction i = at(pc); i.op == Op::shared) {
+        if (i.base.effect == Effect::mova) addressed_.insert(literal_address(i));
+        if (i.base.effect == Effect::literal && i.base.width == 4 && inside(literal_address(i), 4)) addressed_.insert(word32(literal_address(i)) & 0xdffffffcU);
+      }
     for (auto it = leaders_.begin(); it != leaders_.end(); ++it) {
       Block b;
       std::uint32_t pc = *it;
@@ -623,6 +639,7 @@ class Translator {
   unsigned units_;
   Output out_;
   std::set<std::uint32_t> leaders_, seen_, members_, addressed_;
+  std::vector<std::uint32_t> called_;
   std::map<std::uint32_t, std::vector<std::uint32_t>> tables_;
   std::map<std::uint32_t, Block> blocks_;
   std::map<std::uint32_t, std::vector<std::uint32_t>> functions_;

@@ -75,8 +75,8 @@ def flac(data, mode):
     return b.bytes() + b"\0\0"
 
 
-def image(sectors, kinds, codecs=(b"cdlz", b"cdzl", b"cdfl", b"\0\0\0\0"), track="MODE1_RAW", extra=(), length=None):
-    """`sectors` are 2352-byte frames; `kinds` name one form a hunk."""
+def image(sectors, kinds, codecs=(b"cdlz", b"cdzl", b"cdfl", b"\0\0\0\0"), track="MODE1_RAW", extra=(), length=None, tag=b"CHT2", texts=None):
+    """`sectors` are 2352-byte frames; `kinds` name one form a hunk; `texts` replace the whole track list."""
     padded = [*sectors, *[bytes(2352)] * (-len(sectors) % HUNK_FRAMES)]
     hunks = [b"".join(s + bytes(96) for s in padded[i:i + HUNK_FRAMES]) for i in range(0, len(padded), HUNK_FRAMES)]
     body, entries = b"", []
@@ -107,14 +107,14 @@ def image(sectors, kinds, codecs=(b"cdlz", b"cdzl", b"cdfl", b"\0\0\0\0"), track
         else:
             bits.put(value, 24), bits.put(crc, 16)
     packed_map = bits.bytes()
-    texts = [f"TRACK:1 TYPE:{track} SUBTYPE:NONE FRAMES:{length or len(sectors)} PREGAP:0 PGTYPE:MODE1 PGSUB:NONE POSTGAP:0", *extra]
+    texts = texts or [f"TRACK:1 TYPE:{track} SUBTYPE:NONE FRAMES:{length or len(sectors)} PREGAP:0 PGTYPE:MODE1 PGSUB:NONE POSTGAP:0", *extra]
     start = 124
     meta_at = start + len(body)
     meta = b""
     for i, text in enumerate(texts):
         data = text.encode() + b"\0"
         end = meta_at + len(meta) + 16 + len(data)
-        meta += b"CHT2" + bytes([1]) + len(data).to_bytes(3, "big") + (end if i + 1 < len(texts) else 0).to_bytes(8, "big") + data
+        meta += tag + bytes([1]) + len(data).to_bytes(3, "big") + (end if i + 1 < len(texts) else 0).to_bytes(8, "big") + data
     map_at = meta_at + len(meta)
     head = len(packed_map).to_bytes(4, "big") + start.to_bytes(6, "big") + bytes(2) + bytes([24, 16, 0, 0])
     header = (b"MComprHD" + struct.pack(">II", 124, 5) + b"".join(codecs) + struct.pack(">QQQ", len(hunks) * HUNK, map_at, meta_at)
@@ -238,6 +238,8 @@ def main(tool):
                 raise AssertionError(f"{why} admitted: {ran.returncode}")
 
         refuse(image(sectors, kinds, track="AUDIO")[0], "audio first track")
+        refuse(image(sectors, kinds, tag=b"CHGD", texts=[f"TRACK:1 TYPE:MODE1_RAW SUBTYPE:NONE FRAMES:{len(sectors)} PAD:0 PREGAP:0 PGTYPE:MODE1 PGSUB:NONE POSTGAP:0"])[0],
+               "GD-ROM")
         refuse(image(sectors, kinds, codecs=(b"cdzs", b"cdzl", b"cdfl", bytes(4)))[0], "Zstandard hunk")
         refuse(b"MComprHD" + good[8:12] + struct.pack(">I", 4) + good[16:], "version 4")
         refuse(good[:104] + b"\1" + good[105:], "parent image")

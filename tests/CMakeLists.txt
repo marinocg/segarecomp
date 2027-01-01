@@ -3139,10 +3139,6 @@ if(_scd_sdl_prefix)
   set_property(TEST s32x_viewer_states_test APPEND PROPERTY ENVIRONMENT "SDL3_PREFIX=${_scd_sdl_prefix}")
 endif()
 
-# CI sharding (see ci_shards.cmake, which also registers its guard test): must come after the LAST add_test and label assignment so
-# every tier test is partitioned.
-include(${CMAKE_CURRENT_SOURCE_DIR}/ci_shards.cmake)
-
 # The SH-4 translation against QEMU's answers (tools/sh4_oracle.py makes both).
 add_executable(sh4_fixture sh4_fixture.cpp)
 target_link_libraries(sh4_fixture PRIVATE segarecomp::codegen_c11_sh4)
@@ -3158,3 +3154,10 @@ endif()
 segarecomp_enable_warnings(sh4_differential_test)
 add_test(NAME sh4_differential_test COMMAND sh4_differential_test)
 set_property(TEST sh4_differential_test APPEND PROPERTY LABELS full fast)
+# An authored GD-ROM image through the tool, compiled and run on the machine.
+add_test(NAME dreamcast_native_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/dreamcast_native_test.py $<TARGET_FILE:dreamcast-aot> ${CMAKE_C_COMPILER})
+set_property(TEST dreamcast_native_test APPEND PROPERTY LABELS full fast)
+
+# CI sharding (see ci_shards.cmake, which also registers its guard test): must come after the LAST add_test and label assignment so
+# every tier test is partitioned.
+include(${CMAKE_CURRENT_SOURCE_DIR}/ci_shards.cmake)

@@ -43,4 +43,4 @@ or recompilation. Add contracts in backlog order: honest ingestion, executable m
 | --- | --- | --- | --- |
 | 8/16-bit | Genesis, Master System, Game Gear | 68000, Z80 | Active |
 | 32-bit | Saturn | dual SH-2 plus auxiliaries | Deferred |
-| 128-bit era | Dreamcast | SH-4 plus ARM7 | Deferred |
+| 128-bit era | Dreamcast | SH-4 plus ARM7 | Experiment (ADR 0427) |

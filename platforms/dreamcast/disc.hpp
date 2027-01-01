@@ -37,7 +37,7 @@ class Disc {
       at += t.frames;
     }
     if (tracks[2].start != kHighDensity) { error = "the high-density area does not start at block 45000"; return; }
-    const Iso9660VolumeResult volume = read_iso9660_volume(reader(), at - kHighDensity);
+    const Iso9660VolumeResult volume = read_iso9660_volume(reader(), at);  // some masters count the size from the start of the disc too
     if (!volume.volume) { error = std::string("the disc's file system: ") + iso9660_error_name(volume.error); return; }
     volume_ = *volume.volume;
     volume_.volume_space += kHighDensity;  // extents count from the start of the disc, the size from that of the volume

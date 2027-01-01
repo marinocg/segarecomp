@@ -91,7 +91,6 @@ static unsigned need_bytes(uint32_t pcw) {
 
 void dc_ta_write(const uint8_t *data, uint32_t bytes) {
   static const uint8_t done[5] = {DC_LIST_OPAQUE, DC_LIST_OPAQUE_MODIFIER, DC_LIST_TRANSLUCENT, DC_LIST_TRANSLUCENT_MODIFIER, DC_LIST_PUNCH_THROUGH};
-  if (!current) return;
   while (bytes) {
     const uint32_t room = 32 - (part_size & 31u), n = bytes < room ? bytes : room;
     memcpy(part + part_size, data, n);
@@ -105,12 +104,15 @@ void dc_ta_write(const uint8_t *data, uint32_t bytes) {
       if (open_list < 0) open_list = (int)(pcw >> 24 & 7u);
       sent_pcw = pcw;
     } else if (kind == 0) {
-      if (open_list >= 0 && open_list < 5) dc_raise_later(done[open_list], 2000);
+      if (open_list < 0) open_list = (int)(pcw >> 24 & 7u);  // an empty list ends as well
+      if (open_list < 5) dc_raise_later(done[open_list], 2000);
       open_list = -1;
     }
-    current->data = grow(current->data, &current->capacity, current->size + part_size + 4, 1);
-    memcpy(current->data + current->size, part, part_size);
-    current->size += part_size;
+    if (current) {
+      current->data = grow(current->data, &current->capacity, current->size + part_size + 4, 1);
+      memcpy(current->data + current->size, part, part_size);
+      current->size += part_size;
+    }
     part_size = 0;
   }
 }

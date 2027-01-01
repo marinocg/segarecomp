@@ -1,7 +1,8 @@
 // The window-less program around generated Dreamcast code.
-//   PROGRAM DISC.chd --instruction-budget N [--fields N] [--pad FIELD:BUTTONS]... [--picture FIELD:FILE.ppm]... [--memory FILE] [--profile FIELD] [--sparse 1]
-// --sparse draws only what a --picture needs. --profile lists where the processor was most from that field on. --memory writes the main memory as it is at the end. BUTTONS: letters of A B X Y S(tart) U D L R, or - for none; held until the next --pad.
+//   PROGRAM DISC.chd --instruction-budget N [--fields N] [--pad FIELD:BUTTONS]... [--picture FIELD:FILE.ppm]... [--memory FILE] [--profile FIELD] [--sparse 1] [--measure FIELD]
+// --measure gives the processor time of the fields from that one on. --sparse draws only what a --picture needs. --profile lists where the processor was most from that field on. --memory writes main and sound memory as it is at the end. BUTTONS: letters of A B X Y S(tart) U D L R, or - for none; held until the next --pad.
 
+#include <algorithm>
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
@@ -53,7 +54,8 @@ void save_picture(const std::string &path) {
 
 int main(int argc, char **argv) {
   if (argc < 4) return fail("usage: PROGRAM DISC.chd --instruction-budget N [--fields N] [--pad FIELD:BUTTONS]... [--picture FIELD:FILE.ppm]...");
-  std::uint64_t budget = 0, fields = ~std::uint64_t{0}, profile_from = ~std::uint64_t{0};
+  std::uint64_t budget = 0, fields = ~std::uint64_t{0}, profile_from = ~std::uint64_t{0}, measure_from = ~std::uint64_t{0};
+  std::vector<double> times;
   std::vector<std::uint32_t> profile;
   bool sparse = false;
   std::string memory;
@@ -68,6 +70,7 @@ int main(int argc, char **argv) {
     else if (option == "--pad") pad[n] = buttons(rest);
     else if (option == "--picture") pictures.emplace(n, rest);
     else if (option == "--profile") profile_from = n;
+    else if (option == "--measure") measure_from = n;
     else if (option == "--sparse") sparse = n != 0;
     else if (option == "--memory") memory = value;
     else return fail("an unknown option: " + option);
@@ -101,14 +104,23 @@ int main(int argc, char **argv) {
       const auto next = pictures.lower_bound(field);
       dc_skip_drawing = next == pictures.end() || next->first > field + 8;
     }
+    const double before = dc_statistics.cpu_seconds;
     stop = dc_run_field();
+    if (field >= measure_from) times.push_back((dc_statistics.cpu_seconds - before) * 1000);
     for (auto [at, end] = pictures.equal_range(field); at != end; ++at) save_picture(at->second);
     if (stop.why != SH4_OK) break;
   }
-  if (!memory.empty()) std::ofstream(memory, std::ios::binary).write(reinterpret_cast<const char *>(sh4_ram), sizeof sh4_ram);
+  if (!memory.empty()) {
+    std::ofstream file(memory, std::ios::binary);
+    file.write(reinterpret_cast<const char *>(sh4_ram), sizeof sh4_ram).write(reinterpret_cast<const char *>(dc_sound_ram), sizeof dc_sound_ram);
+  }
   const dc_counts &n = dc_statistics;
   std::printf("fields %u, cycles %llu, dispatches %llu, renders %u, polygons %u, textures %u, cpu %.3f s, render %.3f s\n", n.fields, static_cast<unsigned long long>(n.cycles),
               static_cast<unsigned long long>(n.dispatches), n.renders, n.polygons, n.textures, n.cpu_seconds, n.render_seconds);
+  if (!times.empty()) {
+    std::sort(times.begin(), times.end());
+    std::printf("processor ms a field: median %.2f, 99%% %.2f, most %.2f\n", times[times.size() / 2], times[times.size() * 99 / 100], times.back());
+  }
   std::multimap<std::uint32_t, std::size_t, std::greater<>> busiest;
   for (std::size_t k = 0; k < profile.size(); ++k) if (profile[k]) busiest.emplace(profile[k], k);
   unsigned shown = 0;

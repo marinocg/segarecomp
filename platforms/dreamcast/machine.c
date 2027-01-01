@@ -185,6 +185,25 @@ static void general_dma(unsigned n) {  // auto request, memory to memory
 
 // --- Registers ---------------------------------------------------------------------------------------------------------------
 
+// Address translation, for the store queues only: programs use it to aim them. Anything else mapped stops when the table is written.
+static struct { uint32_t address, data; } translation[64];
+
+static uint32_t translation_read(uint32_t a) {
+  const unsigned n = a >> 8 & 63u;
+  if (a >> 24 == 0xf6u) return translation[n].address | (translation[n].data & 0x100u) | (translation[n].data << 7 & 0x200u);
+  return a >> 24 == 0xf7u && !(a & 0x800000u) ? translation[n].data : 0;
+}
+static void translation_write(uint32_t a, uint32_t v) {
+  const unsigned n = a >> 8 & 63u;
+  if (a >> 24 == 0xf6u) {
+    if (a & 0x80u) sh4_fail(SH4_DEVICE, a);  // a search by address
+    translation[n].address = v & 0xfffffcffu;
+    translation[n].data = (translation[n].data & ~0x104u) | (v & 0x100u) | (v >> 7 & 4u);
+  } else if (a >> 24 == 0xf7u && !(a & 0x800000u)) translation[n].data = v & 0x1fffffffu;
+  else return;
+  if ((translation[n].data & 0x100u) && translation[n].address >> 26 != 0x38u && (ccn[4] & 1u) && a >> 24 == 0xf7u) sh4_fail(SH4_DEVICE, translation[n].address);
+}
+
 static uint32_t onchip_read(uint32_t a) {
   const uint32_t group = a >> 16 & 0xffu, offset = a & 0xffffu;
   switch (group) {
@@ -320,6 +339,19 @@ static void device_write(uint32_t a, uint32_t v) {
   }
 }
 
+// The sound processor is not there yet. Games wait for the driver they gave it, so for the usual one we give the signs of life they
+// look at: a cleared work area, the word that says it runs, its count of milliseconds, and the word that says it takes commands.
+static void sound_stand_in(void) {
+  uint32_t at;
+  if ((sound_registers[0x2c00 >> 2] & 1u) || memcmp(dc_sound_ram + 0x82, "manatee.drv", 11)) return;
+  if (memcmp(dc_sound_ram + 0xf8, "EXEC", 4))
+    for (uint32_t k = 0x10000; k < 0x18000; k += 4) if (!memcmp(dc_sound_ram + k, "DMPD", 4)) memset(dc_sound_ram + k, 0, 4);
+  memcpy(dc_sound_ram + 0xf8, "EXEC", 4);
+  memcpy(&at, dc_sound_ram + 0xc8, 4);
+  const uint32_t count = (uint32_t)(dc_now() / (DC_CLOCK / 1000));
+  if (at < DC_SOUND_RAM_BYTES - 28) memset(dc_sound_ram + at, 0, 4), memcpy(dc_sound_ram + at + 24, &count, 4);
+}
+
 static uint32_t sound_read(uint32_t offset) {
   if (offset == 0x2814u) return 0;  // a voice's state: not playing
   return sound_registers[offset >> 2];
@@ -330,7 +362,7 @@ uint32_t sh4_bus_read(uint32_t a, unsigned width) {
   uint32_t v = 0;
   if (a >= 0xe0000000u) {
     if (a < 0xe4000000u) return queue[a >> 2 & 15u];
-    return a >= 0xff000000u ? onchip_read(a) : 0;
+    return a >= 0xff000000u ? onchip_read(a) : translation_read(a);
   }
   if ((a & 0xfc000000u) == 0x7c000000u) { memcpy(&v, onchip_ram + (((a >> 13 & 0x1000u) | (a & 0xfffu))), width); return v; }
   const uint32_t p = a & 0x1fffffffu;
@@ -358,7 +390,8 @@ void sh4_bus_write(uint32_t a, uint32_t v, unsigned width) {
   if (a >= 0xe0000000u) {
     if (a < 0xe4000000u) memcpy((uint8_t *)queue + (a & 63u), &v, width);
     else if (a >= 0xff000000u) onchip_write(a, v);
-    return;  // the cache's and translation buffer's arrays: nothing to do
+    else translation_write(a, v);
+    return;  // the cache's arrays: nothing to do
   }
   if ((a & 0xfc000000u) == 0x7c000000u) { memcpy(onchip_ram + (((a >> 13 & 0x1000u) | (a & 0xfffu))), &v, width); return; }
   const uint32_t p = a & 0x1fffffffu;
@@ -377,7 +410,18 @@ void sh4_bus_write(uint32_t a, uint32_t v, unsigned width) {
 
 void sh4_prefetch(uint32_t a) {  // a store queue goes out
   const unsigned half = a >> 5 & 1u;
-  const uint32_t to = (ccn[14 + half] & 0x1cu) << 24 | (a & 0x3ffffe0u);
+  uint32_t to = (ccn[14 + half] & 0x1cu) << 24 | (a & 0x3ffffe0u);
+  if (ccn[4] & 1u) {
+    unsigned n = 0;
+    uint32_t mask = 0;
+    for (; n < 64; ++n) {
+      const uint32_t data = translation[n].data, size = (data >> 6 & 2u) | (data >> 4 & 1u);
+      mask = size == 0 ? 0x3ffu : size == 1 ? 0xfffu : size == 2 ? 0xffffu : 0xfffffu;
+      if ((data & 0x100u) && !((translation[n].address ^ a) & ~mask & 0xfffffc00u)) break;
+    }
+    if (n == 64) sh4_fail(SH4_BUS, a);
+    to = (translation[n].data & 0x1ffffc00u & ~mask) | (a & mask & ~31u);
+  }
   const uint8_t *data = (const uint8_t *)(queue + 8 * half);
   if (to >= 0x10000000u && to < 0x14000000u) accelerator(to, data, 32);
   else dc_copy_in(to, data, 32);
@@ -400,6 +444,7 @@ int dc_start(const uint8_t *image, size_t size, const uint8_t *header, const dc_
     dispatch[at].label = e->label;
   }
   memset(&dc_cpu, 0, sizeof dc_cpu);
+  memset(translation, 0, sizeof translation);
   // As the second stage of the disc's boot code leaves it.
   dc_cpu.pc = sh4_image.base;
   dc_cpu.sr = 0x700000f0u;
@@ -448,6 +493,7 @@ dc_stop dc_run_field(void) {
         line = (line + 1) % DC_LINES;
         slice_end += DC_LINE_CYCLES;
         c->left += (int32_t)DC_LINE_CYCLES;
+        sound_stand_in();
         if (line == (PVR(0xcc) & 0x3ffu)) SB(0x5f6900u) |= 1u << DC_VBLANK_IN, field = 1;
         if (line == (PVR(0xcc) >> 16 & 0x3ffu)) SB(0x5f6900u) |= 1u << DC_VBLANK_OUT;
         if ((PVR(0xc8) >> 12 & 3u) == 0 ? line == (PVR(0xc8) & 0x3ffu) : 0) SB(0x5f6900u) |= 1u << DC_HBLANK;

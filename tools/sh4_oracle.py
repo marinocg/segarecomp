@@ -1,6 +1,6 @@
 """Makes the SH-4 differential test: one authored guest program, and what QEMU's user-mode SH-4 answers to it.
 
-Needs sh4-linux-gnu-gcc and qemu-sh4; the test itself (tests/sh4_differential_test.cmake) does not. Writes
+Needs sh4-linux-gnu-gcc and qemu-sh4; the test itself (tests/sh4_differential_test.c) does not. Writes
 tests/sh4_oracle_program.inc (the program) and tests/sh4_oracle_expected.inc (its output). Left out because QEMU is no
 authority on them: FSCA, FSRRA, FIPR, FTRV (approximations on the chip) and the order of a 64-bit FMOV in memory.
 """
