@@ -39,7 +39,7 @@ Checked check_disc(std::string_view text) {   // ADR 0384: a Saturn disc, by the
   for (const auto &code : parsed.map->code) roots += code.roots.size();
   for (const auto &program : parsed.map->sound) roots += program.roots.size();
   return {parsed.map->disc, e == Evidence::static_proven ? "static-proven" : e == Evidence::runtime_observed ? "runtime-observed" : e == Evidence::decompiler_proposed ? "decompiler-proposed" : "mixed",
-          {}, parsed.map->firmware, roots};
+          {}, parsed.map->firmware, roots, parsed.map->discs};
 }
 
 Checked check_scd_disc(std::string_view text) {   // ADR 0407: a Sega CD disc, by the digest of its data track; the map names ranges of the disc's files
@@ -119,6 +119,7 @@ Records load(const fs::path &dir) {
     r.origin = row.str("origin");
     r.firmware = row.str("firmware");
     r.roots = static_cast<std::uint64_t>(std::max(0LL, row.num("roots")));
+    for (std::string rest = row.str("discs"); hex64(rest.substr(0, 64)); rest = rest.size() > 65 ? rest.substr(65) : std::string()) r.discs.push_back(rest.substr(0, 64));
     r.enabled = row.flag("enabled", true);
     if (!hex64(r.identity)) continue;
     std::string stored;   // a damaged copy counts as not installed, so the next lookup replaces it
@@ -164,6 +165,11 @@ bool save(const fs::path &dir, const Records &records) {
       row.set("evidence", json::Value::make_string(r.evidence));
       row.set("origin", json::Value::make_string(r.origin));
       if (!r.firmware.empty()) row.set("firmware", json::Value::make_string(r.firmware));
+      if (!r.discs.empty()) {
+        std::string all;
+        for (const auto &one : r.discs) all += (all.empty() ? "" : ",") + one;
+        row.set("discs", json::Value::make_string(all));
+      }
       row.set("roots", json::Value::make_int(static_cast<long long>(r.roots)));
     }
     row.set("enabled", json::Value::make_bool(r.enabled));
@@ -344,6 +350,7 @@ std::string install(const fs::path &library, const std::string &platform_id, con
   r.origin = origin;
   r.firmware = checked.firmware;
   r.roots = checked.roots;
+  r.discs = checked.discs;
   r.path = dir / (sha + ".json");
   if (!save(dir, records)) return "The map could not be stored.";
   std::error_code ec;

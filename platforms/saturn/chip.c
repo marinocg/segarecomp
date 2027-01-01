@@ -8,6 +8,18 @@ enum { MAX_SERIAL_TICKS = 384 * 256 * 64 }; // 8 parity 2 stop bits with maximum
 static const unsigned watchdog_period[] = {2, 64, 128, 256, 512, 1024, 4096, 8192};
 static const unsigned refresh_period[] = {0, 4, 16, 64, 256, 1024, 2048, 4096};
 
+// A write of zero clears a flag that was read as one since it was last raised. Another write in
+// between changes nothing: an interrupt may come between a loop's read and its write, and write all
+// the flags back (Mednafen reference, not hardware-qualified).
+static void raise_timer(sat_onchip *r, uint8_t bits) {
+  r->flags |= bits;
+  r->seen &= (uint8_t)~bits;
+}
+static void raise_serial(sat_onchip *r, uint8_t bits) {
+  r->ssr |= bits;
+  r->serial_seen &= (uint8_t)~bits;
+}
+
 void sat_chip_reset(sat_chip *c) {
   c->io = (sat_onchip){.tier = 1,
                        .ocra = 65535,
@@ -174,7 +186,6 @@ static sh2_stop dma_register(sat_chip *c, unsigned off, int write, uint32_t *v) 
   if (off == 0x1b0) {
     if (write) {
       r->dmaor = (*v & 9) | (r->dmaor & 6 & (*v | ~r->dma_seen));
-      r->dma_seen = 0;
     } else {
       *v = r->dmaor;
       r->dma_seen = *v;
@@ -216,7 +227,6 @@ static sh2_stop dma_register(sat_chip *c, unsigned off, int write, uint32_t *v) 
         if ((*v & 0xc00) == 0xc00 && (*v & 0xf200) != 0x5200)
           return SH2_UNSUPPORTED;
         d->control = (*v & 0xfffd) | (d->control & 2 & (*v | ~d->seen));
-        d->seen = 0;
       } else {
         *v = d->control;
         d->seen = *v;
@@ -257,6 +267,7 @@ static sh2_stop transfer(sat_chip *c, uint64_t now) {
   unsigned w = unit ? 4u : 1u << ((d->control >> 10) & 3);
   if ((d->src | d->dst) & (w - 1)) {
     r->dmaor |= 4;
+    r->dma_seen &= ~4u;
     c->cpu.dma_error = 1;
     r->dma_due = 0;
     return SH2_OK;
@@ -317,8 +328,10 @@ static sh2_stop transfer(sat_chip *c, uint64_t now) {
   d->src = advance(d->src, (d->control >> 12) & 3, w);
   d->dst = advance(d->dst, d->control >> 14, w);
   d->count = (d->count - 1) & 0xffffff;
-  if (!d->count)
+  if (!d->count) {
     d->control |= 2;
+    d->seen &= ~2u;
+  }
   d->request = 0;
   r->last = i;
   r->dma_due = now + 1;
@@ -330,12 +343,12 @@ static sh2_stop transfer(sat_chip *c, uint64_t now) {
 // supplies completed receive characters at their external stop-bit edge.
 static void receive(sat_onchip *r, uint8_t byte, uint8_t error) {
   if (r->ssr & 64)
-    r->ssr |= 32;
+    raise_serial(r, 32);
   else if (error)
-    r->ssr |= error;
+    raise_serial(r, error);
   else if (!(r->ssr & 56)) {
     r->rdr = byte;
-    r->ssr |= 64;
+    raise_serial(r, 64);
   }
 }
 sh2_stop sat_receive(sat_chip *c, uint8_t byte, int framing_error) {
@@ -388,7 +401,8 @@ static void serial_start(sat_onchip *r, uint64_t now) {
   if ((r->scr & 32) && !(r->ssr & 128) && !r->transmitting) {
     r->transmitting = 1;
     r->shift = (uint8_t)(r->tdr & (r->smr & 64 ? 127 : 255));
-    r->ssr = (r->ssr | 128) & 0xfbu;
+    raise_serial(r, 128);
+    r->ssr &= 0xfbu;
     r->tx_bits = 0;
     r->serial_due = (r->scr & 2) ? 0 : now + frame_ticks(r);
   }
@@ -402,7 +416,7 @@ static void serial_finish(sat_chip *c, uint64_t now) {
     c->board->serial_tx(c->board->observer, c->id, r->shift);
   serial_start(r, now);
   if (!r->transmitting)
-    r->ssr |= 4;
+    raise_serial(r, 4);
 }
 
 sh2_stop sat_serial_clock(sat_chip *c, unsigned input) {
@@ -451,7 +465,7 @@ static sh2_stop serial(sat_onchip *r, unsigned off, int write, uint32_t *v, uint
     if (!(r->scr & 32)) {
       r->transmitting = 0;
       r->serial_due = 0;
-      r->ssr |= 132;
+      raise_serial(r, 132);
     }
     break;
   case 3:
@@ -459,7 +473,6 @@ static sh2_stop serial(sat_onchip *r, unsigned off, int write, uint32_t *v, uint
     break;
   case 4:
     r->ssr &= (uint8_t)(*v | ~(r->serial_seen & 0xf8u));
-    r->serial_seen = 0;
     serial_start(r, now);
     break;
   default:
@@ -504,7 +517,6 @@ static sh2_stop timer(sat_chip *c, unsigned off, unsigned w, int write, uint32_t
   case 17:
     if (write) {
       r->flags = (r->flags & 0x8e & (*v | ~(uint32_t)r->seen)) | (*v & 1);
-      r->seen = 0;
     } else {
       *v = r->flags;
       r->seen = r->flags;
@@ -556,7 +568,6 @@ static sh2_stop watchdog(sat_onchip *r, unsigned off, unsigned w, int write, uin
         r->wtcnt = (uint8_t)*v;
       if (key == 0xa5) {
         r->wtcsr = 0x18 | (*v & 0x67) | (r->wtcsr & 128 & (*v | ~(uint32_t)r->wt_seen));
-        r->wt_seen = 0;
         r->watchdog_due = (r->wtcsr & 32) ? now + watchdog_period[r->wtcsr & 7] : 0;
         if (!r->watchdog_due)
           r->wtcnt = 0;
@@ -641,7 +652,10 @@ static sh2_stop bsc(sat_onchip *r, unsigned off, unsigned w, int write, uint32_t
 
 static sh2_stop ubc(sat_onchip *r, unsigned off, unsigned w, int write, uint32_t *v) {
   uint32_t *reg;
-  switch (off) {
+  // The address, mask and data registers are also written by halves: the firmware clears them so on
+  // a soft reset (SH7604 hardware manual, access sizes 16 and 32 bits).
+  const unsigned half = w == 2 && (off & 2);
+  switch (off - (half ? 2 : 0)) {
   case 0x140:
     reg = &r->bara;
     break;
@@ -662,14 +676,14 @@ static sh2_stop ubc(sat_onchip *r, unsigned off, unsigned w, int write, uint32_t
     break;
   case 0x148:
   case 0x168:
-    if (w != 2)
+    if (w != 2 || half)
       return SH2_BUS_ERROR;
     reg = off == 0x148 ? &r->bbr : &r->bbrb;
     if (write && *v && ((*v & 0xfff0) != 0x60 || !(*v & 12)))
       return SH2_UNSUPPORTED;
     break;
   case 0x178:
-    if (w != 2)
+    if (w != 2 || half)
       return SH2_BUS_ERROR;
     if (write) {
       if (*v & ~0x9088u)
@@ -681,7 +695,15 @@ static sh2_stop ubc(sat_onchip *r, unsigned off, unsigned w, int write, uint32_t
   default:
     return SH2_BUS_ERROR;
   }
-  if (w != 4 && off != 0x148 && off != 0x168)
+  if (w == 2 && off != 0x148 && off != 0x168) {
+    const unsigned shift = half ? 0 : 16;
+    if (write)
+      *reg = (*reg & ~(0xffffu << shift)) | (*v & 0xffff) << shift;
+    else
+      *v = *reg >> shift & 0xffff;
+    return SH2_OK;
+  }
+  if (w == 1)
     return SH2_BUS_ERROR;
   if (write)
     *reg = *v & sh2_mask(w);
@@ -844,11 +866,11 @@ void sat_chip_skip(sat_chip *c, uint64_t now) {
 static void timer_count(sat_onchip *r) {
   ++r->frc;
   if (!r->frc)
-    r->flags |= 2;
+    raise_timer(r, 2);
   if (r->frc == r->ocrb)
-    r->flags |= 4;
+    raise_timer(r, 4);
   if (r->frc == r->ocra) {
-    r->flags |= 8;
+    raise_timer(r, 8);
     if (r->flags & 1)
       r->frc = 0;
   }
@@ -876,7 +898,7 @@ sh2_stop sat_chip_edge(sat_chip *c, uint64_t now) {
   }
   if (c->capture && r->configured && c->capture_due <= now) {
     r->capture = r->frc;
-    r->flags |= 128;
+    raise_timer(r, 128);
     c->capture = 0;
   }
   if (r->watchdog_due && r->watchdog_due <= now) {
@@ -888,8 +910,10 @@ sh2_stop sat_chip_edge(sat_chip *c, uint64_t now) {
         r->wtcsr = 0x18;
         if (r->rstcsr & 64)
           c->cpu.reset = (r->rstcsr & 32) ? SH2_MANUAL : SH2_POWER_ON;
-      } else
+      } else {
         r->wtcsr |= 128;
+        r->wt_seen = 0;
+      }
     }
   }
   if (r->rx_due && r->rx_due <= now) {

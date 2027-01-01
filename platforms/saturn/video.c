@@ -135,6 +135,21 @@ uint64_t sat_video_grant(const sat_video *v, uint32_t address, uint64_t now) {
   return v->edge;
 }
 
+// Where window `i` begins and ends on a line, from its registers or its table. An end far beyond
+// the picture means no window there, which titles write as FFFF; such a start is the left edge
+// (Mednafen reference, not hardware-qualified).
+static void window_edges(const sat_video *v, unsigned i, unsigned y, unsigned *left,
+                         unsigned *right) {
+  const unsigned at = 0xc0 + i * 8, ctl = 0xd8 + i * 4;
+  const unsigned listed = reg(v, ctl) >> 15;
+  const unsigned line = listed ? table(v, ctl) + y * 4 : 0;
+  *left = (listed ? vr(v, line) : reg(v, at)) & 0x3ff;
+  *right = (listed ? vr(v, line + 2) : reg(v, at + 4)) & 0x3ff;
+  if (*left >= 0x380)
+    *left = 0;
+  if (*right >= 0x380)
+    *left = 2, *right = 0;
+}
 // A window hides what it covers, or selects rotation parameter B as layer 6.
 // With two windows, OR hides where either applies and AND where both do
 // (Mednafen reference, not hardware-qualified).
@@ -148,12 +163,8 @@ static int visible(const sat_video *v, unsigned layer, unsigned x, unsigned y, i
     int inside = sprite;
     if (i < 2) {
       unsigned off = 0xc0 + i * 8, shift = v->width > 352 ? 0 : 1;
-      unsigned l = reg(v, off), r = reg(v, off + 4);
-      if (reg(v, 0xd8 + i * 4) & 32768) {
-        unsigned line = table(v, 0xd8 + i * 4) + y * 4;
-        l = vr(v, line);
-        r = vr(v, line + 2);
-      }
+      unsigned l, r;
+      window_edges(v, i, y, &l, &r);
       inside =
           x >= (l >> shift) && x <= (r >> shift) && y >= reg(v, off + 2) && y <= reg(v, off + 6);
     }
@@ -657,12 +668,8 @@ static window_line window_of(const sat_video *v, unsigned layer, unsigned y) {
   w.always = !(w.control & 0x2a);
   for (unsigned i = 0; i < 2 && !w.always; ++i) {
     unsigned off = 0xc0 + i * 8, shift = v->width > 352 ? 0 : 1;
-    unsigned l = reg(v, off), r = reg(v, off + 4);
-    if (reg(v, 0xd8 + i * 4) & 32768) {
-      unsigned line = table(v, 0xd8 + i * 4) + y * 4;
-      l = vr(v, line);
-      r = vr(v, line + 2);
-    }
+    unsigned l, r;
+    window_edges(v, i, y, &l, &r);
     w.left[i] = l >> shift;
     w.right[i] = r >> shift;
     w.row[i] = y >= reg(v, off + 2) && y <= reg(v, off + 6);

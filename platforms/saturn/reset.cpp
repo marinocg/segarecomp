@@ -1,7 +1,7 @@
 #include "backup.hpp"
+#include "discs.hpp"
 #include "found_file.hpp"
 #include "segarecomp/sha256.hpp"
-#include "tracks.hpp"
 #ifdef SATURN_MOD
 #include "mod/mods.hpp"
 #endif
@@ -66,9 +66,9 @@ static bool read_inputs(const std::string &path, std::vector<int> &schedule) {
 }
 
 // A local screenshot of the completed field as binary PPM (private output).
-static bool write_shot(const std::string &prefix, const sat_video &v) {
+static bool write_shot(const std::string &prefix, const sat_video &v, unsigned number) {
   char name[32];
-  snprintf(name, sizeof name, "-%06u.ppm", v.frames);
+  snprintf(name, sizeof name, "-%06u.ppm", number);
   std::ofstream out(prefix + name, std::ios::binary);
   const unsigned w = v.width ? v.width : unsigned{SAT_WIDTH},
                  h = v.output_height ? v.output_height : unsigned{SAT_HEIGHT};
@@ -158,7 +158,7 @@ int main(int argc, char **argv) {
     return 0;
   }
   bool clock_set = false, va2 = false, defer_irq = false, reference = false, lockstep = false;
-  unsigned region = 0, fields = 0;
+  unsigned region = 0, fields = 0, disc = 0;
   std::string_view derive;
   std::string inputs, shots, backup, wave, state_in, state_out, found;
   unsigned state_at = 0;
@@ -210,6 +210,13 @@ int main(int argc, char **argv) {
       auto parsed = std::from_chars(flag.data(), end, fields);
       if (parsed.ec != std::errc{} || parsed.ptr != end || !fields)
         return 2;
+    } else if (flag.starts_with("--disc=") && !disc) {
+      // which disc of the game is in the drive at the start
+      flag.remove_prefix(7);
+      const auto *end = flag.data() + flag.size();
+      auto parsed = std::from_chars(flag.data(), end, disc);
+      if (parsed.ec != std::errc{} || parsed.ptr != end || !disc)
+        return 2;
     } else if (flag.starts_with("--region=") && !region) {
       flag.remove_prefix(9);
       const auto *end = flag.data() + flag.size();
@@ -223,21 +230,21 @@ int main(int argc, char **argv) {
   std::vector<int> schedule;
   if (!inputs.empty() && !read_inputs(inputs, schedule))
     return 2;
-  std::vector<uint8_t> sectors;
+  static Discs discs;
+  const auto &sectors = discs.bytes();
   std::filesystem::path track;
   if (sat_disc_digest[0]) {
     if (argc < 3)
       return 2;
     track = argv[--argc];
-    std::ifstream media(track, std::ios::binary | std::ios::ate);
-    std::streamoff size = media.tellg();
-    if (size <= 0 || size % 2048 || size > SAT_MAX_SECTORS * 2048)
+    discs.open(track);
+    if (!discs.read(1)) {
+      std::cerr << "saturn-reset: disc 1 is missing or another one\n";
       return 2;
-    sectors.resize(static_cast<size_t>(size));
-    if (!media.seekg(0).read(reinterpret_cast<char *>(sectors.data()), size) ||
-        media.peek() != EOF || media.bad() || segarecomp::sha256_hex(sectors) != sat_disc_digest)
-      return 2;
+    }
   }
+  if (disc > std::max(1u, discs.count()))
+    return 2;
 #ifdef SATURN_DISPLAY
   uint64_t budget = UINT64_MAX; // played until the window is closed
 #else
@@ -257,6 +264,25 @@ int main(int argc, char **argv) {
       input.bad() || segarecomp::sha256_hex(rom) != sat_firmware_digest)
     return 2;
   static std::vector<sat_dynamic> dynamic;
+  // Another disc takes the first one's place in memory: its code is kept apart.
+  static std::vector<uint8_t> code;
+  if (discs.count() > 1)
+    for (unsigned pass = 0; pass < 2; ++pass) {
+      size_t size = 0;
+      for (unsigned i = 0; i < sat_dynamic_count; ++i) {
+        const size_t at = sat_dynamic_track[i], length = sat_dynamic_sizes[i];
+        if (sat_dynamic_data[i])
+          continue;
+        if (at > sectors.size() || length > sectors.size() - at)
+          return 2;
+        if (pass)
+          std::copy_n(sectors.begin() + static_cast<std::ptrdiff_t>(at), length,
+                      code.begin() + static_cast<std::ptrdiff_t>(size));
+        size += length;
+      }
+      code.resize(size);
+    }
+  size_t taken = 0;
   for (unsigned i = 0; i < sat_dynamic_count; ++i) {
     // A disc file's bytes are read from the verified disc; the program carries only its code.
     const uint8_t *data = sat_dynamic_data[i];
@@ -265,6 +291,8 @@ int main(int argc, char **argv) {
           sat_dynamic_sizes[i] > sectors.size() - sat_dynamic_track[i])
         return 2;
       data = sectors.data() + sat_dynamic_track[i];
+      if (!code.empty())
+        data = code.data() + taken, taken += sat_dynamic_sizes[i];
     }
     dynamic.push_back({sat_dynamic_ids[i], sat_dynamic_sizes[i], data});
   }
@@ -322,22 +350,14 @@ int main(int argc, char **argv) {
   board.smpc.time_set = clock_set;
   board.smpc.region = static_cast<uint8_t>(region ? region : sat_profile[0]);
   static sat_cd cd;
-  sat_cd_power(&cd);
-  if (!sectors.empty()) {
-    cd.disc = sectors.data();
-    cd.sectors = sectors.size() / 2048;
-    cd.fad = 150;
-    cd.report_period = SAT_HZ / 75;
-    cd.report_due = cd.report_period;
-    cd.reply_pending = 1;
+  if (disc > 1 && !discs.read(disc)) {
+    std::cerr << "saturn-reset: disc " << disc << " is missing or another one\n";
+    return 2;
   }
-  static AudioTracks audio;
-  if (!sectors.empty() &&
-      !audio.attach(std::filesystem::path(track).replace_extension(".audio"), cd)) {
+  if (!discs.put(cd)) {
     std::cerr << "saturn-reset: the audio tracks beside the data track are damaged\n";
     return 2;
   }
-  cd.latency = 16;
   board.cd = &cd;
   board.rom = rom.data();
   board.firmware_image = 1;
@@ -379,6 +399,8 @@ int main(int argc, char **argv) {
 #ifdef SATURN_MOD
     text += std::string("/mod ") + sat_mod_identity;
 #endif
+    for (const char *const *one = sat_more_discs; *one; ++one)
+      text += std::string("/disc ") + *one;
     const std::string hex = segarecomp::sha256_hex(std::vector<uint8_t>(text.begin(), text.end()));
     for (unsigned i = 0; i < 32; ++i)
       std::from_chars(hex.data() + 2 * i, hex.data() + 2 * i + 2, program[i], 16);
@@ -388,15 +410,32 @@ int main(int argc, char **argv) {
   uint8_t *cold = nullptr;
   uint32_t cold_size = 0;
 #ifdef SATURN_DISPLAY
-  if (const char *why = sat_state_save(&board, program.data(), 0, 0, nullptr, &cold, &cold_size)) {
-    std::cerr << "saturn-reset: " << why << "\n";
+  const bool again = true;
+#else
+  const bool again = discs.count() > 1;
+#endif
+  const char *cannot =
+      again ? sat_state_save(&board, program.data(), 0, 0, nullptr, &cold, &cold_size) : nullptr;
+  if (cannot) {
+    std::cerr << "saturn-reset: " << cannot << "\n";
     return 1;
   }
+  [[maybe_unused]] const auto restart = [&] {
+    std::vector<uint8_t> kept(std::begin(board.backup), std::end(board.backup));
+    const auto smpc = board.smpc;
+    const char *why = sat_state_load(&board, program.data(), cold, cold_size, 1);
+    std::copy(kept.begin(), kept.end(), board.backup);
+    std::copy(std::begin(smpc.settings), std::end(smpc.settings), board.smpc.settings);
+#ifdef SATURN_MOD
+    sat_mod_reset();
 #endif
+    return why;
+  };
 #ifdef SATURN_MOD
   Mods mods;
   if (!mods.start(board, track))
     return 2;
+  sat_mod_discs(discs.number(), discs.count());
 #ifndef SATURN_DISPLAY
   Recorder recorder; // a list the mod may read
   recorder.wanted = sat_mod_draws();
@@ -406,7 +445,7 @@ int main(int argc, char **argv) {
   if (!state_in.empty()) {
     std::ifstream in(state_in, std::ios::binary);
     const std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(in), {}};
-    if (const char *why = load_state(board, program, bytes.data(), bytes.size(), true)) {
+    if (const char *why = load_state(board, discs, program, bytes.data(), bytes.size(), true)) {
       std::cerr << "saturn-reset: the state was refused: " << why << "\n";
       return 2;
     }
@@ -429,14 +468,15 @@ int main(int argc, char **argv) {
 #endif
 #ifdef SATURN_DISPLAY
   States states;
-  states.start(board, program, painter, display, backup, !schedule.empty());
+  states.start(board, discs, program, painter, display, backup, !schedule.empty());
 #endif
   sh2_stop status = SH2_BUDGET;
   unsigned field = ~0u;
+  unsigned earlier = 0; // the fields played before the disc was last changed
   while (budget) {
     if (video.frames != field) {
       field = video.frames;
-      if (fields && field >= fields)
+      if (fields && earlier + field >= fields)
         break;
 #ifdef SATURN_DISPLAY
       const bool shown = display.present(painter.last(), &painter);
@@ -447,15 +487,8 @@ int main(int argc, char **argv) {
       if (!shown || !display.poll(board, !schedule.empty()))
         break;
       if (display.reset()) {
-        std::vector<uint8_t> kept(std::begin(board.backup), std::end(board.backup));
-        const auto smpc = board.smpc;
-        sat_state_load(&board, program.data(), cold, cold_size, 1);
-        std::copy(kept.begin(), kept.end(), board.backup);
-        std::copy(std::begin(smpc.settings), std::end(smpc.settings), board.smpc.settings);
+        restart();
         display.jumped();
-#ifdef SATURN_MOD
-        sat_mod_reset();
-#endif
       }
       if (board.now != here) { // restored or reset: another field starts here
         field = video.frames;
@@ -468,10 +501,10 @@ int main(int argc, char **argv) {
       display.pace(board.now - begun);
       begun = board.now;
 #endif
-      if (!state_out.empty() && field == state_at) {
+      if (!state_out.empty() && earlier + field == state_at) {
         uint8_t *data = nullptr;
         uint32_t size = 0;
-        const char *why = save_state(board, program, 0, 0, nullptr, &data, &size);
+        const char *why = save_state(board, discs, program, 0, 0, nullptr, &data, &size);
         if (!why && !std::ofstream(state_out, std::ios::binary)
                          .write(reinterpret_cast<const char *>(data), size))
           why = "the file cannot be written";
@@ -485,7 +518,7 @@ int main(int argc, char **argv) {
         heard.insert(heard.end(), synth.out[0], synth.out[0] + 2 * synth.count);
       synth.count = 0;
       if (!schedule.empty()) {
-        int bits = schedule[std::min<size_t>(field, schedule.size() - 1)];
+        int bits = schedule[std::min<size_t>(size_t{earlier} + field, schedule.size() - 1)];
         sat_pad(&board, 0, bits >= 0, static_cast<uint16_t>(bits < 0 ? 0 : bits));
       }
 #ifdef SATURN_MOD
@@ -494,8 +527,27 @@ int main(int argc, char **argv) {
 #else
       mods.boundary(field, recorder.wanted ? recorder.shown(video) : nullptr);
 #endif
+      // The mod changes the disc: the console is switched off and on with the other one in it.
+      if (const unsigned next = sat_mod_next_disc()) {
+        const char *why = "the disc is missing or another one";
+        if (!discs.read(next) || !discs.put(cd) || (why = restart())) {
+          std::cerr << "saturn-reset: disc " << next << " cannot be put in: " << why << "\n";
+          return 2;
+        }
+        std::cerr << "saturn-reset: disc " << next << " is in the drive\n";
+        sat_mod_discs(discs.number(), discs.count());
+        mods.jumped();
+        earlier += field;
+        field = video.frames;
+#ifdef SATURN_DISPLAY
+        display.jumped();
+        begun = board.now;
 #endif
-      if (!shots.empty() && field && field % shot_every == 0 && !write_shot(shots, video))
+        continue;
+      }
+#endif
+      if (!shots.empty() && field && (earlier + field) % shot_every == 0 &&
+          !write_shot(shots, video, earlier + field))
         return 2;
     }
     uint64_t slice = std::min<uint64_t>(budget, 4096);
@@ -507,7 +559,7 @@ int main(int argc, char **argv) {
     if (status != SH2_BUDGET)
       break;
   }
-  if (!shots.empty() && !write_shot(shots, video))
+  if (!shots.empty() && !write_shot(shots, video, earlier + video.frames))
     return 2;
   if (!backup.empty() && !save_backup(backup, board))
     return 2;

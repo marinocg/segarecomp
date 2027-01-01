@@ -282,7 +282,7 @@ rc, adapters, _ = cli.run("mod", "inspect", "--json")
 cli.check(rc == 0 and adapters["ok"], "mod inspect --json succeeds")
 by = {a["platform"]: a for a in adapters["adapters"]}
 cli.check(sorted(by) == ["genesis", "master-system", "saturn", "sega-cd"], "all four adapters are registered")
-SATURN = {"host.log", "memory.read.sh2.high_ram", "memory.write.sh2.high_ram", "memory.read.sh2.low_ram", "memory.write.sh2.low_ram", "input.read", "input.intercept", "state.mod", "drawing.read", "drawing.edit"}
+SATURN = {"host.log", "memory.read.sh2.high_ram", "memory.write.sh2.high_ram", "memory.read.sh2.low_ram", "memory.write.sh2.low_ram", "input.read", "input.intercept", "state.mod", "drawing.read", "drawing.edit", "disc.change"}
 cli.check(by["saturn"]["source_identity_kind"] == "disc-image" and by["saturn"]["sdk_header"] == "segarecomp_mod_saturn.h" and {k for k, v in by["saturn"]["capabilities"].items() if v != "unsupported"} == SATURN
           and all(by["saturn"]["capabilities"][k] == "experimental" for k in SATURN), "saturn serves exactly the capabilities of ADR 0403")
 cli.check(by["genesis"]["source_identity_kind"] == "cartridge-image" and by["master-system"]["source_identity_kind"] == "cartridge-image" and by["sega-cd"]["source_identity_kind"] == "disc-image", "source-identity kind per platform")

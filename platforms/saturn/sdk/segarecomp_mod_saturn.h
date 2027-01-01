@@ -78,12 +78,24 @@ typedef struct SegaSaturnDrawingApi {
   void *reserved[4]; /* NULL */
 } SegaSaturnDrawingApi;
 
+/* The discs of the game (ADR 0433; ABI minor 10, capability disc.change). */
+typedef struct SegaSaturnDiscApi {
+  uint32_t size;            /* the host's sizeof */
+  uint32_t (*number)(void); /* the disc in the drive, from 1 */
+  uint32_t (*count)(void);  /* how many the program was built with */
+  /* Another disc: after this callback the console is switched off, disc `number` is put in and it is switched on again. Backup RAM and the console's settings stay, and so does what the mod holds;
+   * its `reset` phase runs again. Legal inside frame-begin, post-input and frame-end. */
+  int (*change)(uint32_t number);
+  void *reserved[4]; /* NULL */
+} SegaSaturnDiscApi;
+
 typedef struct SegaSaturnFeatures {
   uint32_t size;                    /* the host's sizeof */
   uint8_t disc_identity[32];        /* SHA-256 of the data track, read only */
   uint32_t picture_width, picture_height; /* of the field that ended, dots */
   const SegaSaturnDrawingApi *drawing;    /* non-NULL exactly when drawing.read was granted; its edits need drawing.edit */
-  void *reserved[8];                      /* NULL */
+  const SegaSaturnDiscApi *disc;          /* non-NULL exactly when disc.change was granted (ABI minor 10; NULL before) */
+  void *reserved[7];                      /* NULL */
 } SegaSaturnFeatures;
 
 #endif /* SEGARECOMP_MOD_SATURN_H */

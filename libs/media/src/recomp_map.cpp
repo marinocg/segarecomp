@@ -48,9 +48,18 @@ Map read(const Value &doc) {
   if (map.platform != "saturn") fail("unsupported platform");
 
   const Value &identity = member(doc, "identity", Kind::object);
-  closed(identity, {"disc", "firmware"}, "\"identity\"");
+  closed(identity, {"disc", "discs", "firmware"}, "\"identity\"");
   map.disc = digest(identity, "disc");
   map.firmware = digest(identity, "firmware");
+  if (const Value *discs = identity.find("discs")) {
+    if (discs->kind != Kind::array || discs->items.empty() || discs->items.size() >= kMaxDiscs) fail("\"discs\" is an array of one to seven further discs");
+    for (const Value &item : discs->items) {
+      closed(item, {"sha256"}, "a further disc");
+      std::string one = digest(item, "sha256");
+      if (one == map.disc || std::find(map.discs.begin(), map.discs.end(), one) != map.discs.end()) fail("a disc is listed twice");
+      map.discs.push_back(std::move(one));
+    }
+  }
 
   const Provenance made = provenance(doc);
   map.tool = made.tool;
@@ -64,9 +73,10 @@ Map read(const Value &doc) {
   const Value &sources = member(doc, "sources", Kind::array);
   if (sources.items.size() > kMaxSources) fail("too many sources");
   std::map<std::string, std::uint32_t> sizes;
-  bool system_area = false, firmware = false;
+  std::vector<bool> system_area(map.discs.size() + 1);
+  bool firmware = false;
   for (const Value &item : sources.items) {
-    closed(item, {"id", "kind", "path", "size", "sha256"}, "a source");
+    closed(item, {"id", "kind", "path", "size", "sha256", "disc"}, "a source");
     Source s;
     s.id = text(item, "id");
     if (!id_token(s.id)) fail("a source id is not a short lowercase token");
@@ -74,6 +84,11 @@ Map read(const Value &doc) {
     s.size = hex(item, "size", "a source");
     s.sha256 = digest(item, "sha256");
     if (s.size == 0 || s.size > kMaxSourceBytes) fail("source \"" + s.id + "\" has an unsupported size");
+    if (item.find("disc") != nullptr) {
+      const double number = static_cast<double>(member(item, "disc", Kind::number).number);
+      s.disc = number >= 2 && number <= static_cast<double>(map.discs.size() + 1) ? static_cast<std::uint32_t>(number) : 0U;
+      if (!s.disc || static_cast<double>(s.disc) != number || kind == "firmware") fail("source \"" + s.id + "\" is of no further disc of the game");
+    }
     if (kind == "iso-file") {
       s.kind = SourceKind::iso_file;
       s.path = text(item, "path");
@@ -81,9 +96,9 @@ Map read(const Value &doc) {
     } else {
       if (item.find("path") != nullptr) fail("source \"" + s.id + "\" has a path but is not an ISO file");
       if (kind == "system-area") {
-        if (system_area || s.size > 16U * kIso9660BlockBytes) fail("an invalid or repeated system-area source");
+        if (system_area[s.disc - 1] || s.size > 16U * kIso9660BlockBytes) fail("an invalid or repeated system-area source");
         s.kind = SourceKind::system_area;
-        system_area = true;
+        system_area[s.disc - 1] = true;
       } else if (kind == "firmware") {
         if (firmware || s.sha256 != map.firmware) fail("a firmware source must be unique and match the identity");
         s.kind = SourceKind::firmware;
@@ -378,43 +393,52 @@ ResolveResult resolve(const Map &map, const Media &media) {
   if (sha256_hex(media.track) != map.disc) return refuse("the disc is not the one this map describes");
   if (sha256_hex(media.firmware) != map.firmware) return refuse("the firmware is not the one this map describes");
 
-  const auto blocks = static_cast<std::uint32_t>(media.track.size() / kIso9660BlockBytes);
-  Iso9660BlockReader read = [&](std::uint32_t block, std::span<std::uint8_t, kIso9660BlockBytes> out) {
-    if (block >= blocks) return false;
-    std::copy_n(media.track.begin() + static_cast<std::ptrdiff_t>(block) * kIso9660BlockBytes, kIso9660BlockBytes, out.begin());
-    return true;
-  };
-  std::optional<Iso9660Volume> volume;
+  if (media.discs.size() != map.discs.size()) return refuse("the map describes a game of " + std::to_string(map.discs.size() + 1) + " disc(s), and " + std::to_string(media.discs.size() + 1) + " were given");
+  std::vector<std::span<const std::uint8_t>> tracks{media.track};
+  for (std::size_t i = 0; i < map.discs.size(); ++i) {
+    if (media.discs[i].empty() || media.discs[i].size() % kIso9660BlockBytes || sha256_hex(media.discs[i]) != map.discs[i]) return refuse("disc " + std::to_string(i + 2) + " is not the one this map describes");
+    tracks.push_back(media.discs[i]);
+  }
+
+  std::map<std::uint32_t, Iso9660Volume> volumes;   // by disc
   std::map<std::string, std::vector<std::uint8_t>> bytes;
   std::map<std::string, std::uint64_t> in_track;
   for (const Source &source : map.sources) {
     std::vector<std::uint8_t> data;
+    const auto track = tracks[source.disc - 1];
+    auto volume = volumes.find(source.disc);
+    const auto blocks = static_cast<std::uint32_t>(track.size() / kIso9660BlockBytes);
+    const Iso9660BlockReader read = [&](std::uint32_t block, std::span<std::uint8_t, kIso9660BlockBytes> out) {
+      if (block >= blocks) return false;
+      std::copy_n(track.begin() + static_cast<std::ptrdiff_t>(block) * kIso9660BlockBytes, kIso9660BlockBytes, out.begin());
+      return true;
+    };
     switch (source.kind) {
       case SourceKind::firmware:
         data.assign(media.firmware.begin(), media.firmware.end());
         break;
       case SourceKind::system_area:
-        if (source.size > media.track.size()) return refuse("the system area is larger than the disc");
-        data.assign(media.track.begin(), media.track.begin() + source.size);
-        in_track[source.id] = 0;
+        if (source.size > track.size()) return refuse("the system area is larger than the disc");
+        data.assign(track.begin(), track.begin() + source.size);
+        if (source.disc == 1) in_track[source.id] = 0;
         break;
       case SourceKind::iso_file: {
-        if (!volume) {
+        if (volume == volumes.end()) {
           // Mixed-mode pressings may count the audio tracks in the volume; every block the
           // lookup reads, and every file extent below, must still lie inside the data track.
           auto found = read_iso9660_volume(read, kMaxVolumeBlocks);
           if (!found.volume) return refuse("the disc has no readable ISO 9660 volume");
-          volume = found.volume;
-          volume->list_interleaved = true;
+          volume = volumes.emplace(source.disc, *found.volume).first;
+          volume->second.list_interleaved = true;
         }
-        auto extent = lookup_iso9660_file(read, *volume, source.path);
+        auto extent = lookup_iso9660_file(read, volume->second, source.path);
         if (!extent.extent) return refuse("the disc has no file " + source.path);
         auto [block, size] = *extent.extent;
         if (size != source.size || block >= blocks || (size + 2047ULL) / 2048 > blocks - block)
           return refuse("file " + source.path + " has another size or lies outside the track");
-        auto first = media.track.begin() + static_cast<std::ptrdiff_t>(block) * kIso9660BlockBytes;
+        auto first = track.begin() + static_cast<std::ptrdiff_t>(block) * kIso9660BlockBytes;
         data.assign(first, first + size);
-        in_track[source.id] = std::uint64_t{block} * kIso9660BlockBytes;
+        if (source.disc == 1) in_track[source.id] = std::uint64_t{block} * kIso9660BlockBytes;
         break;
       }
     }

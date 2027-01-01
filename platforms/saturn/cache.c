@@ -95,10 +95,14 @@ sh2_stop sat_array(sat_chip *c, uint32_t a, unsigned w, int write, uint32_t *v) 
       cache->ccr = *v & 0xcf;
     } else
       *v = cache->ccr;
-  } else if (a >> 29 == 2 && write && w == 4) {
+  } else if (a >> 29 == 2) {
+    // Any access drops the line. A load finds nothing there, and the bus floats (Mednafen
+    // reference, not hardware-qualified): a title reads past the end of a table of pointers.
     for (unsigned i = 0; i < 4; i++)
       if ((cache->tags[i][set] & ~4u) == (a & 0x1ffffc00u))
         cache->tags[i][set] &= ~4u;
+    if (!write)
+      *v = sh2_mask(w);
   } else if (a >> 29 == 3 && w == 4) {
     uint32_t *tag = &cache->tags[cache->ccr >> 6][set];
     if (write) {

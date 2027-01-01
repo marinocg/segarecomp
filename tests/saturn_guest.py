@@ -738,9 +738,10 @@ def wide_edges(aot, out, cc, cxx, root, board, flags, objects, firmware, documen
     import json
     h = lambda b: sha256(bytes(b)).hexdigest()
     # R4 is the edge, R5 and R7 places: @R6 = (R4 > R5) | (R4 > R7) << 1 | (R4 == 176) << 2.
-    # Then @(4,R6) = (32 + 3) + R7 where the constant is added, @(8,R6) = R4 + R5 (ADR 0404).
+    # Then @(4,R6) = (32 + 3) + R7 where the constant is added, @(8,R6) = R4 + R5 (ADR 0404)
+    # and @(12,R6) = R4 - R5, an edge kept from a centre (ADR 0433).
     program = bytes.fromhex("3457" "0129" "3477" "0229" "322c" "212b" "6043" "88b0" "0229" "4208" "212b" "2612"
-                            "e320" "7303" "337c" "1631" "6343" "335c" "1632" "000b" "0009")
+                            "e320" "7303" "337c" "1631" "6343" "335c" "1632" "6343" "3358" "1633" "000b" "0009")
     media = bytearray(track)
     media[0x400:0x480] = program + bytes(range(0x80 - len(program)))
     doc = copy.deepcopy(document)
@@ -759,21 +760,21 @@ def wide_edges(aot, out, cc, cxx, root, board, flags, objects, firmware, documen
     work.mkdir(exist_ok=True)
     exe = out / "wide.exe"
 
-    def make(code, expected=(0, 131, 176)):
+    def make(code, expected=(0, 131, 176, 0xfffffff0)):
         doc["code"] = [code]
         doc["derived"] = [{"id": "edge", "stage": 0, "entry": "0x6003800", "registers": registers, "sr": "0xf0", "gbr": "0x0",
                            "inputs": [{"address": "0x6003800", "source": "ip", "offset": "0x4c0", "length": "0x4"},
                                       {"address": "0x6003000", "source": "ip", "offset": "0x400", "length": "0x80"}],
-                           "output": {"address": "0x6008000", "length": "0xc"}, "budget": "0x100", "sha256": h(words(expected))}]
+                           "output": {"address": "0x6008000", "length": "0x10"}, "budget": "0x100", "sha256": h(words(expected))}]
         path.write_text(json.dumps(doc))
         return subprocess.run([aot, "--map", path, firmware, disc], capture_output=True, timeout=15)
 
     words = lambda v: b"".join(w.to_bytes(4, "big") for w in v)
     plain = {"source": "ip", "roots": ["0x400"]}
     edge = {**plain, "wide": [{"offset": "0x400", "register": "r4", "scale": "+1"}, {"offset": "0x41a", "register": "r3", "scale": "-2", "per": "8"},
-                              {"offset": "0x422", "register": "r5", "scale": "+1"}]}
+                              {"offset": "0x422", "register": "r5", "scale": "+1"}, {"offset": "0x428", "register": "r3", "scale": "+1"}]}
     # 80 + 17 > 96 there, and still 80 at the second comparison. The sum keeps two for each of three started steps of eight; R5 is itself again after its own.
-    for side, expected in ((0, (0, 131, 176)), (16, (0, 127, 192)), (17, (1, 125, 193))):
+    for side, expected in ((0, (0, 131, 176, 0xfffffff0)), (16, (0, 127, 192, 0)), (17, (1, 125, 193, 1))):
         made = make(edge, expected)
         if made.returncode or made.stdout.count(b"extern int32_t sh2_side;") != 1:
             raise AssertionError(f"a screen edge was refused: {made.stderr}")
@@ -791,7 +792,7 @@ def wide_edges(aot, out, cc, cxx, root, board, flags, objects, firmware, documen
     good = edge["wide"][0]
     for bad, why in (({"offset": "0x401"}, "an odd offset"), ({"offset": "0x402"}, "an instruction that compares nothing"), ({"register": "r6"}, "a register the comparison does not read"),
                      ({"register": "r16"}, "a register that is none"), ({"register": "4"}, "a bare number"), ({"scale": "1"}, "a scale without sign"), ({"scale": "+0"}, "a scale of nothing"),
-                     ({"scale": "+1048577"}, "a scale out of range"), ({"scale": "+01"}, "a scale with a leading zero"), ({"offset": "0x42c"}, "data"), ({"per": "1"}, "a step of one dot"),
+                     ({"scale": "+1048577"}, "a scale out of range"), ({"scale": "+01"}, "a scale with a leading zero"), ({"offset": "0x434"}, "data"), ({"per": "1"}, "a step of one dot"),
                      ({"per": "257"}, "a step out of range"), ({"per": "08"}, "a step with a leading zero")):
         if make({**plain, "wide": [{**good, **bad}]}).returncode != 2:
             raise AssertionError(f"{why} was admitted as a screen edge")
@@ -911,6 +912,7 @@ def product_build(cli, out, cc, cxx, root, firmware, disc, expected):
         arguments[arguments.index("--disc") + 1], arguments[arguments.index("--output") + 1] = str(iso), str(work)
         return subprocess.run(arguments, capture_output=True, text=True, timeout=600)
     mods(cli, out, root, firmware, disc, with_mod)
+    disc_set(cli, out, root, firmware, disc, path, with_mod)
 
 
 def without_map(cli, out, cc, cxx, root, firmware, disc, expected):
@@ -1040,6 +1042,92 @@ def mods(cli, out, root, firmware, disc, build):
             raise AssertionError(f"{kind}: damaged images were accepted")
     if seen[0] != seen[1]:
         raise AssertionError(f"the same mod in Luau and C11 ends differently: {seen}")
+
+
+def disc_set(cli, out, root, firmware, disc, map_path, build):
+    """One program of a game on two discs: a mod puts the other one in, and a state knows its disc (ADR 0433)."""
+    import json
+    second = bytearray(disc)
+    second[0x38:0x40] = b"CD-2/2  "   # in the system area, which the console copies to its memory
+    other = out / "second.iso"
+    other.write_bytes(second)
+    document = json.loads(map_path.read_text())
+    document["identity"]["discs"] = [{"sha256": sha256(second).hexdigest()}]
+    document["sources"].append({"id": "ip2", "disc": 2, "kind": "system-area", "size": "0x800", "sha256": sha256(second[:2048]).hexdigest()})
+    document.setdefault("code", []).append({"source": "ip2", "roots": ["0x100"]})
+    both = out / "both.map.json"
+
+    def made(doc, *extra):
+        both.write_text(json.dumps(doc))
+        return build(out / "built-set", ["--map", both, *extra])
+
+    def refused(text, change, *extra):
+        doc = json.loads(json.dumps(document))
+        change(doc)
+        bad = made(doc, *extra)
+        if bad.returncode != 3 or text not in bad.stdout:
+            raise AssertionError(f"expected '{text}': {bad.returncode} {bad.stdout}")
+    refused("needs all of them", lambda d: None)
+    refused("first disc alone", lambda d: (d["identity"].pop("discs"), d["sources"].pop(), d["code"].pop()), "--disc", other)
+    refused("in its order", lambda d: None, "--disc", out / "other.iso")
+    refused("of no further disc", lambda d: d["sources"][-1].update(disc=3), "--disc", other)
+    refused("listed twice", lambda d: d["identity"]["discs"].append(d["identity"]["discs"][0]), "--disc", other)
+
+    project, package = out / "mod-discs", out / "discs.segapatch"
+    (project / "scripts").mkdir(parents=True)
+    (project / "mod.toml").write_text(f"""[mod]
+id = "discs"
+version = "1.0.0"
+name = "discs"
+license = "CC0-1.0"
+[target]
+platform = "saturn"
+disc_identity = "{sha256(disc).hexdigest()}"
+[bios]
+requirement = "digest"
+sha256s = ["{sha256(firmware.read_bytes()).hexdigest()}"]
+[capabilities]
+required = ["disc.change", "host.log"]
+[[source]]
+kind = "luau-source"
+path = "scripts/main.luau"
+""")
+    (project / "scripts/main.luau").write_text("""function reset()
+    sega.log("disc " .. sega.disc.number() .. " of " .. sega.disc.count())
+end
+function frame_end(frame)
+    if frame == 2 and sega.disc.number() == 1 then
+        sega.disc.change(2)
+    end
+end
+""")
+    packed = json.loads(subprocess.check_output([cli, "mod", "pack", project, "--out", package], timeout=60))
+    built = made(document, "--disc", other, "--mod-package", package, "--mod-identity", packed["package_identity"])
+    work = out / "built-set"
+    if built.returncode or (work / "disc2.track").read_bytes() != second:
+        raise AssertionError(f"two discs: {built.stdout} {(work / 'build.log').read_text()}")
+    program = work / ("program.exe" if os.name == "nt" else "program")
+    run = lambda *extra: subprocess.run([program, firmware, "900000000", work / "disc.track", *extra], text=True, capture_output=True, timeout=60)
+    state = [out / f"set{n}.state" for n in (1, 2)]
+    first = run("--fields=9", f"--save-state=1:{state[0]}")
+    lines = [line for line in first.stderr.splitlines() if "disc" in line]
+    if first.returncode or lines[:3] != ["disc 1 of 2", "saturn-reset: disc 2 is in the drive", "disc 2 of 2"]:
+        raise AssertionError(f"the disc was not changed: {first}")
+    if run("--fields=9", f"--save-state=6:{state[1]}").stdout != first.stdout:
+        raise AssertionError("another end with the same discs")
+    # The second disc's own header is in the guest's memory, as after a start with that disc.
+    started = run("--fields=6", "--disc=2")
+    memory = lambda text: text[text.index("high="):text.index("high=") + 69]
+    if started.returncode or "disc 2 of 2" not in started.stderr or memory(started.stdout) != memory(first.stdout):
+        raise AssertionError(f"another memory: {started} {first}")
+    if run("--fields=9", f"--load-state={state[0]}").stdout != first.stdout:
+        raise AssertionError("a state of the first disc ends differently")
+    if memory(run("--fields=6", f"--load-state={state[1]}").stdout) != memory(first.stdout):
+        raise AssertionError("a state of the second disc did not bring it back")
+    (work / "disc2.track").write_bytes(disc)
+    missing = run("--fields=9")
+    if missing.returncode != 2 or "cannot be put in" not in missing.stderr or run("--fields=6", f"--load-state={state[1]}").returncode != 2:
+        raise AssertionError(f"another second disc was accepted: {missing}")
 
 
 def waiting_pair(cached):

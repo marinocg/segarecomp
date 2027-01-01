@@ -1717,6 +1717,7 @@ void BuildJob::run() {
     args = {utf8(layout_.cli), "saturn", "build", "--disc", utf8(rom_.path), "--firmware", utf8(rom_.firmware), rom_.automatic_map ? "--mode" : "--map", rom_.automatic_map ? rom_.aot_policy : utf8(rom_.recomp_map), "--output", utf8(partial),
             "--cc", utf8(layout_.cc), "--cc-arg", "cc", "--cc-arg", "-target", "--cc-arg", zig_target(), "--runtime-dir", utf8(layout_.runtime_root), "--viewer", "1",
             "--cache-dir", utf8(cache_root() / "saturn-objects"), "--sdl3-include", utf8(layout_.sdl_include), "--sdl3-lib", utf8(layout_.sdl_lib)};
+    for (const auto &disc : rom_.more_discs) args.insert(args.end(), {"--disc", utf8(disc)});
     if (rom_.automatic_map && rom_.found_programs) args.insert(args.end(), {"--found", utf8(rom_.found_folder)});
   }
   if (rom_.platform_id == "dreamcast")   // ADR 0432: the disc and the map; no BIOS image

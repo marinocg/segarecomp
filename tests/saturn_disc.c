@@ -373,6 +373,11 @@ static void streaming(sat_cd *cd) {
   // The paused drive reports the end address, one past the last sector.
   request(0, 0, 0, 0);
   assert(get(SAT_CR1) >> 8 == 2 && get(SAT_CR1 + 12) == 150 + ROOM + 4);
+  // Played on from there with nothing changed, it is at the end again and reads nothing twice.
+  cd->hirq = 0;
+  request(0x10ff, 0xffff, 0xffff, 0xffff);
+  assert((cd->hirq & SAT_PEND) && !cd->playing && cd->fad == 150 + ROOM + 4);
+  assert(cd->partitions[0].count == ROOM + 4);
   request(0x5000, 0, 0, 0);
   assert(get(SAT_CR1 + 4) == SAT_DEPTH - ROOM - 4 && get(SAT_CR1 + 12) == SAT_DEPTH);
   request(0x6200, 0, 0, ROOM + 4);

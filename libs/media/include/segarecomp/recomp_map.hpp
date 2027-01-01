@@ -18,6 +18,7 @@ namespace segarecomp::recomp_map {
 
 inline constexpr std::size_t kMaxMapBytes = std::size_t{16} << 20U;   // for callers that read the file; the reader enforces the shared limit
 inline constexpr std::size_t kMaxSources = 4096;
+inline constexpr std::size_t kMaxDiscs = 8;    // of one game
 inline constexpr std::size_t kMaxStages = 8;
 inline constexpr std::size_t kMaxImages = 4096;   // per stage
 inline constexpr std::size_t kMaxSegments = 65536;  // per image
@@ -41,6 +42,7 @@ struct Source {
   std::string path;  // iso_file only: absolute ISO 9660 path as recorded, e.g. "/A.BIN;1"
   std::uint32_t size{};
   std::string sha256;  // of the whole source
+  std::uint32_t disc{1};  // which disc of the game holds it; not for the firmware
 };
 
 enum class SegmentKind { source, zero };
@@ -154,6 +156,7 @@ enum class Evidence { static_proven, runtime_observed, decompiler_proposed, mixe
 struct Map {
   std::string platform;  // "saturn"
   std::string disc;      // SHA-256 of the data track's 2048-byte user blocks
+  std::vector<std::string> discs;  // the same of the game's second and later discs, in order (ADR 0433)
   std::string firmware;  // SHA-256 of the firmware image the stages were produced for
   std::string tool, tool_version;
   bool human_reviewed{};
@@ -181,6 +184,7 @@ struct Media {
   std::span<const std::uint8_t> track;
   std::span<const std::uint8_t> firmware;
   std::vector<std::span<const std::uint8_t>> derived;
+  std::vector<std::span<const std::uint8_t>> discs;  // the data tracks of Map::discs
 };
 
 struct ResolvedDerivation {
@@ -201,7 +205,7 @@ struct ResolvedImage {
 struct ResolveResult {
   std::vector<std::vector<ResolvedImage>> stages;  // parallel to Map::stages
   std::vector<std::vector<std::uint8_t>> code;     // the bytes of each Map::code source, empty while pending
-  std::vector<std::optional<std::uint64_t>> code_track;  // where a code source that is a disc file or the system area lies in the data track
+  std::vector<std::optional<std::uint64_t>> code_track;  // where a code source that is a file or the system area of the first disc lies in its data track
   std::vector<std::vector<std::uint8_t>> sound;    // each Map::sound program as a whole sound RAM image, empty while pending
   std::vector<std::vector<std::uint8_t>> dsp;      // the words of each Map::dsp program, empty while pending
   std::vector<ResolvedDerivation> derived;          // parallel to Map::derived

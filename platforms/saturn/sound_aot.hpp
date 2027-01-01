@@ -132,11 +132,7 @@ inline bool load(int first, int last, char **argv, SoundImage &image) {
   return std::adjacent_find(image.targets.begin(), image.targets.end()) == image.targets.end();
 }
 
-inline constexpr const char *kSoundStart = R"(#include "sound.h"
-#include "segarecomp/cpu/m68k/timing_core.h"
-#include <string.h>
-)";
-// Of a driver compiled whole. The units may stand in one file.
+// The units may stand in one file.
 inline constexpr const char *kSoundHead = R"(#include "sound.h"
 #include "segarecomp/cpu/m68k/timing_core.h"
 #include <string.h>
@@ -184,20 +180,30 @@ inline bool emit(const SoundImage &image, bool multi, std::ostringstream &output
   const auto &targets = image.targets;
   const unsigned entry = image.entry;
   const bool all = image.everything != 0;
-  const char *mismatch =
-      all ? (multi ? "{ if(sat_audio_nop(m,pc)){ *cycles=4; s->pc=pc+2; return SH2_OK; } *other=1; "
-                     "return SH2_CHANGED; }"
-                   : "{ if(sat_audio_nop(m,pc)){ *cycles=4; s->pc=pc+2; return SH2_OK; } return "
-                     "SH2_CHANGED; }")
-      : multi ? "{ *other=1; return SH2_CHANGED; }"
-              : "return SH2_CHANGED;";
+  // One function of thousands of instructions takes a compiler minutes and gigabytes.
+  const bool paged = all || targets.size() > 256;
+  const std::string targeted = all ? "sat_audio_even" : "sat_audio_target" + std::to_string(number);
+  std::string head = kSoundHead;
+  if (paged && !all) {
+    const std::string guard = "SAT_AUDIO_TARGET" + std::to_string(number);
+    head += "#ifndef " + guard + "\n#define " + guard + "\nstatic inline const void *" + targeted +
+            "(uint32_t a){ switch(a) {\n";
+    for (size_t i = 0; i < targets.size(); ++i)
+      head += "case " + std::to_string(targets[i]) + (i % 12 == 11 ? ":\n" : ": ");
+    head += "return \"\"; default: return NULL; } }\n#endif\n";
+  }
+  // A driver blanks out its own calls as it goes. Whatever stood there, this is what it does now.
+  const char *mismatch = multi
+                             ? "{ if(sat_audio_nop(m,pc)){ *cycles=4; s->pc=pc+2; return SH2_OK; } "
+                               "*other=1; return SH2_CHANGED; }"
+                             : "{ if(sat_audio_nop(m,pc)){ *cycles=4; s->pc=pc+2; return SH2_OK; } "
+                               "return SH2_CHANGED; }";
   SoundEmitter emitter;
   std::set<unsigned> seen, pending{entry};
   pending.insert(targets.begin(), targets.end());
   if (all)
     pending.merge(plausible(image));
-  std::map<unsigned, std::string> pages; // of an image compiled whole: one function would take a
-                                         // compiler minutes
+  std::map<unsigned, std::string> pages;
   const char *prologue = R"(  sat_audio *s=&m->audio;
   uint32_t *a=s->a, *d=s->d;
   uint8_t m68k_dbcc_took_branch=0,m68k_scc_true=0;
@@ -208,7 +214,7 @@ inline bool emit(const SoundImage &image, bool multi, std::ostringstream &output
   uint32_t pc=s->pc;
   switch (pc) {
 )";
-  if (!all)
+  if (!paged)
     output << prologue;
   while (!pending.empty()) {
     unsigned pc = *pending.begin();
@@ -217,7 +223,7 @@ inline bool emit(const SoundImage &image, bool multi, std::ostringstream &output
       continue;
     unsigned length = 0;
     std::ostringstream forms, one;
-    std::ostringstream &to = all ? one : output;
+    std::ostringstream &to = paged ? one : output;
     // One compiled form of the instruction at `pc` as `data` now holds it.
     auto form = [&](bool alone) {
       auto decoded = decode_m68k_instruction(
@@ -240,8 +246,8 @@ inline bool emit(const SoundImage &image, bool multi, std::ostringstream &output
       c.program_counter = "pc";
       c.ram_array = "m->sound_ram";
       c.linear_memory_end = static_cast<uint32_t>(data.size());
-      if (all)
-        c.compiled_entry_lookup_symbol = "sat_audio_even";
+      if (paged)
+        c.compiled_entry_lookup_symbol = targeted;
       else
         c.indirect_candidate_targets = targets;
       c.runtime_emitter = &emitter;
@@ -310,16 +316,18 @@ inline bool emit(const SoundImage &image, bool multi, std::ostringstream &output
     to << "case " << pc << ": {\n" << forms.str() << mismatch << " }\n";
     pages[pc >> 9] += one.str();
   }
-  if (all) {
+  if (paged) {
     const std::string name = "sat_audio_page" + std::to_string(number) + "_";
+    bool fresh = units.empty() || !all; // it needs its own targets
     for (const auto &[page, text] : pages) {
-      const std::string head = "sh2_stop " + name + std::to_string(page) +
-                               "(sat_machine *m, unsigned *cycles, int *other)";
-      before << head << ";\n";
-      if (units.empty() || units.back().size() > (size_t{1} << 20))
-        units.push_back(kSoundHead);
-      units.back() += head + ";\n" + head + " {\n  (void)other;\n" + prologue + text +
-                      "default: break; }\n"
+      const std::string page_head = "sh2_stop " + name + std::to_string(page) +
+                                    "(sat_machine *m, unsigned *cycles, int *other)";
+      before << page_head << ";\n";
+      if (fresh || units.back().size() > (size_t{1} << 20))
+        units.push_back(head);
+      fresh = false;
+      units.back() += page_head + ";\n" + page_head + " {\n  (void)other;\n" + prologue + text +
+                      "default: break; }\n" +
                       // A driver blanks out whole instructions: inside one, too.
                       "if(sat_audio_nop(m,pc)){ *cycles=4; s->pc=pc+2; return SH2_OK; }\n" +
                       (multi ? "*other=2; " : "") + "return SH2_MISSING; }\n";
@@ -343,7 +351,7 @@ inline bool program(const std::vector<SoundImage> &images, std::ostream &out,
                     std::vector<std::string> *apart = nullptr) {
   std::ostringstream output;
   std::vector<std::string> units;
-  output << kSoundStart;
+  output << kSoundHead;
   if (images.size() == 1) {
     std::ostringstream body, before;
     body << "sh2_stop sat_audio_step(sat_machine *m, unsigned *cycles) {\n";

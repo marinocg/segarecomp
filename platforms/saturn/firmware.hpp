@@ -516,6 +516,11 @@ inline bool firmware_emit(const std::vector<uint8_t> &rom, std::string_view dige
     edges += image.wide.size();
   out << "const unsigned sat_wide_edges = " << edges << "u;\n";
   out << "const char sat_disc_digest[] = \"" << disc << "\";\n";
+  // The further discs of the game (ADR 0433).
+  out << "const char *const sat_more_discs[] = {";
+  for (size_t k = 0; map && k < map->discs.size(); ++k)
+    out << "\"" << map->discs[k] << "\",";
+  out << "0};\n";
   out << "const char sat_firmware_digest[] = \"" << digest << "\";\n" << text.str();
   // Position-independent images the runtime binds by live bytes (ADR 0385).
   for (const auto &image : dynamic) {
@@ -616,9 +621,10 @@ inline bool firmware(const char *file, std::string_view digest, std::span<char *
 // composed from those inputs and checked against the map before admission.
 inline bool firmware_map(const char *map_file, const char *rom_file, const char *track_file,
                          std::span<char *> derived_files, std::ostream &out, std::ostream &error,
-                         Breadth breadth = Breadth::roots, const FoundCode &found = {}) {
+                         Breadth breadth = Breadth::roots, const FoundCode &found = {},
+                         std::span<const std::string> more_tracks = {}) {
   LoadedMap loaded;
-  if (!load_map(map_file, rom_file, track_file, derived_files, loaded, error))
+  if (!load_map(map_file, rom_file, track_file, derived_files, loaded, error, more_tracks))
     return false;
   // Behind everything the map names, so the rest is generated as without them.
   std::vector<std::vector<uint32_t>> entered(loaded.map.code.size());

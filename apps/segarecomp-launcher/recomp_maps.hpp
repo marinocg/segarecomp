@@ -35,6 +35,7 @@ struct Checked {                       // what a strict parse of a map document 
   std::string identity, evidence, error;   // `error` non-empty: refused
   std::string firmware;                    // SHA-256 of the BIOS image the map is for ("" = a console without one)
   std::size_t roots = 0;
+  std::vector<std::string> discs{};           // the identities of the game's further discs, in order (ADR 0433)
 };
 
 struct Platform {
@@ -50,6 +51,7 @@ struct Installed {
   std::string identity, map_sha256, evidence, origin;   // origin: file | catalog
   std::string firmware;                // see Checked
   std::uint64_t roots = 0;
+  std::vector<std::string> discs;      // see Checked
   bool enabled = true;                 // the player's choice for this game; it outlives the map file
   std::filesystem::path path;          // empty: only the choice is recorded, no map is installed
 };

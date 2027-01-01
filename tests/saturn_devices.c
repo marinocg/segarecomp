@@ -177,7 +177,9 @@ static void dma_zero(void) {
 }
 
 // One RBG0 bitmap line, with rotation parameter B shifted by four pixels.
-static void rotation_line(unsigned mode, unsigned select, unsigned layer, const uint16_t *row) {
+// `listed`: the edges of window 0 come from a table in VRAM, these in its first line.
+static void rotation_list(unsigned mode, unsigned select, unsigned layer, const uint16_t *row,
+                          uint32_t listed) {
   start();
   sat_video_init(&video, 0);
   m.video = &video;
@@ -187,6 +189,10 @@ static void rotation_line(unsigned mode, unsigned select, unsigned layer, const 
                               {0xc8, 2},     {0xcc, 4},    {0xce, 511}};
   for (unsigned i = 0; i < sizeof regs / sizeof *regs; ++i)
     assert(put(SAT_TVMD + regs[i][0], 2, regs[i][1]) == SH2_OK);
+  if (listed) {
+    assert(put(SAT_V2 + 0x18000, 4, listed) == SH2_OK);
+    assert(put(SAT_TVMD + 0xd8, 4, 0x8000c000) == SH2_OK);
+  }
   for (unsigned p = 0; p < 2; ++p) {
     const unsigned one[] = {16, 20, 28, 44, 76, 80};
     for (unsigned i = 0; i < 6; ++i)
@@ -203,6 +209,10 @@ static void rotation_line(unsigned mode, unsigned select, unsigned layer, const 
     assert(shown(&video, 0, x) == row[x]);
 }
 
+static void rotation_line(unsigned mode, unsigned select, unsigned layer, const uint16_t *row) {
+  rotation_list(mode, select, layer, row, 0);
+}
+
 static void rotation_window(void) {
   rotation_line(0, 0, 0, (const uint16_t[]){1, 2, 3, 4});
   rotation_line(1, 0, 0, (const uint16_t[]){5, 6, 7, 8});
@@ -210,6 +220,11 @@ static void rotation_window(void) {
   rotation_line(3, 0, 0, (const uint16_t[]){1, 2, 3, 4});
   rotation_line(3, 2, 0, (const uint16_t[]){5, 6, 3, 4});
   rotation_line(3, 3, 0, (const uint16_t[]){1, 2, 7, 8});
+  // Edges of a line's own: as the registers have them, the whole line, and FFFF for no window.
+  rotation_list(3, 2, 0, (const uint16_t[]){5, 6, 3, 4}, 0x00000002);
+  rotation_list(3, 2, 0, (const uint16_t[]){5, 6, 7, 8}, 0x000002c0);
+  rotation_list(3, 2, 0, (const uint16_t[]){5, 6, 3, 4}, 0xffff0002);
+  rotation_list(3, 2, 0, (const uint16_t[]){1, 2, 3, 4}, 0x0000ffff);
   // Windows over pixels 0-1 and 1-2 hide their union with OR, their overlap with AND.
   rotation_line(0, 0, 0x0a, (const uint16_t[]){0, 0, 0, 4});
   rotation_line(0, 0, 0x8a, (const uint16_t[]){1, 0, 3, 4});
@@ -691,6 +706,12 @@ static void clocks(void) {
   assert(put(0xfffffe14, 2, 2) == SH2_OK);
   assert(sat_timer_pulse(m.chip) == SH2_OK && get(0xfffffe12, 2) == 1);
   assert(sat_timer_pulse(m.chip) == SH2_OK && (get(0xfffffe11, 1) & 8));
+  // An interrupt between a loop's read and its write reads the flags too and writes them back.
+  // The loop still clears the flag it saw, once: raised again, it must be read again.
+  assert(put(0xfffffe11, 1, 0x8e) == SH2_OK && (m.chip[0].io.flags & 8));
+  assert(put(0xfffffe11, 1, 0) == SH2_OK && !(m.chip[0].io.flags & 8));
+  assert(put(0xfffffe12, 2, 1) == SH2_OK && sat_timer_pulse(m.chip) == SH2_OK);
+  assert(put(0xfffffe11, 1, 0) == SH2_OK && (m.chip[0].io.flags & 8));
   assert(!m.chip[0].io.timer_due);
   assert(get(0x24ffffff, 1) == 255);
   assert(put(0x25b00000, 2, 0x0800) == SH2_OK && put(0x05b003e0, 1, 24) == SH2_OK);

@@ -12,6 +12,14 @@ declare sega: {
     -- audio.command.send (frame-begin,post-input,frame-end): Sends the value named "stop" of the declared command mapping "music" (a fault when the mapping declares none).
     stop_music: () -> (),
   },
+  disc: {
+    -- disc.change (frame-begin,post-input,frame-end): Saturn only. After this callback the console is switched off, this disc of the game is put in and it is switched on again. Backup RAM, the console's settings and the script's variables stay, and reset is called again.
+    change: (number: number) -> (),
+    -- disc.change (all): Saturn only. How many discs of the game the program was built with.
+    count: () -> number,
+    -- disc.change (all): Saturn only. Which disc of the game is in the drive, from 1.
+    number: () -> number,
+  },
   drawing: {
     -- drawing.read (render): Saturn only. How many sprites and polygons the picture's drawing list holds, in the order they are drawn; 0 while the game shows the list of the field before again (the edits of that one stay).
     count: () -> number,

@@ -139,6 +139,7 @@ void attach(RomView &view, const fs::path &library) {
   view.recomp_map = map.path;
   view.recomp_map_sha256 = map.map_sha256;
   view.firmware_sha256 = map.firmware;
+  view.disc_digests = map.discs;
   const Firmwares known(library);
   if (map.path.empty()) {
     view.firmware_sha256 = automatic_firmware(disc_areas(view.path, view.sha256), known);

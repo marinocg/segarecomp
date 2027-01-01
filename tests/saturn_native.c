@@ -659,6 +659,32 @@ static void wake_frame(unsigned budget) {
   check_beat(4, top - 4, 0x321, 4, 0);
 }
 
+// A title multiplies with a stray pointer: what a load gives there is what MAC gets.
+static void mac_backup(void) {
+  const uint32_t at = SAT_BACKUP + 8;
+  boot();
+  master->image = 8;
+  master->pc = 0xb010;
+  store(master, SAT_LOW, 2, 3);
+  m.backup[4] = 0x12, m.backup[5] = 5;
+  uint32_t value = 0;
+  assert(sat_bus(master->ctx, at, 2, 0, &value) == SH2_OK && value == 0xff12);
+  master->r[1] = SAT_LOW, master->r[2] = at;
+  master->mach = master->macl = 0;
+  count = 0;
+  m.trace = observe;
+  assert(sh2_run(master, 1) == SH2_BUDGET && count == 2);
+  check_beat(1, at, 0xff12, 2, 0);
+  assert(master->macl == (uint32_t)(3 * (0xff12 - 0x10000)));
+  // Behind it there is nothing.
+  master->pc = 0xb010;
+  master->r[1] = SAT_LOW, master->r[2] = at + 2 * SAT_BACKUP_SIZE;
+  const uint64_t before = m.ignored;
+  const uint32_t sum = master->macl;
+  assert(sh2_run(master, 1) == SH2_BUDGET && m.ignored == before + 1 && master->macl == sum);
+  m.trace = NULL;
+}
+
 static void mac_pairs(void) {
   for (unsigned alias = 0; alias <= 1; ++alias) {
     for (unsigned w = 2; w <= 4; w += 2) {
@@ -795,6 +821,7 @@ static void caches(void) {
     assert((get(s, 0x60000000, 4) & 0x1ffffc04) == (SAT_HIGH | 4));
     store(s, 0x46000000, 4, 0);
     assert(!(get(s, 0x60000000, 4) & 4));
+    assert(get(s, 0x46000001, 1) == 255); // a load there finds nothing, and no fault
     store(s, CCR, 1, 0x19);
     store(s, 0xc0000000u, 4, 42);
     for (unsigned j = 0; j < 5; j++)
@@ -1237,6 +1264,14 @@ static void serial_frames(void) {
 }
 
 static void bus_controls(void) {
+  // The firmware's soft reset clears the break registers by halves.
+  boot();
+  store(master, 0xffffff40, 4, 0x12345678);
+  store(master, 0xffffff42, 2, 0xabcd);
+  assert(get(master, 0xffffff40, 4) == 0x1234abcd && get(master, 0xffffff40, 2) == 0x1234);
+  for (unsigned at = 0; at < 8; at += 2)
+    store(master, 0xffffff40 + at, 2, 0);
+  assert(!get(master, 0xffffff40, 4) && !get(master, 0xffffff44, 4));
   for (unsigned wait = 1; wait <= 2; wait++) {
     boot();
     master->pc = 0x8006; // MOV.L @R4,R0
@@ -1338,6 +1373,7 @@ int main(int argc, char **argv) {
   registers();
   wake_frame(1);
   wake_frame(2);
+  mac_backup();
   mac_pairs();
   synchronous();
   atomic_bytes();

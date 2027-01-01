@@ -17,9 +17,25 @@ fs::path from_u8(const std::string &text) { return fs::path(std::u8string(reinte
 
 bool App::saturn_inputs_ready(const LibraryEntry &entry) {
   const RomView view = view_for(entry);
+  if (view.more_discs.size() < view.disc_digests.size()) {
+    const std::string all = std::to_string(view.disc_digests.size() + 1), missing = std::to_string(view.more_discs.size() + 2);
+    trace("saturn=disc_needed number=" + missing);
+    show_message("Add the other discs", {entry.title() + " is on " + all + " discs, and Segarecomp makes one game of them.", "Disc " + missing + " is not in your library yet. Add it like any game, then install this one."});
+    return false;
+  }
   if (!view.firmware.empty()) return true;
   saturn_ask_firmware(entry.id(), true);
   return false;
+}
+
+void App::saturn_add_discs(RomView &view) const {
+  for (const auto &digest : view.disc_digests) {
+    const auto &all = catalog_.entries();
+    const auto one = std::find_if(all.begin(), all.end(), [&](const LibraryEntry &e) { return e.platform_id == "saturn" && e.sha256 == digest; });
+    const fs::path path = one == all.end() ? fs::path() : usable_rom_path(*one);
+    if (path.empty()) return;
+    view.more_discs.push_back(path);
+  }
 }
 
 void App::saturn_ask_firmware(const std::string &id, bool then_build) {

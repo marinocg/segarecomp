@@ -65,6 +65,18 @@ int drawing(void *ctx, luau::DrawingOp op, const std::int64_t *args, const char 
   return SEGA_MOD_E_RANGE;
 }
 
+int disc(void *ctx, luau::DiscOp op, std::uint32_t number, std::uint32_t *out) {
+  const auto *host = static_cast<const SegaModHost *>(ctx);
+  const auto *f = static_cast<const SegaSaturnFeatures *>(host->platform_features);
+  const SegaSaturnDiscApi *d = f ? f->disc : nullptr;
+  if (!d)
+    return SEGA_MOD_E_CAPABILITY;
+  if (op == luau::DiscOp::change)
+    return d->change(number);
+  *out = op == luau::DiscOp::number ? d->number() : d->count();
+  return SEGA_MOD_OK;
+}
+
 std::unique_ptr<luau::PhaseProvider> open_script() {
   const std::span<const std::uint8_t> stored(
       segarecomp_luau_artifact, static_cast<std::size_t>(segarecomp_luau_artifact_size));
@@ -95,7 +107,8 @@ std::unique_ptr<luau::PhaseProvider> open_script() {
   if (!made)
     std::fprintf(stderr, "MOD_REFUSED {\"class\":\"E_VM_CREATE\"}\n");
   else
-    made->set_service_fill([](luau::HostServices &services) { services.drawing = drawing; });
+    made->set_service_fill(
+        [](luau::HostServices &services) { services.drawing = drawing, services.disc = disc; });
   return made;
 }
 
