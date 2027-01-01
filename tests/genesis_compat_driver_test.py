@@ -141,6 +141,12 @@ def main():
         check(pics["1"] == pics["01"] == pics["001"] == pics["0x01"] and pics["010"] == pics["10"] == pics["0x0A"] and pics["08"] == pics["8"] == pics["0x08"]
               and len({pics["1"], pics["10"], pics["8"]}) == 3,
               "the generated parser agrees: leading-zero decimals equal their decimal value (no octal), 0x masks are hexadecimal")
+        # ADR 0426: X, Y, Z and Mode (masks up to 4095) need the pads named; a three-button echo ROM reads the same picture either way.
+        for mask, code in (("0xF00", 0), ("4095", 0), ("4096", 3)):
+            done = subprocess.run([str(exe), "--instruction-budget", "1000"], capture_output=True, text=True, timeout=60,
+                                  env={"PATH": "/usr/bin:/bin", "SEGARECOMP_CAPTURE_DIR": str(tmp), "SEGARECOMP_CAPTURE_FIRST": "1",
+                                       "SEGARECOMP_CAPTURE_COUNT": "1", "SEGARECOMP_PAD_SCRIPT": "4:1:" + mask, "SEGARECOMP_GENESIS_PADS": "6"})
+            check(("malformed SEGARECOMP_PAD_SCRIPT" in done.stderr) == (code == 3), "with six-button pads mask %s is %s" % (mask, "refused" if code else "accepted"))
         for bad in ("abc", "4:3:1", "4:1:256", "4:1", "5:1:1,4:1:1", "4:1:0x", "4:1:0xG", "4:1:-1", "4:1:1.5", "4:1:0256", "4:1:0x100"):
             done = subprocess.run([str(exe), "--instruction-budget", "1000"], capture_output=True, text=True, timeout=60,
                                   env={"PATH": "/usr/bin:/bin", "SEGARECOMP_CAPTURE_DIR": str(tmp), "SEGARECOMP_CAPTURE_FIRST": "1",

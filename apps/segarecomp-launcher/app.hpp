@@ -97,12 +97,12 @@ struct StatusInfo {
 // The file types a game can be added from: the extensions rom_zip.cpp's rom_extension() recognises, plus ZIP archives (the content is still verified).
 // The single source of the file choosers, the built-in picker and the Add game page text.
 inline const std::vector<std::string> &rom_extensions() {
-  static const std::vector<std::string> list = {"md", "bin", "gen", "smd", "sms", "zip"};
+  static const std::vector<std::string> list = {"md", "bin", "gen", "smd", "sms", "32x", "zip"};
   return list;
 }
 // SEG-150-T005: what Add game accepts: the game files above plus the .cue of a Sega CD disc; ADR 0390: a Saturn disc is a .chd, .cue or .iso; ADR 0404: a mod package.
 inline const std::vector<std::string> &import_extensions() {
-  static const std::vector<std::string> list = {"md", "bin", "gen", "smd", "sms", "zip", "cue", "chd", "iso", "segapatch"};
+  static const std::vector<std::string> list = {"md", "bin", "gen", "smd", "sms", "32x", "zip", "cue", "chd", "iso", "segapatch"};
   return list;
 }
 inline std::string import_extension_pattern(const char *separator, const char *prefix = "") {
@@ -285,7 +285,7 @@ private:
   void remove_cover(LibraryEntry &entry);
   [[nodiscard]] std::string details_primary_label(const LibraryEntry &entry, const StatusInfo &info) const;   // the one primary action of the header in this state (script `expect primary_action=`)
   [[nodiscard]] std::string prepare_label(const LibraryEntry &entry, const StatusInfo &info) const;   // the Details primary action's words (the library's vocabulary)
-  float draw_saturn_inputs(const LibraryEntry &entry, float w);   // ADR 0390: the BIOS and the recompilation map, in place of the cartridge build options
+  float draw_saturn_inputs(const LibraryEntry &entry, float w);   // ADR 0390, 0421: the recompilation map (and a Saturn game's BIOS), in place of the cartridge build options
   float draw_build_config(LibraryEntry &entry, const StatusInfo &info, float w);
   void draw_provenance(LibraryEntry &entry, const StatusInfo &info, float w);
   // SEG-122 (ADR 0266): the Patches / Variants card of a Genesis game's Details page and its actions.
@@ -404,7 +404,7 @@ private:
   ImGuiID left_pending_id_ = 0;                  // nav id when Left was pressed in the page; unchanged next frame means ImGui found nothing to the left
   bool left_pending_ = false;
   // SEG-069-T004: a sheet (modal or picker) returns keyboard/gamepad focus to the control that opened it.
-  struct FocusMemory { ImGuiID id = 0; ImGuiWindow *window = nullptr; ImRect rel; bool armed = false; };
+  struct FocusMemory { ImGuiID id = 0; ImGuiWindow *window = nullptr; ImRect rel; bool armed = false; Page page = Page::library; };
   FocusMemory modal_return_;
   bool modal_return_stale_ = false;  // the sheet was raised in the same breath as a page change: on close focus restarts on the new page's entry
   int page_changed_frame_ = -100;   // the frame of the last page change (a sheet raised in the same breath has no control of the new page to return to)

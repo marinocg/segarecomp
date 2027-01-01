@@ -33,11 +33,16 @@ struct GenesisSdl3Viewer {
   SvVideoSettings plan_video;         /* SEG-139: the geometry-relevant video settings (pixel aspect, exact ratio, legacy width), sampled with the requested mode once per host slice */
   SvWidescreenSupport l2_support;     /* the outcome of the latest frame produced under a request */
   /* SEG-122 automation seam (like the Sega CD viewer's SEGARECOMP_VIEWER_KEY_SCRIPT): SEGARECOMP_VIEWER_PAD_SCRIPT names a file of `<frame> <buttons>` lines (buttons: any of
-   * U D L R A B C S, or `-` for none) that replaces player 1's sampled pad from that guest frame on (the published frame number). Deterministic input for repeatable real-game comparisons; unset in every shipped use. */
-  struct PadLine { uint64_t poll; uint16_t actions; } pad_script[1024];
+   * U D L R A B C S, the six-button pad's x y z and m (Mode), or `-` for none) that replaces player 1's sampled pad from that guest frame on (the published frame number). Deterministic input for repeatable real-game comparisons; unset in every shipped use. */
+  struct PadLine { uint64_t poll; uint16_t actions; uint8_t command; } pad_script[1024];
   size_t pad_count, pad_next;
   uint64_t polls;
   uint64_t host_quit_poll;           /* script letter E; 0 = none */
+  int script_done;                   /* script letter Q was reached */
+  int pads_forced;                   /* ADR 0426: SEGARECOMP_GENESIS_PADS decides, not the settings */
+  GenesisPadChoice forced_pads[2];
+  int game_pad_known;                /* the cartridge header was read */
+  GenesisPadType game_pad;
   GenesisNativeCompatStats compat_stats;   /* SEG-124 */
   unsigned compat_enabled;                 /* SEG-124: the components the verified descriptor enables */
   SvWidescreenSupport l3_support;     /* SEG-121: whether the latest Level 3 request produced sprites (never Available: games may place none beside the picture) */
@@ -55,6 +60,9 @@ struct GenesisSdl3Viewer {
 
 /* the runtime's and the viewer library's bounds must agree (the runtime does not depend on the viewer) */
 typedef char genesis_ext_side_bound_matches_layout[(GENESIS_EXT_MAX_SIDE == (unsigned)SV_EXT_MAX_SIDE) ? 1 : -1];
+
+/* What a pad script line does besides holding buttons (see load_pad_script). */
+enum { SCRIPT_SAVE = 1, SCRIPT_LOAD = 2, SCRIPT_REWIND = 4, SCRIPT_REWIND_CANCEL = 8, SCRIPT_QUIT = 16 };
 
 static uint8_t g_extension_surface[GENESIS_EXT_SURFACE_BYTES];
 static uint8_t g_extension_classes[GENESIS_EXT_MAX_WIDTH * GENESIS_FRAME_MAX_HEIGHT];   /* ADR 0312: the producer's winner class of every extension pixel of the frame being produced (one byte per surface pixel) */
@@ -176,16 +184,16 @@ static int sdl_closed(void *ctx) {
   sv_host_service(v->host, &v->sample);
   const uint64_t clock = v->frame_sequence != NULL ? *v->frame_sequence : v->polls;  /* guest frames: identical input timing in every build */
   while (v->pad_next < v->pad_count && v->pad_script[v->pad_next].poll <= clock) {
+    const unsigned command = v->pad_script[v->pad_next].command;
     v->sample.pad[0] = v->pad_script[v->pad_next].actions;  /* persists until the next line */
     /* SEG-131 automation: a line may press the quick-save (K) / quick-load (M) hotkey once, at this snapshot barrier, exactly as F5 / F8 do */
-    if ((v->sample.pad[0] & 0x4000U) != 0U) (void)sv_host_quick_save(v->host);
-    if ((v->sample.pad[0] & 0x2000U) != 0U) (void)sv_host_quick_load(v->host);
+    if ((command & SCRIPT_SAVE) != 0U) (void)sv_host_quick_save(v->host);
+    if ((command & SCRIPT_LOAD) != 0U) (void)sv_host_quick_load(v->host);
     /* SEG-131 automation: Y = open the rewind surface, go back two moments with Left, confirm with Return; Z = go back three and cancel with Escape. The keys are
      * real queued key events consumed by the real surface loop, so the whole keyboard path is exercised. */
-    if ((v->sample.pad[0] & 0x1000U) != 0U) { push_script_key(SDL_SCANCODE_LEFT); push_script_key(SDL_SCANCODE_LEFT); push_script_key(SDL_SCANCODE_RETURN); (void)sv_host_open_rewind(v->host); }
-    if ((v->sample.pad[0] & 0x0800U) != 0U) { push_script_key(SDL_SCANCODE_LEFT); push_script_key(SDL_SCANCODE_LEFT); push_script_key(SDL_SCANCODE_LEFT); push_script_key(SDL_SCANCODE_ESCAPE); (void)sv_host_open_rewind(v->host); }
-    v->pad_script[v->pad_next].actions = (uint16_t)(v->pad_script[v->pad_next].actions & 0x87FFU);
-    v->sample.pad[0] = (uint16_t)(v->sample.pad[0] & 0x87FFU);
+    if ((command & SCRIPT_REWIND) != 0U) { push_script_key(SDL_SCANCODE_LEFT); push_script_key(SDL_SCANCODE_LEFT); push_script_key(SDL_SCANCODE_RETURN); (void)sv_host_open_rewind(v->host); }
+    if ((command & SCRIPT_REWIND_CANCEL) != 0U) { push_script_key(SDL_SCANCODE_LEFT); push_script_key(SDL_SCANCODE_LEFT); push_script_key(SDL_SCANCODE_LEFT); push_script_key(SDL_SCANCODE_ESCAPE); (void)sv_host_open_rewind(v->host); }
+    if ((command & SCRIPT_QUIT) != 0U) v->script_done = 1;
     v->pad_next += 1U;
   }
   if (v->pad_count != 0U && v->pad_next > 0U) v->sample.pad[0] = v->pad_script[v->pad_next - 1U].actions;
@@ -196,7 +204,7 @@ static int sdl_closed(void *ctx) {
     (void)SDL_PushEvent(&e);
     v->host_quit_poll = 0U;
   }
-  if ((v->sample.pad[0] & 0x8000U) != 0U) { v->sample.pad[0] = (uint16_t)(v->sample.pad[0] & 0x7FFFU); v->sample.quit = 1; }
+  if (v->script_done) v->sample.quit = 1;
   v->polls += 1U;
   if (v->ext_attached) { /* the requested mode is sampled here, between guest slices: a frame is produced wholly under one value */
     const SvVideoSettings *video = &sv_host_settings(v->host)->video;
@@ -225,6 +233,7 @@ static void load_pad_script(GenesisSdl3Viewer *v) {
     unsigned long long poll = 0U;
     char keys[32] = "";
     uint16_t actions = 0U;
+    uint8_t command = 0U;
     if (sscanf(text, "%llu %31s", &poll, keys) != 2) continue;
     for (const char *c = keys; *c != '\0'; ++c) {
       switch (*c) {
@@ -236,33 +245,60 @@ static void load_pad_script(GenesisSdl3Viewer *v) {
         case 'B': actions |= SV_ACTION_BIT(SV_ACT_BUTTON2); break;
         case 'C': actions |= SV_ACTION_BIT(SV_ACT_BUTTON3); break;
         case 'S': actions |= SV_ACTION_BIT(SV_ACT_START); break;
-        case 'Y': actions |= 0x1000U; break;  /* SEG-131: rewind two moments and confirm */
-        case 'Z': actions |= 0x0800U; break;  /* SEG-131: browse three moments back and cancel */
-        case 'K': actions |= 0x4000U; break;  /* SEG-131: quick save (F5) */
-        case 'M': actions |= 0x2000U; break;  /* SEG-131: quick load (F8) */
-        case 'Q': actions |= 0x8000U; break;  /* end the run (the window's close): lets a scripted capture finish without a wall-clock timeout */
+        case 'x': actions |= SV_ACTION_BIT(SV_ACT_BUTTON4); break;  /* ADR 0426: the six-button pad's own buttons, in lower case */
+        case 'y': actions |= SV_ACTION_BIT(SV_ACT_BUTTON5); break;
+        case 'z': actions |= SV_ACTION_BIT(SV_ACT_BUTTON6); break;
+        case 'm': actions |= SV_ACTION_BIT(SV_ACT_MODE); break;
+        case 'Y': command |= SCRIPT_REWIND; break;  /* SEG-131: rewind two moments and confirm */
+        case 'Z': command |= SCRIPT_REWIND_CANCEL; break;  /* SEG-131: browse three moments back and cancel */
+        case 'K': command |= SCRIPT_SAVE; break;  /* SEG-131: quick save (F5) */
+        case 'M': command |= SCRIPT_LOAD; break;  /* SEG-131: quick load (F8) */
+        case 'Q': command |= SCRIPT_QUIT; break;  /* end the run (the window's close): lets a scripted capture finish without a wall-clock timeout */
         case 'E': v->host_quit_poll = (uint64_t)poll; break;  /* the window's close as the host sees it (the path a player's quit takes); 'Q' ends the run without the host */
         default: break;
       }
     }
     v->pad_script[v->pad_count].poll = (uint64_t)poll;
     v->pad_script[v->pad_count].actions = actions;
+    v->pad_script[v->pad_count].command = command;
     v->pad_count += 1U;
   }
   fclose(f);
 }
 
 /* Console mapping of the shared action masks: BUTTON1/2/3 are the Genesis A/B/C buttons. */
-static uint8_t pad_of(uint16_t actions) {
+static uint16_t pad_of(uint16_t actions) {
   GenesisViewerKeys k;
   k.up = (actions & SV_ACTION_BIT(SV_ACT_UP)) != 0; k.down = (actions & SV_ACTION_BIT(SV_ACT_DOWN)) != 0;
   k.left = (actions & SV_ACTION_BIT(SV_ACT_LEFT)) != 0; k.right = (actions & SV_ACTION_BIT(SV_ACT_RIGHT)) != 0;
   k.a = (actions & SV_ACTION_BIT(SV_ACT_BUTTON1)) != 0; k.b = (actions & SV_ACTION_BIT(SV_ACT_BUTTON2)) != 0;
   k.c = (actions & SV_ACTION_BIT(SV_ACT_BUTTON3)) != 0; k.start = (actions & SV_ACTION_BIT(SV_ACT_START)) != 0;
+  k.x = (actions & SV_ACTION_BIT(SV_ACT_BUTTON4)) != 0; k.y = (actions & SV_ACTION_BIT(SV_ACT_BUTTON5)) != 0;
+  k.z = (actions & SV_ACTION_BIT(SV_ACT_BUTTON6)) != 0; k.mode = (actions & SV_ACTION_BIT(SV_ACT_MODE)) != 0;
   return genesis_viewer_pad_from_keys(&k);
 }
-static uint8_t sdl_pad1(void *ctx) { return pad_of(((GenesisSdl3Viewer *)ctx)->sample.pad[0]); }
-static uint8_t sdl_pad2(void *ctx) { return pad_of(((GenesisSdl3Viewer *)ctx)->sample.pad[1]); }
+static uint16_t sdl_pad1(void *ctx) { return pad_of(((GenesisSdl3Viewer *)ctx)->sample.pad[0]); }
+static uint16_t sdl_pad2(void *ctx) { return pad_of(((GenesisSdl3Viewer *)ctx)->sample.pad[1]); }
+
+/* ADR 0426 */
+void genesis_sdl3_viewer_pad_types(GenesisSdl3Viewer *v, GenesisPadType game, GenesisPadType out[2]) {
+  const SvSettings *settings = sv_host_settings(v->host);
+  unsigned port;
+  sv_host_set_auto_pad(v->host, game == GENESIS_PAD_SIX_BUTTON);
+  for (port = 0U; port < 2U; ++port) {
+    const int type = settings->pad_type[port];
+    const GenesisPadChoice choice = v->pads_forced ? v->forced_pads[port] : type == SV_PAD_TYPE_SIX ? GENESIS_PAD_CHOICE_SIX : type == SV_PAD_TYPE_THREE ? GENESIS_PAD_CHOICE_THREE : GENESIS_PAD_CHOICE_AUTO;
+    out[port] = choice == GENESIS_PAD_CHOICE_AUTO ? game : choice == GENESIS_PAD_CHOICE_SIX ? GENESIS_PAD_SIX_BUTTON : GENESIS_PAD_THREE_BUTTON;
+  }
+}
+static void sdl_pad_types(void *ctx, const GenesisRuntime *runtime, GenesisPadType out[2]) {
+  GenesisSdl3Viewer *v = (GenesisSdl3Viewer *)ctx;
+  if (!v->game_pad_known) {
+    v->game_pad_known = 1;
+    v->game_pad = genesis_runtime_game_pad_type(runtime);
+  }
+  genesis_sdl3_viewer_pad_types(v, v->game_pad, out);
+}
 
 /* SEG-055: the artifact carries its own geometry and per-row palettes; the shared presenter fits whatever geometry arrives (a TV does the
  * same for H32 and interlace-mode-2 pictures). The RGB conversion is the one the headless PPM exporter uses
@@ -758,6 +794,10 @@ GenesisSdl3Viewer *genesis_sdl3_viewer_open_platform(const char *title, int scal
 #ifdef SEGARECOMP_MOD_VIEWER
   cfg.want_canvas = segarecomp_mod_has_canvas();   /* ADR 0419 */
 #endif
+  {
+    const char *pads = SDL_getenv("SEGARECOMP_GENESIS_PADS");
+    v->pads_forced = pads != NULL && genesis_pad_choice_parse(pads, v->forced_pads) == 0;
+  }
   load_pad_script(v);
   v->host = sv_host_open(&cfg);
   if (v->host == NULL) { free(v); return NULL; }
@@ -781,6 +821,7 @@ void genesis_sdl3_viewer_host(GenesisSdl3Viewer *viewer, GenesisViewerHost *host
   host->window_closed = sdl_closed;
   host->pad1 = sdl_pad1;
   host->pad2 = sdl_pad2;
+  host->pad_types = sdl_pad_types;
 }
 
 void genesis_sdl3_viewer_set_perf(GenesisSdl3Viewer *v, struct SvPerf *perf) {

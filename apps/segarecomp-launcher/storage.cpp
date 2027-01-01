@@ -202,12 +202,13 @@ namespace {
 void scan_console_saves(StorageReport &report, const Catalog &catalog, const fs::path &library_root, const std::atomic<bool> *cancel) {
   for (std::size_t i = 0; i < catalog.entries().size() && i < report.entries.size(); ++i) {
     const LibraryEntry &entry = catalog.entries()[i];
-    if ((entry.platform_id != "genesis" && entry.platform_id != "master-system") || entry.sha256.size() != 64) continue;
+    if ((entry.platform_id != "genesis" && entry.platform_id != "master-system" && entry.platform_id != "32x") || entry.sha256.size() != 64) continue;
     if (cancel != nullptr && cancel->load()) return;
     const fs::path folder = library_root / "saves" / entry.platform_id / entry.sha256;
     if (!is_dir_real(folder)) continue;
     report.entries[i].user_data += measure_path(folder);
-    if (entry.platform_id == "genesis") report.entries[i].genesis_saves = true; else report.entries[i].sms_saves = true;
+    if (entry.platform_id != "master-system") report.entries[i].genesis_saves = true;   // cartridge memory, a 32X game's too
+    else report.entries[i].sms_saves = true;
   }
 }
 

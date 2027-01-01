@@ -28,7 +28,8 @@ struct ScdLiveSummary;
 struct GenesisFrameExtension;
 
 typedef struct ScdLivePoll {
-  uint8_t pad1;   /* GENESIS_PAD_* mask held now (the standard three-button pad of port 1) */
+  uint16_t pad1;  /* GENESIS_PAD_* mask held now on port 1 */
+  uint8_t pad_type[2]; /* ADR 0426: the pad plugged into each port (GenesisPadType; zero = three-button) */
   uint8_t quit;   /* leave the run */
   uint8_t pause;  /* hold the machine at this boundary */
   uint8_t step;   /* with pause: advance exactly one frame, then hold again */

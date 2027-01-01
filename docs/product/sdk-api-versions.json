@@ -201,6 +201,13 @@
      "sha256": "0441c1133ec337207123fbb131fc3f3a3a00c2d20a0abccfcd47b5559232a9cd",
      "change": "additive",
      "note": "Minor 10, before its first release: SegaModPlayersApi::processor asks for a faster main processor while two players are in play (ADR 0429). Found by the table's size; older mods are unchanged."
+    },
+    {
+     "revision": 20,
+     "tier": "stable-additive",
+     "sha256": "295077af51d7542bac41fca6c5d4388c2a60792a22466610251c49a4cb70f9f2",
+     "change": "clarification",
+     "note": "Comments only: online play, its connection display and the faster processor are ADR 0427, 0428 and 0429 (0420 to 0422 before the merge, never released)."
     }
    ]
   },
@@ -343,6 +350,13 @@
      "sha256": "f140b98ab1c348e8304dafb61535cbf5b00151a8b771553096940afc265944b4",
      "change": "additive",
      "note": "ADR 0427: render.players (id 24), Genesis experimental, native only: a picture for each of two players."
+    },
+    {
+     "revision": 11,
+     "tier": "beta",
+     "sha256": "bcd2d295abd980a1f597e6d1d24767408dc1886da6373a67a011ef1c1339e02a",
+     "change": "clarification",
+     "note": "Comments only: online play, its connection display and the faster processor are ADR 0427, 0428 and 0429 (0420 to 0422 before the merge, never released)."
     }
    ]
   },

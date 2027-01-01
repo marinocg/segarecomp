@@ -107,14 +107,15 @@ static inline void genesis_session_fail(GenesisSession *s, GenesisRuntime *rt, c
 static inline void genesis_session_boundary(GenesisSession *s, GenesisRuntime *rt) {
   const uint64_t frame = rt->virtual_frame_count;
   uint8_t digest[32];
-  uint8_t pad[2];
+  uint16_t pad[2];
   if (s->done) return;
   s->frames = frame;
   if (s->mode == GENESIS_SESSION_RECORD) {
     SvSessionRecordResult r;
     const int due = sv_session_record_checkpoint_due(&s->recorder, frame);
-    pad[0] = rt->pad1;
-    pad[1] = rt->pad2;
+    /* ADR 0426: a three-button port has no X, Y, Z or Mode to record */
+    pad[0] = (uint16_t)(rt->pad1 & (rt->pad_type[0] == (uint8_t)GENESIS_PAD_SIX_BUTTON ? GENESIS_PAD_ALL_MASK : GENESIS_PAD_THREE_BUTTON_MASK));
+    pad[1] = (uint16_t)(rt->pad2 & (rt->pad_type[1] == (uint8_t)GENESIS_PAD_SIX_BUTTON ? GENESIS_PAD_ALL_MASK : GENESIS_PAD_THREE_BUTTON_MASK));
     if ((pad[0] != s->recorder.last[0] || pad[1] != s->recorder.last[1]) && s->recorder.events + (pad[0] != s->recorder.last[0]) + (pad[1] != s->recorder.last[1]) > s->recorder.max_events) {
       /* capacity: the recording ends ON this boundary, with its final checkpoint, instead of being cut mid-way (the pads of this frame are not recorded) */
       snprintf(s->capacity_message, sizeof s->capacity_message, "recording stopped at frame %llu: the %u-event capacity was reached (the recording up to this frame is complete and replayable)",
@@ -174,11 +175,24 @@ static inline void genesis_session_latch(GenesisSession *s, GenesisRuntime *rt) 
   }
 }
 
+/* ADR 0426: at power-on the recording names the pads that are plugged in, or the replay plugs in the recorded ones; until the session ends nobody can change them. */
+static inline void genesis_session_pads(GenesisSession *s, GenesisRuntime *rt) {
+  unsigned port;
+  if (s->mode == GENESIS_SESSION_RECORD) {
+    if (sv_session_record_pad_types(&s->recorder, rt->pad_type) != SV_SESSION_RECORD_OK) { genesis_session_fail(s, rt, s->recorder.message); return; }
+  } else if (s->mode == GENESIS_SESSION_REPLAY) {
+    rt->pad_type_locked = 0U;
+    for (port = 0U; port < 2U; ++port) (void)genesis_runtime_set_pad_type(rt, port, s->replay.six_button[port] != 0U ? GENESIS_PAD_SIX_BUTTON : GENESIS_PAD_THREE_BUTTON);
+  }
+  rt->pad_type_locked = 1U;
+}
+
 static void genesis_session_hook_start(void *ctx, GenesisRuntime *rt) {
   GenesisSession *s = (GenesisSession *)ctx;
   const int first = !s->started;   /* `start` runs at the head of EVERY genesis_runtime_run slice; only the very first is a frame boundary (power-on, frame 0) */
   if (first) {
     s->started = 1;
+    genesis_session_pads(s, rt);
     genesis_session_boundary(s, rt);
   }
   if (s->inner != NULL && s->inner->start != NULL) s->inner->start(s->inner->ctx, rt);
@@ -283,6 +297,7 @@ static inline void genesis_session_finish(GenesisSession *s) {
   if (s->mode == GENESIS_SESSION_NONE) return;
   if (s->runtime != NULL && s->runtime->frame_hooks == &s->hooks) s->runtime->frame_hooks = s->inner;
   if (s->runtime != NULL && s->latched) { s->runtime->mod_pad_active = 0U; s->latched = 0; }
+  if (s->runtime != NULL) s->runtime->pad_type_locked = 0U;
   if (s->mode == GENESIS_SESSION_RECORD) {
     if (sv_session_record_active(&s->recorder)) {   /* never ended on a boundary (drain failed or was skipped): no end marker, so the file is refused on replay rather than trusted */
       fclose(s->recorder.file);

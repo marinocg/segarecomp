@@ -336,6 +336,8 @@ static int scd_native_main_reset(ScdNativeCtx *x) {
       if (wr(x, SCD_NATIVE_MAIN_SLOT_PAGE + 6U * i, 2U, 0x4EF9U) != 0) return 1;
       if (wr(x, SCD_NATIVE_MAIN_SLOT_PAGE + 6U * i + 2U, 4U, scd_native_entry_of(scd_native_main_slot_default(i))) != 0) return 1;
     }
+    for (i = 0; i < 2U; ++i) /* both controller ports as the library leaves them: TH an output, high (ADR 0426) */
+      if (wr(x, 0xA10003U + 2U * i, 1U, 0x40U) != 0 || wr(x, 0xA10009U + 2U * i, 1U, 0x40U) != 0) return 1;
     n->main_phase = SCD_NMB_Z80_REQUEST;
     return done(x);
   case SCD_NMB_Z80_REQUEST: /* the Z80 is left out of reset running an idle program (DI; HALT) with its bus released (ADR 0366 section 2.7) */
@@ -701,9 +703,9 @@ static int lib_rect(ScdNativeCtx *x, uint32_t entry, uint32_t *p) {
   return LIB_FINISHED;
 }
 
-/* One controller port by the TH protocol (TH an output, read with TH high then low, left high). */
+/* One controller port by the TH protocol (TH an output, read with TH high then low, left high): TH falls once. The latch is written before the direction, so making TH an output is no fall of its own. */
 static int lib_port(ScdNativeCtx *x, uint32_t data, uint32_t *th1, uint32_t *th0) {
-  if (wr(x, data + 6U, 1U, 0x40U) != 0 || wr(x, data, 1U, 0x40U) != 0 || rd(x, data, 1U, th1) != 0 || wr(x, data, 1U, 0x00U) != 0 ||
+  if (wr(x, data, 1U, 0x40U) != 0 || wr(x, data + 6U, 1U, 0x40U) != 0 || rd(x, data, 1U, th1) != 0 || wr(x, data, 1U, 0x00U) != 0 ||
       rd(x, data, 1U, th0) != 0 || wr(x, data, 1U, 0x40U) != 0)
     return 1;
   return 0;
@@ -936,12 +938,16 @@ static int lib_work(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS]) {
       uint32_t th1 = 0U, th0 = 0U, old = 0U, hold;
       if (lib_port(x, 0xA10003U + 2U * i, &th1, &th0) != 0 || rd(x, LIB_JOY_HOLD + 2U * i, 1U, &old) != 0) return -1;
       hold = ~((th1 & 0x3FU) | ((th0 & 0x30U) << 2)) & 0xFFU;
+      /* ADR 0426: right after other reads a six-button pad is late in its sequence. D3-D0 are then all 1 with TH low, which a three-button pad never answers, and with TH high they were not
+       * the directions: those stay as last read. B, C, A and START are in their place in every state. */
+      if ((th0 & 0x0FU) == 0x0FU) hold = (hold & 0xF0U) | (old & 0x0FU);
       if (wr(x, LIB_JOY_HOLD + 2U * i, 1U, hold) != 0 || wr(x, LIB_JOY_HOLD + 2U * i + 1U, 1U, hold & ~old & 0xFFU) != 0) return -1;
     }
     return LIB_FINISHED;
   case LIB_DETECT_CONTROLLER: { /* A6 = data port; D7 = the 4-bit peripheral ID (TH high: R|L, D|U; TH low: R|L, D|U) */
     uint32_t th1 = 0U, th0 = 0U;
     if (lib_port(x, c->a[6], &th1, &th0) != 0) return -1;
+    if ((th0 & 0x0FU) == 0x0FU || (th0 & 0x0FU) == 0U) { c->d[7] = 0x0DU; return LIB_FINISHED; } /* ADR 0426: a six-button pad late in its sequence; it is the same kind of pad as at its start */
     c->d[7] = ((th1 & 0x0CU) ? 8U : 0U) | ((th1 & 0x03U) ? 4U : 0U) | ((th0 & 0x0CU) ? 2U : 0U) | ((th0 & 0x03U) ? 1U : 0U);
     return LIB_FINISHED;
   }

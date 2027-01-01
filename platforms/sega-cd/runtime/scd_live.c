@@ -78,7 +78,9 @@ static ScdLiveSummary scd_live_loop(ScdMachine *m, const ScdLiveHost *host, cons
     if (poll.pause) s.steps += 1U;
     boundary = m->vdp_onset; /* nothing at or after this tick has run: the run below stops strictly before it */
     if (config->sample_pad) {
-      const ScdLiveSample sample = scd_input_live_sample(m, boundary, poll.pad1);
+      ScdLiveSample sample;
+      scd_input_live_pads(m, poll.pad_type);
+      sample = scd_input_live_sample(m, boundary, poll.pad1);
       if (sample != SCD_LIVE_SAMPLE_OK) {
         s.outcome = sample == SCD_LIVE_SAMPLE_CAPACITY ? SCD_LIVE_RECORDING_CAPACITY : SCD_LIVE_RECORDING_REFUSED;
         return s;

@@ -91,8 +91,8 @@ void binding_tests() {
   SvBindingOwner moved{};
   int conflict = 0;
   // a free key
-  check(sv_assign_key(&s, SV_SYSTEM_GENESIS, 0, SV_ACT_BUTTON1, 20 /* Q */, &moved, &conflict) == 0 && !conflict && s.bind[SV_SYSTEM_GENESIS].key[0][SV_ACT_BUTTON1] == 20, "free key assigns");
-  // Z is Genesis A by default... after the line above A is Q; X is B. Bind X to A: conflict with B.
+  check(sv_assign_key(&s, SV_SYSTEM_GENESIS, 0, SV_ACT_BUTTON1, 26 /* W */, &moved, &conflict) == 0 && !conflict && s.bind[SV_SYSTEM_GENESIS].key[0][SV_ACT_BUTTON1] == 26, "free key assigns");
+  // Z is Genesis A by default... after the line above A is W; X is B. Bind X to A: conflict with B.
   check(sv_assign_key(&s, SV_SYSTEM_GENESIS, 0, SV_ACT_BUTTON1, SV_KEY_X, &moved, &conflict) == 0 && conflict && moved.player == 0 && moved.action == SV_ACT_BUTTON2, "duplicate key is reported with its previous owner");
   check(s.bind[SV_SYSTEM_GENESIS].key[0][SV_ACT_BUTTON2] == 0 && s.bind[SV_SYSTEM_GENESIS].key[0][SV_ACT_BUTTON1] == SV_KEY_X, "the previous owner is unbound, never silently doubled");
   // across players
@@ -127,6 +127,49 @@ void binding_tests() {
   }
   check(sv_axis_direction(0, 25) == 0 && sv_axis_direction(8000, 25) == 0 && sv_axis_direction(9000, 25) == 1 && sv_axis_direction(-9000, 25) == -1 && sv_axis_direction(32767, 25) == 1, "stick dead zone");
   check(sv_axis_direction(9000, 60) == 0, "a larger dead zone ignores more travel");
+  // ADR 0426: the six-button pad. X, Y, Z and Mode are Genesis actions with a default everywhere and no clash, and the SMS has none of them
+  {
+    SvSettings six = defaults();
+    const SvBindings &g = six.bind[SV_SYSTEM_GENESIS];
+    const SvAction added[] = {SV_ACT_BUTTON4, SV_ACT_BUTTON5, SV_ACT_BUTTON6, SV_ACT_MODE};
+    const char *const names[] = {"X", "Y", "Z", "Mode"};
+    for (int i = 0; i < 4; ++i)
+      for (int pl = 0; pl < SV_PLAYERS; ++pl) {
+        SvBindingOwner owner{};
+        check(sv_action_available(SV_SYSTEM_GENESIS, pl, added[i]) && !sv_action_available(SV_SYSTEM_SMS, pl, added[i]) && std::string(sv_action_label(SV_SYSTEM_GENESIS, added[i])) == names[i], "a six-button action, by its printed name");
+        check(g.key[pl][added[i]] != 0 && g.pad[pl][added[i]] >= 0 && !sv_find_key_conflict(&six, SV_SYSTEM_GENESIS, g.key[pl][added[i]], pl, added[i], &owner) &&
+                  !sv_find_pad_conflict(&six, SV_SYSTEM_GENESIS, g.pad[pl][added[i]], pl, added[i], &owner), "a default key and gamepad button nothing else uses");
+      }
+    check(!sv_action_available(SV_SYSTEM_SATURN, 0, SV_ACT_MODE) && !sv_action_available(SV_SYSTEM_GENESIS, 0, SV_ACT_SHOULDER_L), "Mode is the Genesis pad's, L and R are the Saturn's");
+    // a settings file from before: the new buttons get their defaults, except where the player already gave that input to something else
+    const char *old = "bind.genesis.p1.key.b1=4\nbind.genesis.p1.pad.start=3\nbind.genesis.p2.key.up=20\n";   // the A key is Genesis A; the pad's North is Start; Player 2 uses Q
+    sv_settings_parse(&six, old, std::strlen(old));
+    check(g.key[0][SV_ACT_BUTTON1] == 4 && g.key[0][SV_ACT_BUTTON4] == 0 && g.key[0][SV_ACT_BUTTON5] != 0, "a key the player uses stays theirs: X starts unbound, Y does not");
+    check(g.pad[0][SV_ACT_START] == 3 && g.pad[0][SV_ACT_BUTTON5] == -1 && g.pad[1][SV_ACT_BUTTON5] == 3, "a gamepad button likewise, for that player only");
+    check(g.key[1][SV_ACT_UP] == 20 && g.key[0][SV_ACT_MODE] == 0, "and a key across players");
+    // the pad type: written only when chosen, kept with the game
+    char out[8192];
+    SvSettings plain = defaults();
+    check(sv_settings_format(&plain, out, sizeof out) > 0 && std::strstr(out, "pad_type") == nullptr && std::strstr(out, "bind.genesis.p1.key.mode=") != nullptr, "Automatic is not written");
+    plain.pad_type[1] = SV_PAD_TYPE_SIX;
+    const size_t len = sv_settings_format(&plain, out, sizeof out);
+    SvSettings back = defaults();
+    sv_settings_parse(&back, out, len);
+    check(std::strstr(out, "input.pad_type2=2") != nullptr && back.pad_type[0] == SV_PAD_TYPE_AUTO && back.pad_type[1] == SV_PAD_TYPE_SIX, "a chosen type comes back, per port");
+    const char *wrong = "input.pad_type1=3\ninput.pad_type2=-1\n";
+    sv_settings_parse(&back, wrong, std::strlen(wrong));
+    check(back.pad_type[0] == SV_PAD_TYPE_AUTO && back.pad_type[1] == SV_PAD_TYPE_AUTO, "an unknown type is Automatic");
+    const char *file = "sv_core_test_pads.cfg";
+    std::remove(file);
+    plain.pad_type[0] = SV_PAD_TYPE_THREE;
+    check(sv_profile_save_options(&plain, file, SV_OPT_PADS) == 0, "the game's own settings file");
+    SvSettings game = defaults(), other = defaults();
+    (void)sv_profile_load_options(&game, file, SV_OPT_PADS);
+    check(game.pad_type[0] == SV_PAD_TYPE_THREE && game.pad_type[1] == SV_PAD_TYPE_SIX, "keeps both ports");
+    (void)sv_profile_load_options(&other, file, 0U);
+    check(other.pad_type[0] == SV_PAD_TYPE_AUTO && other.pad_type[1] == SV_PAD_TYPE_AUTO, "and only a console with these pads reads them");
+    std::remove(file);
+  }
   // sanitize drops reserved bindings from a loaded file
   SvSettings q = defaults();
   q.bind[SV_SYSTEM_SMS].key[0][SV_ACT_BUTTON1] = SV_KEY_ESCAPE;

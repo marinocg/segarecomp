@@ -38,6 +38,8 @@ A fresh profile (no settings, library or viewer-settings file) starts with a wel
   for a US disc, the experimental Segarecomp firmware, which needs no BIOS ([how](sega-cd-play.md#playing-without-a-bios-experimental)). The BIOS and disc are referenced by path (never copied or bundled); only paths, sizes and SHA-256 values are stored.
   After that a Sega CD game is an ordinary library game with the same cards, states, actions, page, queue and storage actions; only the BIOS / disc rows, *Import / Replace / Verify program*
   (Game > Advanced), *Locate BIOS...* / *Locate disc...* and an *Input recording* section differ. See [sega-cd-play.md](sega-cd-play.md).
+* **32X** - a `.32x` cartridge (or a ZIP with one) is recognised by its header and goes through the same **Add game** review. It needs a [recompilation map](32x-recompilation-map.md): one beside the file or in the official
+  catalog is found by itself, and a game without one says so. Its page shows the map in place of the Genesis build options, and it has no states, widescreen or mods ([ADR 0421](../decisions/0421-sega-32x.md)).
 * **Game page** - a header (cover with a pencil to change it, the editable display name, favorite, platform, ONE state pill, one sentence of what happens next and ONE primary action:
   *Play*, *Install & play*, *Install*, *Update*, *Retry*, *Choose mapper*, *Add BIOS*, *Find game file* or *Cancel*, with **More** beside it) above four tabs:
   * **Overview** - notices, the failure card (*What happened*: the reason, what can be done, *View log*, *Game settings*), and rows that open the other tabs.
@@ -259,7 +261,7 @@ Full-window picture, no permanent UI. **Esc** or the gamepad **Back** button ope
   Held inputs are released when the window loses focus and when the menu opens or closes.
 * Menu button: **Back/Select** (Nintendo "-"), **Home/Guide** or **Esc** opens the menu. **Start** ("+") is a game button (Genesis Start / Master System Pause), so it does not open the menu. Nintendo controllers show their printed labels in the cues (South is the Nintendo B, East the A).
 * Hotkeys: F5 quick save, F8 quick load and F7 rewind (Genesis, Master System and Sega CD; reserved, never bindable to a game button; the Sega CD frame step is F9), F11 / Alt+Enter fullscreen, F12 screenshot of the picture as shown (widescreen and effects, no menu, notices or performance overlay), Shift+F12 of the console's own picture (PNG, in `Pictures/Segarecomp` or `SEGARECOMP_SCREENSHOT_DIR`).
-* Capability matrix: Genesis is a three-button pad (A/B/C/Start; no X/Y/Z/Mode), two ports, no Reset. Master System has two buttons, the console's
+* Capability matrix: Genesis (and Sega CD) has a three-button (A/B/C/Start) or six-button pad (also X/Y/Z/Mode) in each of two ports, no Reset; **Controller type** in Controls chooses it for the game, Automatic follows the game's header (ADR 0426). Master System has two buttons, the console's
   **Pause** button (an NMI edge, distinct from the host menu) and Reset in the System page. Audio device selection follows the OS default.
 * Settings persist in `viewer-settings.cfg` (`SEGARECOMP_VIEWER_SETTINGS`); the launcher's Settings > Appearance & Controls edits the same file (it re-reads the file when a game exits and when Settings is opened, so a change made in the game's menu is never overwritten by a stale launcher copy).
 * When a guest stops with a typed error the window shows why instead of closing silently (not for the automatic Optimized -> Compatibility restart).

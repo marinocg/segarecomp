@@ -120,8 +120,8 @@ static inline int genesis_netplay_run_frame(void *ctx, const uint16_t pad[SV_NET
   uint32_t spent = 0U;
   int rc = -1;
   if (again) { rt->live_frame_observer = NULL; if (n->view.again != NULL) n->view.again(n->view.ctx, 1); }
-  genesis_runtime_stage_pad1(rt, (uint8_t)pad[0]);
-  genesis_runtime_stage_pad2(rt, (uint8_t)pad[1]);
+  genesis_runtime_stage_pad1(rt, pad[0]);
+  genesis_runtime_stage_pad2(rt, pad[1]);
   while (spent < GENESIS_NETPLAY_FRAME_DISPATCHES) {
     const uint64_t left = n->allowance - n->dispatches;
     uint32_t slice = GENESIS_NETPLAY_SLICE;
@@ -142,11 +142,25 @@ static inline int genesis_netplay_run_frame(void *ctx, const uint16_t pad[SV_NET
   return rc;
 }
 
-/* A save state leaves the held buttons out: they are the player's, not the machine's. The guest reads them until the next onset, so here they follow the container. */
-#define GENESIS_NETPLAY_PADS 2U
-static inline void genesis_netplay_hold(GenesisNetplay *n, const uint8_t *pads) {
-  genesis_runtime_set_pad1(n->runtime, pads[0]);
-  genesis_runtime_set_pad2(n->runtime, pads[1]);
+/* A save state leaves the held buttons and the kind of pad out: they are the player's, not the machine's. The guest reads them until the next onset, so here they follow the container: two bytes of buttons for each
+ * port, then a byte for each port's pad (ADR 0426). While two play both computers have the host's pads, whatever either player has chosen. They are put in place before the container: a pad that is plugged in starts
+ * its count anew, and a mod's input keeps the buttons it does not know from the pad. */
+#define GENESIS_NETPLAY_PADS 6U
+static inline int genesis_netplay_hold(GenesisNetplay *n, const uint8_t *pads) {
+  unsigned port;
+  if (pads[1] > (GENESIS_PAD_ALL_MASK >> 8) || pads[3] > (GENESIS_PAD_ALL_MASK >> 8) || pads[4] > (uint8_t)GENESIS_PAD_SIX_BUTTON || pads[5] > (uint8_t)GENESIS_PAD_SIX_BUTTON) return -1;
+  for (port = 0U; port < 2U; ++port) if (genesis_runtime_set_pad_type(n->runtime, port, (GenesisPadType)pads[4U + port]) != 0) return -1;
+  genesis_runtime_set_pad1(n->runtime, (uint16_t)(pads[0] | pads[1] << 8));
+  genesis_runtime_set_pad2(n->runtime, (uint16_t)(pads[2] | pads[3] << 8));
+  return 0;
+}
+/* The pads this computer's player has chosen, while nobody else plays. */
+static inline void genesis_netplay_plug(GenesisNetplay *n, const GenesisViewerHost *host) {
+  GenesisPadType types[2] = {GENESIS_PAD_THREE_BUTTON, GENESIS_PAD_THREE_BUTTON};
+  unsigned port;
+  if (host->pad_types == NULL) return;
+  host->pad_types(host->ctx, n->runtime, types);
+  for (port = 0U; port < 2U; ++port) (void)genesis_runtime_set_pad_type(n->runtime, port, types[port]);
 }
 static inline int genesis_netplay_save(void *ctx, uint8_t **data, uint32_t *size) {
   GenesisNetplay *n = (GenesisNetplay *)ctx;
@@ -155,8 +169,12 @@ static inline int genesis_netplay_save(void *ctx, uint8_t **data, uint32_t *size
   {
     uint8_t *with_pads = (uint8_t *)realloc(buffer.data, (size_t)buffer.size + GENESIS_NETPLAY_PADS);
     if (with_pads == NULL) { genesis_snapshot_buffer_free(&buffer); return -1; }
-    with_pads[buffer.size] = n->runtime->pad1;
-    with_pads[buffer.size + 1U] = n->runtime->pad2;
+    with_pads[buffer.size] = (uint8_t)n->runtime->pad1;
+    with_pads[buffer.size + 1U] = (uint8_t)(n->runtime->pad1 >> 8);
+    with_pads[buffer.size + 2U] = (uint8_t)n->runtime->pad2;
+    with_pads[buffer.size + 3U] = (uint8_t)(n->runtime->pad2 >> 8);
+    with_pads[buffer.size + 4U] = n->runtime->pad_type[0];
+    with_pads[buffer.size + 5U] = n->runtime->pad_type[1];
     *data = with_pads;
     *size = buffer.size + GENESIS_NETPLAY_PADS;
   }
@@ -174,11 +192,11 @@ static inline int genesis_netplay_load(void *ctx, const uint8_t *data, uint32_t 
   GenesisSnapshotStatus status;
   if (size <= GENESIS_NETPLAY_PADS) return -1;
   size -= GENESIS_NETPLAY_PADS;
+  if (genesis_netplay_hold(n, data + size) != 0) return -1;
   if (n->view.again != NULL) n->view.again(n->view.ctx, 1);   /* a restore stops what the mods had running (a rumble): that is not the player's concern here */
   status = genesis_snapshot_restore_unsealed(&n->parts, &n->identity, data, size);
   if (n->view.again != NULL) n->view.again(n->view.ctx, 0);
   if (status != GENESIS_SNAPSHOT_OK) return -1;
-  genesis_netplay_hold(n, data + size);
   return 0;
 }
 static inline int genesis_netplay_pack(void *ctx, uint8_t *data, uint32_t size) {
@@ -192,9 +210,8 @@ static inline int genesis_netplay_pack(void *ctx, uint8_t *data, uint32_t size) 
 }
 static inline int genesis_netplay_unpack(void *ctx, const uint8_t *data, uint32_t size) {
   GenesisNetplay *n = (GenesisNetplay *)ctx;
-  const GenesisSnapshotStatus status = size <= GENESIS_NETPLAY_PADS ? GENESIS_SNAPSHOT_TRUNCATED : genesis_snapshot_restore(&n->parts, &n->identity, data, size - GENESIS_NETPLAY_PADS);
+  const GenesisSnapshotStatus status = size <= GENESIS_NETPLAY_PADS || genesis_netplay_hold(n, data + size - GENESIS_NETPLAY_PADS) != 0 ? GENESIS_SNAPSHOT_TRUNCATED : genesis_snapshot_restore(&n->parts, &n->identity, data, size - GENESIS_NETPLAY_PADS);
   if (status != GENESIS_SNAPSHOT_OK) { fprintf(stderr, "netplay: the host's state was refused (%s)\n", genesis_snapshot_status_text(status)); return -1; }
-  genesis_netplay_hold(n, data + size - GENESIS_NETPLAY_PADS);
   genesis_netplay_mark_heard(n, 1);
   return 0;
 }
@@ -314,7 +331,7 @@ static inline int genesis_netplay_open(GenesisNetplay *n, const GenesisSnapshotM
   }
   memset(&config, 0, sizeof config);
   config.host = host != NULL;
-  config.pad_mask = 0x00FFU;
+  config.pad_mask = GENESIS_PAD_ALL_MASK;
   config.delay = SV_NETPLAY_DELAY_DEFAULT;
   if (delay != NULL) {
     const long value = genesis_netplay_number(delay, (long)SV_NETPLAY_DELAY_MAX);
@@ -446,6 +463,7 @@ static inline GenesisViewerResult genesis_netplay_run(GenesisNetplay *n, const G
   n->allowance = allowance;
   n->dispatches = 0U;
   genesis_netplay_mark_heard(n, 1);
+  genesis_netplay_plug(n, host);
   for (;;) {
     int ran = 0;
     if (host->window_closed(host->ctx)) { r.outcome = GENESIS_VIEWER_WINDOW_CLOSED; break; }
@@ -469,6 +487,7 @@ static inline GenesisViewerResult genesis_netplay_run(GenesisNetplay *n, const G
       if (n->np.phase == SV_NETPLAY_ENDED) { *alone = 1; r.outcome = GENESIS_VIEWER_RUNNER_EXHAUSTED; break; }
       if (n->np.phase == SV_NETPLAY_LISTENING) {   /* alone, with both controllers of this computer */
         uint16_t pad[SV_NETPLAY_PLAYERS];
+        genesis_netplay_plug(n, host);
         pad[0] = host->pad1 != NULL ? host->pad1(host->ctx) : 0U;
         pad[1] = host->pad2 != NULL ? host->pad2(host->ctx) : 0U;
         ran = genesis_netplay_run_frame(n, pad, 0U) == 0;

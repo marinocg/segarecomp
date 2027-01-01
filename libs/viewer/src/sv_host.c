@@ -19,6 +19,7 @@
 SV_PIN(SV_KEY_A, SDL_SCANCODE_A); SV_PIN(SV_KEY_C, SDL_SCANCODE_C); SV_PIN(SV_KEY_I, SDL_SCANCODE_I); SV_PIN(SV_KEY_J, SDL_SCANCODE_J);
 SV_PIN(SV_KEY_K, SDL_SCANCODE_K); SV_PIN(SV_KEY_L, SDL_SCANCODE_L); SV_PIN(SV_KEY_O, SDL_SCANCODE_O); SV_PIN(SV_KEY_P, SDL_SCANCODE_P);
 SV_PIN(SV_KEY_U, SDL_SCANCODE_U); SV_PIN(SV_KEY_X, SDL_SCANCODE_X); SV_PIN(SV_KEY_Z, SDL_SCANCODE_Z); SV_PIN(SV_KEY_RETURN, SDL_SCANCODE_RETURN);
+SV_PIN(SV_KEY_Q, SDL_SCANCODE_Q); SV_PIN(SV_KEY_T, SDL_SCANCODE_T); SV_PIN(SV_PAD_LSHOULDER, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER); SV_PIN(SV_PAD_RSHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
 SV_PIN(SV_KEY_ESCAPE, SDL_SCANCODE_ESCAPE); SV_PIN(SV_KEY_BACKSPACE, SDL_SCANCODE_BACKSPACE); SV_PIN(SV_KEY_DELETE, SDL_SCANCODE_DELETE);
 SV_PIN(SV_KEY_F11, SDL_SCANCODE_F11); SV_PIN(SV_KEY_F12, SDL_SCANCODE_F12); SV_PIN(SV_KEY_RIGHT, SDL_SCANCODE_RIGHT); SV_PIN(SV_KEY_LEFT, SDL_SCANCODE_LEFT);
 SV_PIN(SV_KEY_DOWN, SDL_SCANCODE_DOWN); SV_PIN(SV_KEY_UP, SDL_SCANCODE_UP); SV_PIN(SV_KEY_RSHIFT, SDL_SCANCODE_RSHIFT); SV_PIN(SV_KEY_F1, SDL_SCANCODE_F1);
@@ -41,6 +42,8 @@ static void save_settings_if_dirty(SvHost *h) {
       SvSettings saved = h->settings, global = h->settings;
       saved.video = h->profile_ws; saved.cpu_speed = h->profile_cpu_speed;
       global.video = h->global_ws; global.cpu_speed = h->global_cpu_speed;
+      memcpy(saved.pad_type, h->profile_pad_type, sizeof saved.pad_type);
+      memcpy(global.pad_type, h->global_pad_type, sizeof global.pad_type);
       if (c->widescreen != p->widescreen || c->widescreen_side_style != p->widescreen_side_style || c->widescreen_width != p->widescreen_width || !sv_options_equal(&h->settings, &saved, h->profile_options)) {
         char dir[1100];
         const char *slash = strrchr(h->profile_path, '/');
@@ -48,7 +51,7 @@ static void save_settings_if_dirty(SvHost *h) {
           snprintf(dir, sizeof dir, "%.*s", (int)(slash - h->profile_path), h->profile_path);
           SDL_CreateDirectory(dir);
         }
-        if (sv_profile_save_options(&h->settings, h->profile_path, h->profile_options) == 0) { h->profile_ws = *c; h->profile_cpu_speed = h->settings.cpu_speed; }
+        if (sv_profile_save_options(&h->settings, h->profile_path, h->profile_options) == 0) { h->profile_ws = *c; h->profile_cpu_speed = h->settings.cpu_speed; memcpy(h->profile_pad_type, h->settings.pad_type, sizeof h->profile_pad_type); }
         else SDL_Log("viewer: could not save the game's widescreen profile");
       }
       out.video.widescreen = h->global_ws.widescreen;
@@ -390,7 +393,7 @@ static void common_event(SvHost *h, const SDL_Event *e) {
         if (h->pads[i].id == e->gaxis.which) {
           if (e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX) h->pads[i].ax = e->gaxis.value;
           else if (e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY) h->pads[i].ay = e->gaxis.value;
-          else if (h->cfg.system == SV_SYSTEM_SATURN && (e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e->gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
+          else if (h->cfg.system != SV_SYSTEM_SMS && (e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e->gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
             const int button = e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ? SV_PAD_LTRIGGER : SV_PAD_RTRIGGER;   /* game buttons here: pressed past half travel, released below a quarter */
             const int held = (int)(h->pads[i].buttons >> (unsigned)button & 1u);
             if (!held && e->gaxis.value > 16000) handle_pad_button(h, e->gaxis.which, button, 1);
@@ -516,7 +519,10 @@ static void crt_state_destroy(SvCrtState *c) {
   if (c->rt != NULL) SDL_DestroyTexture(c->rt);
   if (c->scan_tex != NULL) SDL_DestroyTexture(c->scan_tex);
   if (c->mask_tex != NULL) SDL_DestroyTexture(c->mask_tex);
-  if (c->signal != NULL) SDL_DestroyTexture(c->signal);
+  if (c->tv.pattern != NULL) SDL_DestroyTexture(c->tv.pattern);
+  if (c->tv.patch != NULL) SDL_DestroyTexture(c->tv.patch);
+  if (c->tv.signal != NULL) SDL_DestroyTexture(c->tv.signal);
+  if (c->tv.glow != NULL) SDL_DestroyTexture(c->tv.glow);
   memset(c, 0, sizeof *c);
 }
 
@@ -576,7 +582,7 @@ static SDL_Texture *volume_picture(SvHost *h, const SDL_FRect *src, SDL_FRect d,
  * nearest-neighbour copy; every other preset renders through a destination-sized target with real scanline, mask, bloom, brightness and curvature
  * passes. `src_rows` is the number of source lines `d` covers (it sets the scanline period). The main picture and the Video page's live preview share this
  * path and differ only in the target state `c`, the source crop and the destination. */
-static void render_picture(SvHost *h, SvCrtState *c, const SDL_FRect *src, SDL_FRect d, int src_rows) {
+static void render_whole(SvHost *h, SvCrtState *c, const SDL_FRect *src, SDL_FRect d, int src_rows) {
   const SvVideoSettings *v = &h->settings.video;
   const int cols = src != NULL ? (int)src->w : h->last_w + (h->fine_tex != NULL ? 2 * h->fine_side : 0);   /* console pixels shown */
   SDL_FRect scaled;
@@ -593,15 +599,21 @@ static void render_picture(SvHost *h, SvCrtState *c, const SDL_FRect *src, SDL_F
   dest.x = (int)d.x; dest.y = (int)d.y; dest.w = (int)d.w; dest.h = (int)d.h;
   SDL_SetTextureColorMod(tex, 255, 255, 255);
   SDL_SetTextureAlphaMod(tex, 255);
-  if (sv_host_tv_active(h) && tv_draw_signal(h->renderer, &h->tv, tex, src, cols, src_rows, v->tv_scaling ? dest.w : cols, &c->signal)) {   /* ADR 0418 */
-    if (v->tv_scaling && tv_draw_tube(h->renderer, &h->tv, c->signal, d, v)) return;
-    tex = c->signal;   /* without scaling its pixels take the place of the console's in all that follows */
+  if (!h->tv_original && h->tv_marks && sv_host_tv_active(h) && tv_draw_patterns(h->renderer, &h->tv, tex, src, cols, src_rows, v->tv_dots, 1, &c->tv)) {   /* ADR 0420 */
+    SDL_SetTextureScaleMode(c->tv.patch, SDL_SCALEMODE_NEAREST);
+    SDL_SetTextureBlendMode(c->tv.patch, SDL_BLENDMODE_NONE);
+    SDL_RenderTexture(h->renderer, c->tv.patch, NULL, &d);
+    return;
+  }
+  if (!h->tv_original && sv_host_tv_active(h) && tv_draw_signal(h->renderer, &h->tv, tex, src, cols, src_rows, v->tv_scaling ? dest.w : cols, v->tv_scaling, v, &c->tv)) {   /* ADR 0418 */
+    if (v->tv_scaling && tv_draw_tube(h->renderer, &h->tv, c->tv.signal, d, v)) return;
+    tex = c->tv.signal;   /* without scaling its pixels take the place of the console's in all that follows */
     src = NULL;
     still = SDL_SCALEMODE_NEAREST;
   }
   SDL_SetTextureScaleMode(tex, still);
   SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
-  if (sv_crt_is_identity(&h->settings.video)) {
+  if (h->tv_original || sv_crt_is_identity(&h->settings.video)) {
     SDL_RenderTexture(h->renderer, tex, src, &d);
     return;
   }
@@ -678,6 +690,23 @@ static void render_picture(SvHost *h, SvCrtState *c, const SDL_FRect *src, SDL_F
   }
 }
 
+/* The same, and with the television's split view the console's own pixels over the left half (ADR 0418). */
+static void render_picture(SvHost *h, SvCrtState *c, const SDL_FRect *src, SDL_FRect d, int src_rows) {
+  const float covered = h->menu.depth > 0 && c == &h->crt ? (float)h->ui_panel_right - d.x : 0.0f;   /* a menu at the left: halve what it leaves free */
+  SDL_Rect half;
+  render_whole(h, c, src, d, src_rows);
+  if (!h->tv_split || !sv_host_tv_active(h)) return;
+  half.x = (int)d.x; half.y = (int)d.y; half.w = (int)((d.w + (covered > 0.0f && covered < d.w ? covered : 0.0f)) * 0.5f); half.h = (int)d.h;
+  SDL_SetRenderClipRect(h->renderer, &half);
+  h->tv_original = 1;
+  render_whole(h, c, src, d, src_rows);
+  h->tv_original = 0;
+  SDL_SetRenderClipRect(h->renderer, NULL);
+  SDL_SetRenderDrawBlendMode(h->renderer, SDL_BLENDMODE_NONE);
+  SDL_SetRenderDrawColor(h->renderer, 255, 255, 255, 255);
+  { const SDL_FRect line = {d.x + (float)half.w - 1.0f, d.y, 2.0f, d.h}; SDL_RenderFillRect(h->renderer, &line); }
+}
+
 /* ADR 0401: where the finer drawing goes, with what it shows beside the picture */
 static SvRect fine_dest(const SvHost *h, int out_w, int out_h) {
   SvExtendedLayout el;
@@ -707,6 +736,8 @@ static void render_original(SvHost *h, int out_w, int out_h) {
   }
   d.x = (float)dest.x; d.y = (float)dest.y; d.w = (float)dest.w; d.h = (float)dest.h;
   h->game_rect.x = dest.x; h->game_rect.y = dest.y; h->game_rect.w = dest.w; h->game_rect.h = dest.h;
+  if (!use_src) { src.x = -(float)(h->fine_tex != NULL ? h->fine_side : 0); src.y = 0.0f; src.w = (float)h->last_w - 2.0f * src.x; src.h = (float)h->last_h; }
+  if (src.x >= 0.0f) h->inspect.shown = src;
   render_picture(h, &h->crt, use_src ? &src : NULL, d, h->last_h);
 }
 
@@ -737,6 +768,7 @@ static void render_second(SvHost *h, SvRect area, int filtered) {
 }
 
 static void render_game(SvHost *h, int out_w, int out_h) {
+  h->inspect.shown.w = 0.0f;
   const SvPlayersParts parts = window_parts(h);
   if (parts != SV_PARTS_WHOLE) {
     const int w = parts == SV_PARTS_BESIDE ? out_w / 2 : out_w, hh = parts == SV_PARTS_STACKED ? out_h / 2 : out_h;
@@ -983,19 +1015,13 @@ static void draw_hud(SvHost *h, int out_w, int out_h) {
   }
 }
 
+static void draw_scene(SvHost *h, int overlay);
+#include "sv_inspect.h"
+
 static void draw_photo_hints(SvHost *h, int out_w, int out_h) {
-  const int u = sv_host_ui_scale(out_w, out_h), lh = sv_ui_line_h(SV_FONT_BODY, u);
   const char *text = h->last_input_pad ? "Left: turn   Right: move   Triggers: zoom   A: take photo   X: hide this   Y: reset   B: back"
                                        : "Arrows: turn   WASD: move   + -: zoom   Space: take photo   H: hide this   R: reset   Esc: back";
-  int start[4], len[4], n, k, truncated = 0;
-  if (h->photo.hints) return;
-  n = sv_font_wrap(SV_FONT_BODY, text, u, out_w - 24 * u, 3, start, len, &truncated);
-  sv_host_fill(h, 0, out_h - n * lh - 12 * u, out_w, n * lh + 12 * u, (SDL_Color){4, 8, 20, 170});
-  for (k = 0; k < n; ++k) {
-    char line[200];
-    snprintf(line, sizeof line, "%.*s", len[k] < 190 ? len[k] : 190, text + start[k]);
-    sv_ui_text(h, SV_FONT_BODY, u, (out_w - sv_ui_text_w(SV_FONT_BODY, u, line)) / 2, out_h - (n - k) * lh - 6 * u, (SDL_Color){232, 240, 255, 255}, line);
-  }
+  if (!h->photo.hints) (void)draw_key_bar(h, out_w, out_h, text);
 }
 
 static void draw_scene(SvHost *h, int overlay) {
@@ -1014,6 +1040,7 @@ static void draw_scene(SvHost *h, int overlay) {
     sv_pages_draw(h, out_w, out_h);
   }
   if (h->photo.open) draw_photo_hints(h, out_w, out_h);
+  if (h->inspect.open) draw_inspector(h, out_w, out_h);
   if (h->rewind != NULL) sv_draw_rewind(h, out_w, out_h);   /* SEG-131: the rewind surface owns the whole window while it is open */
   if (!h->menu_open && !h->stop_screen) (void)sv_draw_rewind_hint(h, out_w, out_h);
   draw_notice(h, out_w, out_h);
@@ -1221,6 +1248,10 @@ static void drop_renderer(SvHost *h) {
   if (h->second_tex != NULL) SDL_DestroyTexture(h->second_tex);
   h->second_tex = NULL;
   h->second_w = 0;
+  crt_state_destroy(&h->inspect.look);
+  crt_state_destroy(&h->inspect.marks);
+  if (h->inspect.probe != NULL) SDL_DestroyTexture(h->inspect.probe);
+  h->inspect.probe = NULL;
   tv_destroy(h->renderer, &h->tv);
   if (h->slot_tex != NULL) SDL_DestroyTexture(h->slot_tex);
   h->slot_tex = NULL;
@@ -1273,7 +1304,20 @@ int sv_host_tv_ready(SvHost *h) {
   if (h->last_w > 0) { ensure_texture(h, h->last_w + 2 * h->ext_side, h->last_h); (void)upload_picture(h); }
   return tv_make(h->renderer, &h->tv);
 }
-int sv_host_tv_active(const SvHost *h) { return h != NULL && h->settings.video.tv && h->tv.signal != NULL; }
+void sv_host_tv_next(SvHost *h) {
+  SvVideoSettings *v = &h->settings.video;
+  const int now = (int)sv_tv_preset(v);
+  char text[80];
+  if (!v->tv) {   /* on again as it was left */
+    v->tv = 1;
+    if (!sv_host_tv_ready(h)) { v->tv = 0; sv_host_toast(h, "CRT Television needs a graphics processor: Vulkan or Metal was not found"); return; }
+  } else if (now + 1 < SV_TV_CUSTOM) sv_tv_preset_apply(v, (SvTvPreset)(now + 1));
+  else { v->tv = 0; if (now != SV_TV_CUSTOM) sv_tv_preset_apply(v, SV_TV_SHARP); }   /* an own mix is kept for the next time */
+  snprintf(text, sizeof text, "CRT Television: %s", v->tv ? sv_tv_preset_name(sv_tv_preset(v)) : "off");
+  sv_host_toast(h, text);
+  sv_host_mark_dirty(h);
+}
+int sv_host_tv_active(const SvHost *h) { return h != NULL && h->settings.video.tv && h->tv.ready; }
 SvBlendMode sv_host_blend(const SvHost *h) { return h == NULL || sv_host_tv_active(h) ? SV_BLEND_OFF : h->settings.video.blend; }
 
 SvHost *sv_host_open(const SvHostConfig *cfg) {
@@ -1292,12 +1336,14 @@ SvHost *sv_host_open(const SvHostConfig *cfg) {
   sv_state_set_low_pictures(h->settings.rewind_low);
   h->global_ws = h->settings.video;
   h->global_cpu_speed = h->settings.cpu_speed;
+  memcpy(h->global_pad_type, h->settings.pad_type, sizeof h->global_pad_type);
+  h->auto_pad_six = -1;
   { /* per-game widescreen overlay (only with a trustworthy identity; never a title, a filename or an unvalidated string) */
     const char *id = cfg->profile_id != NULL ? cfg->profile_id : cfg->rom_sha256;
     h->profile_path[0] = '\0';
     if (id != NULL && cfg->platform_id != NULL && h->settings_path[0] != '\0' &&
         sv_profile_path(h->settings_path, cfg->platform_id, id, h->profile_path, sizeof h->profile_path) == 0) {
-      h->profile_options = (cfg->want_gpu ? (unsigned)SV_OPT_RENDERER : 0u) | (cfg->want_canvas ? (unsigned)SV_OPT_CANVAS_ALL : 0u);   /* ADR 0399, ADR 0419 */
+      h->profile_options = (cfg->want_gpu ? (unsigned)SV_OPT_RENDERER : 0u) | (cfg->want_canvas ? (unsigned)SV_OPT_CANVAS_ALL : 0u) | (cfg->system == SV_SYSTEM_GENESIS ? (unsigned)SV_OPT_PADS : 0u);   /* ADR 0399, ADR 0419, ADR 0426 */
       (void)sv_profile_load_options(&h->settings, h->profile_path, h->profile_options);   /* 2: the original game's profile (never written while a patch is active) */
       if (cfg->patch_id != NULL) {
         /* SEG-122: 3: the verified patch's defaults, 4: this variant's own profile. Fail closed: a bad identity or value means no override and the Vanilla behaviour. */
@@ -1322,6 +1368,7 @@ SvHost *sv_host_open(const SvHostConfig *cfg) {
     }
     h->profile_ws = h->settings.video;
     h->profile_cpu_speed = h->settings.cpu_speed;
+    memcpy(h->profile_pad_type, h->settings.pad_type, sizeof h->profile_pad_type);
   }
   h->diag = sv_diag_create();
   if (h->diag == NULL) { free(h); return NULL; }
@@ -1404,6 +1451,7 @@ void sv_host_set_audio(SvHost *h, SDL_AudioStream *stream) {
 }
 
 const SvSettings *sv_host_settings(const SvHost *h) { return &h->settings; }
+void sv_host_set_auto_pad(SvHost *h, int six_button) { h->auto_pad_six = six_button != 0; }
 
 int sv_host_rumble(SvHost *h, int player, uint16_t low, uint16_t high, uint32_t duration_ms) {
   SDL_Gamepad *pad;
@@ -2459,7 +2507,7 @@ static void run_menu(SvHost *h) {
         else if (b == SDL_GAMEPAD_BUTTON_BACK || b == SDL_GAMEPAD_BUTTON_GUIDE) sv_pages_close(h);
         else if (button_to_nav(b) == SV_NAV_BACK) sv_pages_back(h);
         else if (button_to_nav(b) != SV_NAV_NONE) sv_pages_apply(h, sv_menu_navigate(&h->menu, button_to_nav(b)));
-      } else if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && h->listen.kind == SV_LISTEN_PAD && h->cfg.system == SV_SYSTEM_SATURN && e.gaxis.value > 16000 &&
+      } else if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && h->listen.kind == SV_LISTEN_PAD && h->cfg.system != SV_SYSTEM_SMS && e.gaxis.value > 16000 &&
                  (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
         h->last_input_pad = 1;
         sv_pages_listen_pad(h, e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ? SV_PAD_LTRIGGER : SV_PAD_RTRIGGER);
@@ -2637,6 +2685,10 @@ static int pad_is_bound(const SvHost *h, int button) {
   int p, a;
   for (p = 0; p < SV_PLAYERS; ++p) for (a = 0; a < SV_ACT_COUNT; ++a) if (h->settings.bind[h->cfg.system].pad[p][a] == button) return 1;
   return 0;
+}
+/* Whether holding both triggers is play, not the rewind shortcut: always on Saturn (L and R), on the others once the player gave BOTH to the game (ADR 0426: Mode alone keeps it). */
+int sv_host_triggers_are_buttons(const SvHost *h) {
+  return h->cfg.system == SV_SYSTEM_SATURN || (pad_is_bound(h, SV_PAD_LTRIGGER) && pad_is_bound(h, SV_PAD_RTRIGGER));
 }
 
 int sv_host_open_rewind(SvHost *h) {
@@ -2869,7 +2921,7 @@ static void auto_save(SvHost *h) {
 
 void sv_host_service(SvHost *h, SvSample *out) {
   SDL_Event e;
-  int open_menu = 0, p, want_rewind = 0, want_photo = 0;
+  int open_menu = 0, p, want_rewind = 0, want_photo = 0, want_inspect = 0;
   memset(out, 0, sizeof *out);
   auto_resume(h);
   while (SDL_PollEvent(&e)) {
@@ -2902,6 +2954,15 @@ void sv_host_service(SvHost *h, SvSample *out) {
         sv_host_mark_dirty(h);
         sv_host_toast(h, names[h->settings.video.net_info]);
       }
+      else if (sc == SDL_SCANCODE_F9 && !key_is_bound(h, sc)) {   /* ADR 0418: the looks in the running game */
+        if ((e.key.mod & SDL_KMOD_SHIFT) == 0) sv_host_tv_next(h);
+        else if (sv_host_tv_active(h)) { h->tv_split = !h->tv_split; sv_host_toast(h, h->tv_split ? "Split view: original | television" : "Split view off"); }
+        else sv_host_toast(h, "Split view needs CRT Television (F9)");
+      }
+      else if (sc == SDL_SCANCODE_F10) {   /* ADR 0420 */
+        if ((e.key.mod & SDL_KMOD_SHIFT) != 0) inspect_marks(h); else want_inspect = 1;
+        inspect_key_used(h, sc);
+      }
       else if (sc == SDL_SCANCODE_F3 && h->perf != NULL) {   /* SEG-125: cycle the performance overlay without leaving the game */
         static const char *const names[] = {"Performance overlay: off", "Performance overlay: player", "Performance overlay: developer"};
         h->settings.video.perf_overlay = (h->settings.video.perf_overlay + 1) % 3;
@@ -2924,12 +2985,13 @@ void sv_host_service(SvHost *h, SvSample *out) {
     run_menu(h);
     out->menu_was_open = 1;
     if (h->want_photo) { want_photo = 1; h->want_photo = 0; }
+    if (h->want_inspect) { want_inspect = 1; h->want_inspect = 0; }
     if (h->want_rewind) { want_rewind = 1; h->want_rewind = 0; }   /* the Rewind row of the pause menu: open the surface once the menu is gone */
     sv_perf_resync(h->perf, paused_from);   /* a pause is not a slow frame: the interval clock restarts and the pause is reported separately */
   }
   if (h->back_since != 0u && SDL_GetTicks() - h->back_since >= SV_BACK_HOLD_MS) { h->back_since = 0u; want_rewind = 1; }   /* its release then means nothing */
   {  /* both analog triggers held for a short, debounced interval (a deliberate chord, never a game input); re-armed when a trigger is released */
-    const int both = h->trigger_l > 16000 && h->trigger_r > 16000 && h->cfg.system != SV_SYSTEM_SATURN;   /* there the triggers are L and R */
+    const int both = h->trigger_l > 16000 && h->trigger_r > 16000 && !sv_host_triggers_are_buttons(h);
     if (!both) { h->trigger_since = 0u; if (h->trigger_l < 8000 || h->trigger_r < 8000) h->trigger_latched = 0; }
     else if (h->trigger_since == 0u) h->trigger_since = SDL_GetTicks();
     else if (!h->trigger_latched && SDL_GetTicks() - h->trigger_since >= 350u) { h->trigger_latched = 1; want_rewind = 1; }
@@ -2943,6 +3005,13 @@ void sv_host_service(SvHost *h, SvSample *out) {
   if (want_photo && !h->quit) {
     const uint64_t paused_from = sv_perf_span_begin(h->perf);
     if (sv_host_open_photo(h)) out->menu_was_open = 1;
+    sv_perf_resync(h->perf, paused_from);
+  }
+  if (h->inspect.open) inspect_key_used(h, SDL_SCANCODE_N);   /* repeated while a picture was made */
+  if ((want_inspect || (h->inspect.open && h->frames_presented != h->inspect.from)) && !h->quit && h->last_w > 0) {
+    const uint64_t paused_from = sv_perf_span_begin(h->perf);
+    inspect_run(h);
+    out->menu_was_open = 1;
     sv_perf_resync(h->perf, paused_from);
   }
   perf_sync(h);

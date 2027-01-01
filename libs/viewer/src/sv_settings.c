@@ -9,7 +9,7 @@
 #define SV_SETTINGS_MAX_TEXT 32768u
 
 static const char *const system_keys[SV_SYSTEM_COUNT] = {"genesis", "sms", "saturn"};
-static const char *const action_keys[SV_ACT_COUNT] = {"up", "down", "left", "right", "b1", "b2", "b3", "start", "pause", "b4", "b5", "b6", "l", "r"};
+static const char *const action_keys[SV_ACT_COUNT] = {"up", "down", "left", "right", "b1", "b2", "b3", "start", "pause", "b4", "b5", "b6", "l", "r", "mode"};
 static const char *const preset_names[SV_CRT_COUNT] = {"Pixel Perfect", "CRT Soft", "CRT Classic", "CRT Arcade", "Custom"};
 
 const char *sv_system_name(SvSystem system) { return system == SV_SYSTEM_SMS ? "Master System" : system == SV_SYSTEM_SATURN ? "Saturn" : "Genesis"; }
@@ -17,9 +17,9 @@ const char *sv_system_key(SvSystem system) { return system_keys[(unsigned)system
 const char *sv_crt_preset_name(SvCrtPreset preset) { return (unsigned)preset < SV_CRT_COUNT ? preset_names[preset] : preset_names[0]; }
 
 const char *sv_action_label(SvSystem system, SvAction action) {
-  static const char *const genesis[SV_ACT_COUNT] = {"Up", "Down", "Left", "Right", "A", "B", "C", "Start", "-", "-", "-", "-", "-", "-"};
-  static const char *const sms[SV_ACT_COUNT] = {"Up", "Down", "Left", "Right", "Button 1", "Button 2", "-", "-", "Pause", "-", "-", "-", "-", "-"};
-  static const char *const saturn[SV_ACT_COUNT] = {"Up", "Down", "Left", "Right", "A", "B", "C", "Start", "-", "X", "Y", "Z", "L", "R"};
+  static const char *const genesis[SV_ACT_COUNT] = {"Up", "Down", "Left", "Right", "A", "B", "C", "Start", "-", "X", "Y", "Z", "-", "-", "Mode"};
+  static const char *const sms[SV_ACT_COUNT] = {"Up", "Down", "Left", "Right", "Button 1", "Button 2", "-", "-", "Pause", "-", "-", "-", "-", "-", "-"};
+  static const char *const saturn[SV_ACT_COUNT] = {"Up", "Down", "Left", "Right", "A", "B", "C", "Start", "-", "X", "Y", "Z", "L", "R", "-"};
   if ((unsigned)action >= SV_ACT_COUNT) return "-";
   return system == SV_SYSTEM_SMS ? sms[action] : system == SV_SYSTEM_SATURN ? saturn[action] : genesis[action];
 }
@@ -29,7 +29,9 @@ int sv_action_available(SvSystem system, int player, SvAction action) {
   switch (action) {
     case SV_ACT_UP: case SV_ACT_DOWN: case SV_ACT_LEFT: case SV_ACT_RIGHT: case SV_ACT_BUTTON1: case SV_ACT_BUTTON2: return 1;
     case SV_ACT_BUTTON3: case SV_ACT_START: return system != SV_SYSTEM_SMS;
-    case SV_ACT_BUTTON4: case SV_ACT_BUTTON5: case SV_ACT_BUTTON6: case SV_ACT_SHOULDER_L: case SV_ACT_SHOULDER_R: return system == SV_SYSTEM_SATURN;
+    case SV_ACT_BUTTON4: case SV_ACT_BUTTON5: case SV_ACT_BUTTON6: return system != SV_SYSTEM_SMS;
+    case SV_ACT_SHOULDER_L: case SV_ACT_SHOULDER_R: return system == SV_SYSTEM_SATURN;
+    case SV_ACT_MODE: return system == SV_SYSTEM_GENESIS;
     case SV_ACT_PAUSE: return system == SV_SYSTEM_SMS && player == 0; /* the Pause button is a console button, wired to Player 1's slot only */
     default: return 0;
   }
@@ -54,9 +56,7 @@ void sv_video_defaults(SvVideoSettings *v) {
   v->canvas_field = 100;
   v->canvas_style = SV_CANVAS_NATURAL;
   v->tv_scaling = 1;   /* ADR 0418 */
-  v->tv_scanlines = SV_TV_SCANLINES_DEFAULT;
-  v->tv_mask = SV_TV_MASK_DEFAULT;
-  v->tv_curvature = SV_TV_CURVATURE_DEFAULT;
+  sv_tv_preset_apply(v, SV_TV_SHARP);
 }
 
 void sv_apply_crt_preset(SvVideoSettings *v, SvCrtPreset preset) {
@@ -86,17 +86,24 @@ void sv_bindings_defaults(SvSettings *s, SvSystem system) {
   b->key[1][SV_ACT_UP] = SV_KEY_I; b->key[1][SV_ACT_DOWN] = SV_KEY_K; b->key[1][SV_ACT_LEFT] = SV_KEY_J; b->key[1][SV_ACT_RIGHT] = SV_KEY_L;
   b->key[1][SV_ACT_BUTTON1] = SV_KEY_U; b->key[1][SV_ACT_BUTTON2] = SV_KEY_O;
   if (system != SV_SYSTEM_SMS) { b->key[1][SV_ACT_BUTTON3] = SV_KEY_P; b->key[1][SV_ACT_START] = SV_KEY_RSHIFT; }
-  if (system == SV_SYSTEM_SATURN) {   /* the upper row sits above A B C: A S D over Z X C, with Q and W as L and R; Player 2: Y G H, B N */
+  if (system != SV_SYSTEM_SMS) {   /* the upper row X Y Z sits above A B C: A S D over Z X C; Player 2: Y G H */
     b->key[0][SV_ACT_BUTTON4] = SV_KEY_A; b->key[0][SV_ACT_BUTTON5] = SV_KEY_S; b->key[0][SV_ACT_BUTTON6] = SV_KEY_D;
-    b->key[0][SV_ACT_SHOULDER_L] = SV_KEY_Q; b->key[0][SV_ACT_SHOULDER_R] = SV_KEY_W;
     b->key[1][SV_ACT_BUTTON4] = SV_KEY_Y; b->key[1][SV_ACT_BUTTON5] = SV_KEY_G; b->key[1][SV_ACT_BUTTON6] = SV_KEY_H;
+  }
+  if (system == SV_SYSTEM_GENESIS) { b->key[0][SV_ACT_MODE] = SV_KEY_Q; b->key[1][SV_ACT_MODE] = SV_KEY_T; }   /* ADR 0426 */
+  if (system == SV_SYSTEM_SATURN) {   /* Q and W as L and R; Player 2: B N */
+    b->key[0][SV_ACT_SHOULDER_L] = SV_KEY_Q; b->key[0][SV_ACT_SHOULDER_R] = SV_KEY_W;
     b->key[1][SV_ACT_SHOULDER_L] = SV_KEY_B; b->key[1][SV_ACT_SHOULDER_R] = SV_KEY_N;
   }
   /* Gamepads: the same layout for both players (each player uses the pad assigned to its slot). */
   for (p = 0; p < SV_PLAYERS; ++p) {
     b->pad[p][SV_ACT_UP] = SV_PAD_DPAD_UP; b->pad[p][SV_ACT_DOWN] = SV_PAD_DPAD_DOWN; b->pad[p][SV_ACT_LEFT] = SV_PAD_DPAD_LEFT;
     b->pad[p][SV_ACT_RIGHT] = SV_PAD_DPAD_RIGHT; b->pad[p][SV_ACT_BUTTON1] = SV_PAD_SOUTH; b->pad[p][SV_ACT_BUTTON2] = SV_PAD_EAST;
-    if (system == SV_SYSTEM_GENESIS) { b->pad[p][SV_ACT_BUTTON3] = SV_PAD_WEST; b->pad[p][SV_ACT_START] = SV_PAD_START; }
+    if (system == SV_SYSTEM_GENESIS) {
+      b->pad[p][SV_ACT_BUTTON3] = SV_PAD_WEST; b->pad[p][SV_ACT_START] = SV_PAD_START;
+      b->pad[p][SV_ACT_BUTTON4] = SV_PAD_LSHOULDER; b->pad[p][SV_ACT_BUTTON5] = SV_PAD_NORTH; b->pad[p][SV_ACT_BUTTON6] = SV_PAD_RSHOULDER;   /* ADR 0426 */
+      b->pad[p][SV_ACT_MODE] = SV_PAD_LTRIGGER;
+    }
     if (system == SV_SYSTEM_SATURN) {
       b->pad[p][SV_ACT_BUTTON3] = SV_PAD_RSHOULDER; b->pad[p][SV_ACT_START] = SV_PAD_START;
       b->pad[p][SV_ACT_BUTTON4] = SV_PAD_WEST; b->pad[p][SV_ACT_BUTTON5] = SV_PAD_NORTH; b->pad[p][SV_ACT_BUTTON6] = SV_PAD_LSHOULDER;
@@ -138,9 +145,17 @@ void sv_settings_sanitize(SvSettings *s) {
   v->brightness = clampi(v->brightness, 50, 150);
   v->tv = v->tv != 0;
   v->tv_scaling = v->tv_scaling != 0;
+  v->tv_dots = clampi(v->tv_dots, 0, 100);
+  v->tv_softness = clampi(v->tv_softness, 0, 100);
+  v->tv_bleed = clampi(v->tv_bleed, 0, 100);
+  v->tv_brightness = clampi(v->tv_brightness, 50, 150);
+  v->tv_colour = clampi(v->tv_colour, 0, 200);
+  v->tv_warmth = clampi(v->tv_warmth, -100, 100);
   v->tv_scanlines = clampi(v->tv_scanlines, 0, 100);
   v->tv_mask = clampi(v->tv_mask, 0, 100);
   v->tv_curvature = clampi(v->tv_curvature, 0, 100);
+  v->tv_glow = clampi(v->tv_glow, 0, 100);
+  v->tv_phosphors = clampi(v->tv_phosphors, SV_TV_STRIPES, SV_TV_PHOSPHORS - 1);
   v->vsync = v->vsync != 0;
   v->show_fps = v->show_fps != 0;
   v->perf_overlay = clampi(v->perf_overlay, 0, 2);
@@ -175,6 +190,7 @@ void sv_settings_sanitize(SvSettings *s) {
   s->deadzone = clampi(s->deadzone, 5, 60);
   s->rumble = s->rumble != 0;
   s->cpu_speed = clampi(s->cpu_speed, 0, SV_CPU_SPEED_MAX);
+  for (p = 0; p < SV_PLAYERS; ++p) if ((unsigned)s->pad_type[p] >= (unsigned)SV_PAD_TYPE_COUNT) s->pad_type[p] = SV_PAD_TYPE_AUTO;
   if (s->menu_key <= 0 || s->menu_key >= 512) s->menu_key = SV_KEY_ESCAPE;
   s->pad_name[sizeof s->pad_name - 1u] = '\0';
   for (sys = 0; sys < SV_SYSTEM_COUNT; ++sys)
@@ -266,9 +282,17 @@ static int apply_pair(SvSettings *s, const char *key, const char *value) {
   else if (strcmp(key, "video.curvature") == 0) s->video.curvature = v;
   else if (strcmp(key, "video.tv") == 0) s->video.tv = v;
   else if (strcmp(key, "video.tv_scaling") == 0) s->video.tv_scaling = v;
+  else if (strcmp(key, "video.tv_dots") == 0) s->video.tv_dots = v;
+  else if (strcmp(key, "video.tv_softness") == 0) s->video.tv_softness = v;
+  else if (strcmp(key, "video.tv_bleed") == 0) s->video.tv_bleed = v;
+  else if (strcmp(key, "video.tv_brightness") == 0) s->video.tv_brightness = v;
+  else if (strcmp(key, "video.tv_colour") == 0) s->video.tv_colour = v;
+  else if (strcmp(key, "video.tv_warmth") == 0) s->video.tv_warmth = v;
   else if (strcmp(key, "video.tv_scanlines") == 0) s->video.tv_scanlines = v;
   else if (strcmp(key, "video.tv_mask") == 0) s->video.tv_mask = v;
   else if (strcmp(key, "video.tv_curvature") == 0) s->video.tv_curvature = v;
+  else if (strcmp(key, "video.tv_glow") == 0) s->video.tv_glow = v;
+  else if (strcmp(key, "video.tv_phosphors") == 0) s->video.tv_phosphors = v;
   else if (strcmp(key, "video.bloom") == 0) s->video.bloom = v;
   else if (strcmp(key, "video.brightness") == 0) s->video.brightness = v;
   else if (strcmp(key, "video.vsync") == 0) s->video.vsync = v;
@@ -306,13 +330,32 @@ static int apply_pair(SvSettings *s, const char *key, const char *value) {
   else if (strcmp(key, "input.rumble") == 0) s->rumble = v;
   else if (strcmp(key, "system.cpu_speed") == 0) s->cpu_speed = v;
   else if (strcmp(key, "input.menu_key") == 0) s->menu_key = v;
+  else if (strcmp(key, "input.pad_type1") == 0) s->pad_type[0] = v;
+  else if (strcmp(key, "input.pad_type2") == 0) s->pad_type[1] = v;
   else if (match_binding(key, &sys, &player, &action, &is_pad)) { if (is_pad) s->bind[sys].pad[player][action] = v; else s->bind[sys].key[player][action] = v; }
   else return 0;
   return 1;
 }
 
+/* ADR 0426: a settings file older than the six-button pad says nothing about its four buttons, which then have their defaults. A default never takes an input the file
+ * gives to something else: that button starts unbound. `seen[player][0 key | 1 pad]`: the actions the file states. */
+static void settle_new_actions(SvSettings *s, unsigned seen[SV_PLAYERS][2]) {
+  static const SvAction added[] = {SV_ACT_BUTTON4, SV_ACT_BUTTON5, SV_ACT_BUTTON6, SV_ACT_MODE};
+  SvBindings *b = &s->bind[SV_SYSTEM_GENESIS];
+  size_t i;
+  int p;
+  for (p = 0; p < SV_PLAYERS; ++p)
+    for (i = 0; i < sizeof added / sizeof added[0]; ++i) {
+      SvBindingOwner owner;
+      const int a = (int)added[i];
+      if ((seen[p][0] >> a & 1u) == 0u && sv_find_key_conflict(s, SV_SYSTEM_GENESIS, b->key[p][a], p, added[i], &owner) && (seen[owner.player][0] >> (unsigned)owner.action & 1u) != 0u) b->key[p][a] = 0;
+      if ((seen[p][1] >> a & 1u) == 0u && sv_find_pad_conflict(s, SV_SYSTEM_GENESIS, b->pad[p][a], p, added[i], &owner) && (seen[owner.player][1] >> (unsigned)owner.action & 1u) != 0u) b->pad[p][a] = -1;
+    }
+}
+
 size_t sv_settings_parse(SvSettings *s, const char *text, size_t length) {
   size_t recognised = 0, at = 0;
+  unsigned seen[SV_PLAYERS][2] = {{0u, 0u}, {0u, 0u}};
   if (text == NULL) return 0;
   if (length > SV_SETTINGS_MAX_TEXT) length = SV_SETTINGS_MAX_TEXT;
   while (at < length) {
@@ -327,9 +370,14 @@ size_t sv_settings_parse(SvSettings *s, const char *text, size_t length) {
     eq = strchr(line, '=');
     if (eq == NULL) continue;
     *eq = '\0';
-    if (apply_pair(s, line, eq + 1)) ++recognised;
+    if (apply_pair(s, line, eq + 1)) {
+      int sys, player, action, is_pad;
+      ++recognised;
+      if (match_binding(line, &sys, &player, &action, &is_pad) && sys == SV_SYSTEM_GENESIS) seen[player][is_pad] |= 1u << (unsigned)action;
+    }
   }
   sv_settings_sanitize(s);
+  settle_new_actions(s, seen);
   return recognised;
 }
 
@@ -371,15 +419,28 @@ size_t sv_settings_format(const SvSettings *s, char *out, size_t cap) {
   if (s->video.blend != SV_BLEND_OFF) EMIT("video.blend=%d\n", (int)s->video.blend);
   if (s->video.tv != 0) EMIT("video.tv=1\n");   /* ADR 0418 */
   if (s->video.tv_scaling != 1) EMIT("video.tv_scaling=%d\n", s->video.tv_scaling);
-  if (s->video.tv_scanlines != SV_TV_SCANLINES_DEFAULT) EMIT("video.tv_scanlines=%d\n", s->video.tv_scanlines);
-  if (s->video.tv_mask != SV_TV_MASK_DEFAULT) EMIT("video.tv_mask=%d\n", s->video.tv_mask);
-  if (s->video.tv_curvature != SV_TV_CURVATURE_DEFAULT) EMIT("video.tv_curvature=%d\n", s->video.tv_curvature);
+  { /* what differs from the first look */
+    SvVideoSettings first = s->video;
+    sv_tv_preset_apply(&first, SV_TV_SHARP);
+    if (s->video.tv_dots != first.tv_dots) EMIT("video.tv_dots=%d\n", s->video.tv_dots);
+    if (s->video.tv_softness != first.tv_softness) EMIT("video.tv_softness=%d\n", s->video.tv_softness);
+    if (s->video.tv_bleed != first.tv_bleed) EMIT("video.tv_bleed=%d\n", s->video.tv_bleed);
+    if (s->video.tv_brightness != first.tv_brightness) EMIT("video.tv_brightness=%d\n", s->video.tv_brightness);
+    if (s->video.tv_colour != first.tv_colour) EMIT("video.tv_colour=%d\n", s->video.tv_colour);
+    if (s->video.tv_warmth != first.tv_warmth) EMIT("video.tv_warmth=%d\n", s->video.tv_warmth);
+    if (s->video.tv_scanlines != first.tv_scanlines) EMIT("video.tv_scanlines=%d\n", s->video.tv_scanlines);
+    if (s->video.tv_mask != first.tv_mask) EMIT("video.tv_mask=%d\n", s->video.tv_mask);
+    if (s->video.tv_curvature != first.tv_curvature) EMIT("video.tv_curvature=%d\n", s->video.tv_curvature);
+    if (s->video.tv_glow != first.tv_glow) EMIT("video.tv_glow=%d\n", s->video.tv_glow);
+    if (s->video.tv_phosphors != first.tv_phosphors) EMIT("video.tv_phosphors=%d\n", s->video.tv_phosphors);
+  }
   if (s->cpu_speed != 0) EMIT("system.cpu_speed=%d\n", s->cpu_speed);
   EMIT("video.widescreen=%s\n", widescreen_keys[(unsigned)s->video.widescreen < SV_WIDESCREEN_COUNT ? s->video.widescreen : SV_WIDESCREEN_ORIGINAL]);
   EMIT("video.widescreen_side_style=%s\n", side_style_keys[(unsigned)s->video.widescreen_side_style < SV_SIDE_COUNT ? s->video.widescreen_side_style : SV_SIDE_COMFORT]);
   EMIT("video.widescreen_width=%d\n", s->video.widescreen_width);
   if (sv_ratio_valid(s->video.widescreen_ratio)) { char r_[24]; EMIT("video.widescreen_ratio=%s\n", sv_ratio_format(s->video.widescreen_ratio, r_, sizeof r_)); } /* SEG-139: written only when set, so existing files stay byte-identical and a previous release ignores the unknown key */
   EMIT("audio.volume=%d\naudio.muted=%d\ninput.deadzone=%d\ninput.rumble=%d\ninput.menu_key=%d\n", s->audio.volume, s->audio.muted, s->deadzone, s->rumble, s->menu_key);
+  for (p = 0; p < SV_PLAYERS; ++p) if (s->pad_type[p] != SV_PAD_TYPE_AUTO) EMIT("input.pad_type%d=%d\n", p + 1, s->pad_type[p]);   /* ADR 0426: likewise only when chosen */
   if (s->rewind_low != 0) EMIT("rewind.low_resolution=%d\n", s->rewind_low);   /* written only when chosen, so existing settings files are byte-identical */
   if (s->pad_name[0] != '\0') EMIT("pad_name=%s\n", s->pad_name);
   for (sys = 0; sys < SV_SYSTEM_COUNT; ++sys)
@@ -701,6 +762,8 @@ static const struct { const char *name, *key; unsigned bit; OptionValue values[1
   {NULL, "video.canvas_field=", SV_OPT_CANVAS_FIELD, {{NULL, 0}}},
   {NULL, "video.canvas_style=", SV_OPT_CANVAS_STYLE, {{NULL, 0}}},
   {NULL, "video.canvas_choices=", SV_OPT_CANVAS_CHOICES, {{NULL, 0}}},
+  {NULL, "input.pad_type1=", SV_OPT_PAD1, {{NULL, 0}}},   /* ADR 0426 */
+  {NULL, "input.pad_type2=", SV_OPT_PAD2, {{NULL, 0}}},
 };
 #define K_OPTIONS (sizeof k_options / sizeof k_options[0])
 
@@ -726,6 +789,8 @@ static int option_get(const SvSettings *s, unsigned bit) {
     case SV_OPT_CANVAS_FIELD: return s->video.canvas_field;
     case SV_OPT_CANVAS_STYLE: return s->video.canvas_style;
     case SV_OPT_CANVAS_CHOICES: return s->video.canvas_choices;
+    case SV_OPT_PAD1: return s->pad_type[0];
+    case SV_OPT_PAD2: return s->pad_type[1];
     default: return (int)s->video.volume;
   }
 }
@@ -751,6 +816,8 @@ static void option_set(SvSettings *s, unsigned bit, int v) {
     case SV_OPT_CANVAS_FIELD: s->video.canvas_field = v; break;
     case SV_OPT_CANVAS_STYLE: s->video.canvas_style = v; break;
     case SV_OPT_CANVAS_CHOICES: s->video.canvas_choices = v; break;
+    case SV_OPT_PAD1: s->pad_type[0] = v; break;
+    case SV_OPT_PAD2: s->pad_type[1] = v; break;
     default: s->video.volume = (SvVolumeMode)v; break;
   }
 }
@@ -775,6 +842,38 @@ SvHardwarePreset sv_hardware_preset(const SvVideoSettings *v) {
   return SV_HW_CUSTOM;
 }
 const char *sv_hardware_preset_name(SvHardwarePreset p) { return (unsigned)p < (unsigned)SV_HW_CUSTOM ? k_hw_presets[p].name : "Custom"; }
+
+/* ADR 0418 */
+static const struct { const char *name; int softness, bleed, dots, scanlines, mask, phosphors, glow, curvature, brightness, colour, warmth; } k_tv_presets[SV_TV_CUSTOM] = {
+  {"Sharp Television", 0, 0, 100, 60, 30, SV_TV_STRIPES, 0, 10, 100, 100, 0},
+  {"Clean", 0, 0, 100, 0, 0, SV_TV_STRIPES, 0, 0, 100, 100, 0},
+  {"Living Room", 65, 100, 100, 50, 30, SV_TV_SLOTS, 15, 15, 100, 100, 0},
+  {"Arcade Monitor", 10, 10, 100, 90, 50, SV_TV_DOTS, 25, 20, 105, 110, 0},
+  {"Old Set", 100, 100, 100, 40, 40, SV_TV_SLOTS, 55, 45, 100, 85, 40},
+};
+void sv_tv_preset_apply(SvVideoSettings *v, SvTvPreset p) {
+  if ((unsigned)p >= (unsigned)SV_TV_CUSTOM) return;
+  v->tv_softness = k_tv_presets[p].softness;
+  v->tv_bleed = k_tv_presets[p].bleed;
+  v->tv_dots = k_tv_presets[p].dots;
+  v->tv_scanlines = k_tv_presets[p].scanlines;
+  v->tv_mask = k_tv_presets[p].mask;
+  v->tv_phosphors = k_tv_presets[p].phosphors;
+  v->tv_glow = k_tv_presets[p].glow;
+  v->tv_curvature = k_tv_presets[p].curvature;
+  v->tv_brightness = k_tv_presets[p].brightness;
+  v->tv_colour = k_tv_presets[p].colour;
+  v->tv_warmth = k_tv_presets[p].warmth;
+}
+SvTvPreset sv_tv_preset(const SvVideoSettings *v) {
+  int p;
+  for (p = 0; p < SV_TV_CUSTOM; ++p)
+    if (v->tv_softness == k_tv_presets[p].softness && v->tv_bleed == k_tv_presets[p].bleed && v->tv_dots == k_tv_presets[p].dots && v->tv_scanlines == k_tv_presets[p].scanlines &&
+        v->tv_mask == k_tv_presets[p].mask && v->tv_phosphors == k_tv_presets[p].phosphors && v->tv_glow == k_tv_presets[p].glow && v->tv_curvature == k_tv_presets[p].curvature &&
+        v->tv_brightness == k_tv_presets[p].brightness && v->tv_colour == k_tv_presets[p].colour && v->tv_warmth == k_tv_presets[p].warmth) return (SvTvPreset)p;
+  return SV_TV_CUSTOM;
+}
+const char *sv_tv_preset_name(SvTvPreset p) { return (unsigned)p < (unsigned)SV_TV_CUSTOM ? k_tv_presets[p].name : "Custom"; }
 
 /* ADR 0419 */
 static const struct { int resolution, antialias, shadows, reflections, detail, glow, style; } k_canvas_presets[SV_CANVAS_PRESET_CUSTOM] = {

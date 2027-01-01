@@ -12,7 +12,8 @@
  *   image <64 hex>            the effective (possibly patched) image the session ran on
  *   variant <64 hex|vanilla>  the patch/package identity (vanilla = none)
  *   digest <profile>          which machine-state digest the checkpoints use (e.g. machine-0003); checkpoints are enforced only when the replaying machine uses the same profile
- *   <frame> <player> <mask>   player 1|2; mask 0..255 decimal: that player's pad held from <frame> on (a pad starts released)
+ *   pads <3|6> <3|6>          optional, before the first event: the pad in port 1 and port 2 (ADR 0426). Written only when a port has a six-button pad; absent = three-button pads
+ *   <frame> <player> <mask>   player 1|2; mask 0..255 decimal (0..4095 on a six-button port): that player's pad held from <frame> on (a pad starts released)
  *   checkpoint <frame> <64 hex>  also at the END frame: the final checkpoint always lies on the end marker, so a divergence anywhere before it cannot go unseen
  *   end <frame>               the recording lasted until <frame>; a file without it is refused on replay
  *
@@ -43,7 +44,7 @@ typedef struct SvSessionIdentity {
   char digest_profile[40]; /* the checkpoint digest profile of the machine (no spaces) */
 } SvSessionIdentity;
 
-typedef struct SvSessionEvent { uint64_t frame; uint8_t player; uint8_t mask; } SvSessionEvent;
+typedef struct SvSessionEvent { uint64_t frame; uint16_t mask; uint8_t player; } SvSessionEvent;
 typedef struct SvSessionCheckpoint { uint64_t frame; uint8_t digest[32]; } SvSessionCheckpoint;
 
 static inline void sv_session_hex(const uint8_t *bytes, char out[65]) {
@@ -79,7 +80,7 @@ typedef struct SvSessionRecorder {
   FILE *file;
   uint32_t events;
   uint32_t max_events;        /* SV_SESSION_MAX_EVENTS unless a test lowers it */
-  uint8_t last[2];
+  uint16_t last[2];
   uint64_t next_checkpoint;
   int finished;               /* the end marker was written and the file closed */
   char message[200];          /* why the recording ended early (capacity, I/O), or the final summary */
@@ -115,9 +116,23 @@ static inline SvSessionRecordResult sv_session_record_end(SvSessionRecorder *r, 
   return SV_SESSION_RECORD_OK;
 }
 
+/* Names the pads in the two ports, once, before the first event: nonzero = six-button. Two three-button pads write nothing (the format's default). */
+static inline SvSessionRecordResult sv_session_record_pad_types(SvSessionRecorder *r, const uint8_t six_button[2]) {
+  if (!sv_session_record_active(r)) return SV_SESSION_RECORD_CLOSED;
+  if (six_button[0] == 0U && six_button[1] == 0U) return SV_SESSION_RECORD_OK;
+  if (fprintf(r->file, "pads %c %c\n", six_button[0] != 0U ? '6' : '3', six_button[1] != 0U ? '6' : '3') < 0 || fflush(r->file) != 0) {
+    snprintf(r->message, sizeof r->message, "recording stopped: the file could not be written");
+    fclose(r->file);
+    r->file = NULL;
+    r->finished = 1;
+    return SV_SESSION_RECORD_ERROR;
+  }
+  return SV_SESSION_RECORD_OK;
+}
+
 /* Stamps the pads held from `frame` on. Only changes are written. At capacity the recording is ended at `frame` with an explicit marker (a valid, replayable
  * prefix) and SV_SESSION_RECORD_CAPACITY is returned; the caller reports r->message and stops recording. */
-static inline SvSessionRecordResult sv_session_record_pads(SvSessionRecorder *r, uint64_t frame, const uint8_t pad[2]) {
+static inline SvSessionRecordResult sv_session_record_pads(SvSessionRecorder *r, uint64_t frame, const uint16_t pad[2]) {
   int p;
   if (!sv_session_record_active(r)) return SV_SESSION_RECORD_CLOSED;
   for (p = 0; p < 2; ++p) {
@@ -172,7 +187,8 @@ typedef struct SvSessionReplay {
   uint32_t compared;              /* checkpoints actually compared and equal (never counts a checkpoint that was not enforced) */
   uint64_t end_frame;
   int variant_mismatch;           /* identity differed and --allow-variant admitted it, or the digest profile differs: checkpoints are NOT enforced, so the replay is never reported as verified */
-  uint8_t pad[2];                 /* the pads currently held */
+  uint16_t pad[2];                /* the pads currently held */
+  uint8_t six_button[2];          /* the recorded pads: nonzero = six-button */
   char note[240];                 /* the reported mismatch when one was admitted */
 } SvSessionReplay;
 
@@ -200,7 +216,7 @@ static inline int sv_session_replay_load(SvSessionReplay *p, const char *path, c
   FILE *f = fopen(path, "rb");
   char line[SV_SESSION_MAX_LINE + 2];
   unsigned long line_no = 0U;
-  int have_platform = 0, have_image = 0, have_variant = 0, have_digest = 0, have_end = 0;
+  int have_platform = 0, have_image = 0, have_variant = 0, have_digest = 0, have_pads = 0, have_end = 0;
   uint64_t last_checkpoint = 0U;
   int have_checkpoint = 0;
   uint64_t last_frame = 0U;
@@ -232,6 +248,12 @@ static inline int sv_session_replay_load(SvSessionReplay *p, const char *path, c
     } else if (strcmp(a, "digest") == 0) {
       if (sscanf(line, "digest %39s", p->identity.digest_profile) != 1) { snprintf(error, cap, "recording line %lu is malformed", line_no); goto fail; }
       have_digest = 1;
+    } else if (strcmp(a, "pads") == 0) {
+      char extra[8];
+      if (have_pads || p->count != 0U || sscanf(line, "pads %159s %159s %7s", b, c, extra) != 2 || (strcmp(b, "3") != 0 && strcmp(b, "6") != 0) || (strcmp(c, "3") != 0 && strcmp(c, "6") != 0)) { snprintf(error, cap, "recording line %lu is malformed", line_no); goto fail; }
+      p->six_button[0] = (uint8_t)(b[0] == '6');
+      p->six_button[1] = (uint8_t)(c[0] == '6');
+      have_pads = 1;
     } else if (strcmp(a, "checkpoint") == 0) {
       uint64_t frame;
       uint8_t digest[32];
@@ -256,7 +278,7 @@ static inline int sv_session_replay_load(SvSessionReplay *p, const char *path, c
       uint64_t frame, player, mask;
       char extra[8];
       if (sscanf(line, "%159s %159s %159s %7s", a, b, c, extra) != 3 || !sv_session_parse_u64(a, &frame) || !sv_session_parse_u64(b, &player) || !sv_session_parse_u64(c, &mask) ||
-          (player != 1U && player != 2U) || mask > 255U) { snprintf(error, cap, "recording line %lu is malformed", line_no); goto fail; }
+          (player != 1U && player != 2U) || mask > (p->six_button[player - 1U] != 0U ? 4095U : 255U)) { snprintf(error, cap, "recording line %lu is malformed", line_no); goto fail; }
       if (frame < last_frame) { snprintf(error, cap, "recording line %lu goes back in time (frame %llu after %llu)", line_no, (unsigned long long)frame, (unsigned long long)last_frame); goto fail; }
       if (p->count >= SV_SESSION_MAX_EVENTS) { snprintf(error, cap, "the recording has more than %u events", SV_SESSION_MAX_EVENTS); goto fail; }
       if (p->count % 1024U == 0U) {
@@ -266,7 +288,7 @@ static inline int sv_session_replay_load(SvSessionReplay *p, const char *path, c
       }
       p->events[p->count].frame = frame;
       p->events[p->count].player = (uint8_t)player;
-      p->events[p->count].mask = (uint8_t)mask;
+      p->events[p->count].mask = (uint16_t)mask;
       ++p->count;
       last_frame = frame;
     }
@@ -312,7 +334,7 @@ fail:
 }
 
 /* The pads held at `frame` (events with frame <= `frame` applied in file order). */
-static inline void sv_session_replay_pads(SvSessionReplay *p, uint64_t frame, uint8_t pad[2]) {
+static inline void sv_session_replay_pads(SvSessionReplay *p, uint64_t frame, uint16_t pad[2]) {
   while (p->next < p->count && p->events[p->next].frame <= frame) {
     p->pad[p->events[p->next].player - 1U] = p->events[p->next].mask;
     ++p->next;

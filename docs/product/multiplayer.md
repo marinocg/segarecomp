@@ -63,6 +63,7 @@ A correction reaches back up to 8 frames. With the usual delay of 2, a connectio
 
 ## What is different online
 
+- **Six-button controllers** work online. Both computers use the host's **Controller type** for player 1 and player 2; the joined player's own choice rests meanwhile.
 - **Rewind, loading a state and the processor speed option are off** while two play (a mod for two players may ask for a faster processor itself, on both computers alike). The host can save as always; the joined computer saves nothing, because the game is the host's.
 - The pause menu stops the game for both.
 - If the two games are ever not the same, the session ends and says so. The host plays on alone.

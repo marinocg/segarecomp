@@ -16,6 +16,15 @@ Releases are published on the [Releases](../../releases) page. This file records
   screen the two stand one above the other in widescreen, else side by side; **Video & Display > Other Player** changes it. The pictures may be widescreen ones, each as wide as its part of the window. Guide: [multiplayer mods](docs/product/multiplayer-mods.md).
 * **No slowdown from two worlds.** A mod for two players may ask for a faster main processor while two are in play (`processor()`), on both computers alike and as part of the saved state (ADR 0429).
 * **Native ABI 2 minor 10** adds the headers `segarecomp_mod_players.h` and `segarecomp_mod_view.h`. Older mods build and run unchanged.
+* **Six-button controllers for Genesis, Sega CD and 32X** (ADR 0426). X, Y, Z and Mode work in games that support them. **Controls > Controller type** chooses the pad for each player and is kept with the game: **Automatic** (the default) follows
+  the game's own header, **3-button** helps an older game that misreads the newer pad, **6-button** a game whose header does not mention it. The four buttons can be bound like the others; by default A / S / D / Q on the keyboard and left
+  shoulder, top face button, right shoulder and left trigger on a gamepad. Save states, rewind, recordings and Sega CD input scripts know the pad. Choose **Update** once on an installed game to get it. It also works without a BIOS: the Segarecomp firmware now
+  starts a game with the controller ports ready and reads a six-button pad correctly at any time. Tested with synthetic programs and
+  virtual gamepads, not with commercial games or a physical pad.
+* **Sega 32X (experimental, ADR 0421).** 32X cartridges can be added to the launcher, or built with `segarecomp 32x build`. The 68000, both SH-2 and the Z80 run compiled code; no 32X boot ROM is needed. A game needs a
+  [recompilation map](docs/product/32x-recompilation-map.md); segarecomp-patches has maps for After Burner Complete, Knuckles' Chaotix, Pitfall: The Mayan Adventure and Star Wars Arcade. They were tested with automatic input only.
+  Save states, Resume and rewind work as on the other consoles; a state belongs to one build of the game (ADR 0425).
+  A library with a 32X game is opened read-only by older releases.
 * **Mods can draw a game anew on the graphics processor (experimental, Genesis).** A native mod with the new capability `render.canvas` describes a scene of models, cameras and light, and the viewer draws it at
   the window's resolution in place of the game's picture (ADR 0419). **F2** switches between the two at any time, **Shift+F2** shows them side by side, **F4** changes the camera and **F6** opens a photo
   mode. **Video & Display > Mod Picture Options** has the mod's own options, presets, resolution, anti-aliasing, shadows, reflections, detail, glow, field of view and colours, saved for each game. Smooth
@@ -24,10 +33,14 @@ Releases are published on the [Releases](../../releases) page. This file records
 * A Genesis mod may declare up to 32768 bytes of cartridge data to read (`m68k.rom`), as on the Master System; it was 4096 (ADR 0321).
 * **Genesis games need much less processor time** (ADR 0417): between 2.5 and 4 times less per frame in the games measured, with and without mods, in widescreen and with Smooth Motion. The slowest frames, the ones a weak computer
   drops, gain the most. Picture, sound, saved states and recordings are the same as before. Choose **Update** once on an installed game to get it. Numbers: [performance-genesis-fast-paths.md](docs/testing/performance-genesis-fast-paths.md).
-* **CRT Television** (Video & Display, off by default; ADR 0418): the picture as a television made it of the console's signal. Colours side by side run together, so dots and stripes become the shades they stand for, and each line is
-  drawn by a beam on a tube with phosphor stripes and slightly bulged glass. **Television Scaling** off keeps only the blended colours, on square pixels. Dither blending and the CRT presets rest while it does their work.
-  It needs Vulkan (Windows, Linux) or Metal (macOS); only Linux with a software driver was tested.
+* **CRT Television** (Video & Display, off by default; ADR 0418): the dots and stripes artists drew for a television blend into the shades they stand for, while nearly all text, lines and edges stay sharp, on a tube with scanlines, phosphors and
+  slightly bulged glass. Five looks, from **Clean** to **Old Set**, and a **Television Options** page beside the running game with softness, colour bleed, scanlines, three phosphor patterns, glow, curvature, brightness, colour and warmth.
+  **F9** changes the look in the game, **Shift+F9** compares it with the untouched picture. Dither blending and the CRT presets rest while it does their work. It needs Vulkan (Windows, Linux) or Metal (macOS); only Linux with a
+  software driver was tested.
+* **Freeze and Inspect** (F10, every console; ADR 0420) holds the game, goes on one picture at a time with **N**, and magnifies the pixels under the mouse with their colours. With CRT Television on it also shows what the filter made of
+  them and why, and **Shift+F10** colours the whole picture by what blends and what does not while you play.
 * **Smooth Motion at high rates** costs a half to a third of what it did: 480 pictures a second in widescreen now also fits the heaviest case measured.
+* **Adding games with a controller:** after the file chooser closed, the focus could be lost and the buttons of the Add game review could not be reached. Fixed.
 
 ## v0.14.0 (2026-12-28)
 

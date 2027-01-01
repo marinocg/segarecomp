@@ -23,6 +23,7 @@ needs. Mods should gain by it too: two players at two computers can see two diff
    itself. When it differs, the session ends with a message, because playing on would be two games.
 6. **What would make the two differ is off while two play**: rewinding, loading a state, the processor speed option, recording. The host can still save. The joined computer writes nothing of the game.
 7. **The held buttons are part of what is rolled back**, though a save state leaves them out: the guest reads them until the next frame begins.
+   The kind of pad in each port (ADR 0426) is a player's setting too, so it travels the same way: while two play, both computers have the host's pads, with X, Y, Z and Mode.
 8. **The host sets the delay** (2 frames unless told otherwise, 0 to 8): with it, most buttons arrive before they act. The side that is further ahead lets its pictures last a little longer, so both stay together.
 9. **A mod works online if its state can be saved** (`state.mod`), or if it does not change the game. Any other is refused before the game starts. It cannot find out at which computer it runs: `online()` changes
    at the same frame on both.

@@ -47,12 +47,14 @@ void genesis_pacer_init(GenesisPacer *pacer, int unthrottled) {
   pacer->unthrottled = unthrottled ? 1u : 0u;
 }
 
-uint8_t genesis_viewer_pad_from_keys(const GenesisViewerKeys *k) {
+uint16_t genesis_viewer_pad_from_keys(const GenesisViewerKeys *k) {
   if (k == NULL) return 0U;
-  return (uint8_t)((k->up ? GENESIS_PAD_UP : 0U) | (k->down ? GENESIS_PAD_DOWN : 0U) |
+  return (uint16_t)((k->up ? GENESIS_PAD_UP : 0U) | (k->down ? GENESIS_PAD_DOWN : 0U) |
                    (k->left ? GENESIS_PAD_LEFT : 0U) | (k->right ? GENESIS_PAD_RIGHT : 0U) |
                    (k->a ? GENESIS_PAD_A : 0U) | (k->b ? GENESIS_PAD_B : 0U) |
-                   (k->c ? GENESIS_PAD_C : 0U) | (k->start ? GENESIS_PAD_START : 0U));
+                   (k->c ? GENESIS_PAD_C : 0U) | (k->start ? GENESIS_PAD_START : 0U) |
+                   (k->x ? GENESIS_PAD_X : 0U) | (k->y ? GENESIS_PAD_Y : 0U) |
+                   (k->z ? GENESIS_PAD_Z : 0U) | (k->mode ? GENESIS_PAD_MODE : 0U));
 }
 
 /* The pacing core: one frame boundary of the exact rational period period_num / period_den nanoseconds. */
@@ -140,6 +142,11 @@ GenesisViewerResult genesis_viewer_run(GenesisRuntime *runtime, GenesisDispatchF
   uint64_t paced_boundaries = runtime->virtual_frame_count;
   for (;;) {
     if (host->window_closed(host->ctx)) return finish(r, GENESIS_VIEWER_WINDOW_CLOSED);
+    if (host->pad_types != NULL) {
+      GenesisPadType types[2] = {GENESIS_PAD_THREE_BUTTON, GENESIS_PAD_THREE_BUTTON};
+      host->pad_types(host->ctx, runtime, types);
+      for (unsigned port = 0U; port < 2U; ++port) (void)genesis_runtime_set_pad_type(runtime, port, types[port]); /* refused, and rightly, while a session holds the pads */
+    }
     if (host->discontinuity != NULL && host->discontinuity(host->ctx)) {  /* SEG-131: the machine was replaced at the barrier: re-base on it */
       /* SEG-154: the pad is host input, not machine state. The restored machine may resume in the middle of a frame, so the host's current sample applies at once:
        * a staged sample alone would leave the guest reading what this process committed before the restore until the next frame onset. */

@@ -37,7 +37,7 @@ std::string App::stop_moment_key(const LibraryEntry &entry) { return "moment/" +
 GameReport App::report_facts(const LibraryEntry &entry) const {
   GameReport report;
   report.title = entry.title();
-  report.console = entry.platform_id == "genesis" ? "Genesis / Mega Drive" : entry.platform_id == "master-system" ? "Master System" : entry.platform_id == "sega-cd" ? "Sega CD" : "Saturn";
+  report.console = entry.platform_id == "genesis" ? "Genesis / Mega Drive" : entry.platform_id == "master-system" ? "Master System" : entry.platform_id == "sega-cd" ? "Sega CD" : entry.platform_id == "32x" ? "32X" : "Saturn";
   if (entry.platform_id == "genesis") report.region = entry.region;
   report.identity = entry.platform_id == "sega-cd" ? std::string() : entry.sha256;   // a Sega CD identity names the player's BIOS too
   report.version = std::string("v") + SEGARECOMP_LAUNCHER_VERSION;

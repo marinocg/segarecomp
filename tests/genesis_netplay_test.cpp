@@ -36,6 +36,15 @@ GenesisControlTransfer program(GenesisRuntime *rt) {
     }
     rt->d[7] = 1U;
   }
+  for (const std::uint32_t port : {0xA10003U, 0xA10005U})   // a six-button pad's whole sequence (ADR 0426): X, Y, Z and Mode come after the third fall
+    for (int i = 0; i < 4; ++i)
+      for (const std::uint32_t th : {0x00U, 0x40U}) {
+        value = th;
+        (void)genesis_route_access(rt, port, GENESIS_ACCESS_BYTE, GENESIS_ACCESS_WRITE, &value, &stop);
+        value = 0;
+        (void)genesis_route_access(rt, port, GENESIS_ACCESS_BYTE, GENESIS_ACCESS_READ, &value, &stop);
+        rt->d[3] = rt->d[3] * 41U + value;
+      }
   value = 0;
   (void)genesis_route_access(rt, 0xA10003U, GENESIS_ACCESS_BYTE, GENESIS_ACCESS_READ, &value, &stop);
   rt->d[1] = rt->d[1] * 31U + value;
@@ -170,7 +179,7 @@ struct Machine {
   }
 };
 
-void two_machines(bool with_mod, unsigned delay, unsigned jitter, unsigned loss) {
+void two_machines(bool with_mod, unsigned delay, unsigned jitter, unsigned loss, bool six = false) {
   Machine host(with_mod), guest(with_mod);
   std::string address;
   int rc = -1;
@@ -178,6 +187,10 @@ void two_machines(bool with_mod, unsigned delay, unsigned jitter, unsigned loss)
   check(rc == 1, "a game is hosted");
   if (rc != 1) { std::printf("%s\n", host.error.c_str()); return; }
   host.line.delay = guest.line.delay = delay; host.line.jitter = guest.line.jitter = jitter; host.line.loss = guest.line.loss = loss;
+  if (six) {   // ADR 0426: each player has chosen other pads; the host's are played with
+    check(genesis_runtime_set_pad_type(host.rt.get(), 0U, GENESIS_PAD_SIX_BUTTON) == 0 && genesis_runtime_set_pad_type(host.rt.get(), 1U, GENESIS_PAD_SIX_BUTTON) == 0, "the host has six-button pads");
+    check(genesis_runtime_set_pad_type(guest.rt.get(), 0U, GENESIS_PAD_SIX_BUTTON) == 0, "the other computer has one of each");
+  }
   const std::uint16_t alone[2] = {GENESIS_PAD_UP, 0};
   for (int i = 0; i < 40; ++i) check(genesis_netplay_run_frame(&host.net, alone, 0U) == 0, "the host plays alone at first");
   check(guest.open(nullptr, address.c_str()) == 1, "it is joined");
@@ -191,7 +204,7 @@ void two_machines(bool with_mod, unsigned delay, unsigned jitter, unsigned loss)
       side[i]->line.deliver();
       sv_netplay_poll(&side[i]->net.np);
       if (side[i]->net.np.phase != SV_NETPLAY_RUNNING || g_clock * 1000U < due[i]) continue;
-      if (next() % 6U == 0U) pad[i] = static_cast<std::uint16_t>(next() & 0xFFU);
+      if (next() % 6U == 0U) pad[i] = static_cast<std::uint16_t>(next() & 0xFFFU);
       if (sv_netplay_step(&side[i]->net.np, pad[i]) == SV_NETPLAY_STEP_NEW) due[i] = (due[i] + 50000U < g_clock * 1000U ? g_clock * 1000U : due[i]) + 16683U + static_cast<std::uint64_t>(16683U) * sv_netplay_hold_back(&side[i]->net.np) / 1000000U;
     }
   }
@@ -211,11 +224,20 @@ void two_machines(bool with_mod, unsigned delay, unsigned jitter, unsigned loss)
     if (host.rt->virtual_frame_count == goal && guest.rt->virtual_frame_count == goal && host.net.np.remote_have >= goal && guest.net.np.remote_have >= goal) break;
   }
   check(host.rt->virtual_frame_count == goal && guest.rt->virtual_frame_count == goal, "both reach the same frame");
+  check(guest.rt->pad_type[0] == host.rt->pad_type[0] && guest.rt->pad_type[1] == host.rt->pad_type[1] && host.rt->pad_type[1] == (six ? GENESIS_PAD_SIX_BUTTON : GENESIS_PAD_THREE_BUTTON), "both have the host's pads");
   check(host.state() == guest.state(), "the two machines are equal, mod included");
   check(host.rt->live_frame_observer == guest.rt->live_frame_observer || host.rt->live_frame_observer == &host.observer, "the observer is back after frames that were run again");
   if (with_mod) check(host.mod_state.frames == guest.mod_state.frames && host.mod_state.sum == guest.mod_state.sum && host.mod_state.frames > 300U, "the mod's own state went along, and was never counted twice");
   std::printf("%s, %u ms +%u, %u%% lost: %llu frames, %llu rollbacks here and %llu there (deepest %u)\n", with_mod ? "with a mod" : "plain", delay, jitter, loss, static_cast<unsigned long long>(a.frames), static_cast<unsigned long long>(a.rollbacks), static_cast<unsigned long long>(b.rollbacks), static_cast<unsigned>(a.deepest));
   set_env("SEGARECOMP_NET_HOST", nullptr); set_env("SEGARECOMP_NET_JOIN", nullptr); set_env("SEGARECOMP_NET_DELAY", nullptr); set_env("SEGARECOMP_NET_CODE", nullptr);
+}
+
+// What follows a state names the pads; a wrong one from the line is refused before anything is changed.
+void wrong_pads() {
+  Machine m(false);
+  m.net.runtime = m.rt.get(); m.net.parts = m.parts; m.net.identity = m.identity;
+  const std::uint8_t wrong[3][6] = {{0, 0x10, 0, 0, 0, 0}, {0, 0, 0, 0xFF, 0, 0}, {1, 0, 1, 0, 1, 2}};
+  for (const auto &pads : wrong) check(genesis_netplay_hold(&m.net, pads) != 0 && m.rt->pad1 == 0U && m.rt->pad_type[0] == GENESIS_PAD_THREE_BUTTON, "unknown buttons or pads are refused");
 }
 
 void refusals() {
@@ -243,6 +265,9 @@ int main() {
   refusals();
   two_machines(false, 45U, 10U, 3U);
   two_machines(true, 60U, 30U, 10U);
+  two_machines(false, 50U, 20U, 5U, true);
+  two_machines(true, 60U, 30U, 10U, true);
+  wrong_pads();
   if (failures == 0) std::puts("genesis_netplay_test: ok");
   return failures == 0 ? 0 : 1;
 }

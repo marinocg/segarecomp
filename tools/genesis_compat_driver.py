@@ -62,8 +62,9 @@ def validate_pad_script(text: str) -> str:
         if not SCRIPT_ENTRY.match(entry):
             raise DriverError(f"malformed pad-script entry {entry!r} (expected <frame>:<1|2>:<mask>)")
         frame, _, mask = entry.split(":")
-        if parse_mask(mask) > 255:
-            raise DriverError(f"pad mask above 255 in {entry!r}")
+        limit = 4095 if os.environ.get("SEGARECOMP_GENESIS_PADS") else 255  # X, Y, Z and Mode: only when the pads are named (ADR 0426)
+        if parse_mask(mask) > limit:
+            raise DriverError(f"pad mask above {limit} in {entry!r}")
         if int(frame) < previous:
             raise DriverError("pad-script frames must be non-decreasing")
         previous = int(frame)

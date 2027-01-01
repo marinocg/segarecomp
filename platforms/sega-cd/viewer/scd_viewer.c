@@ -60,6 +60,7 @@ typedef struct ScdSdlHost {
   /* SEG-132 (ADR 0279): whole-machine save states and visual rewind. The service is created when the live driver hands over the machine (`started`) and registered with the
    * shared host when the window opens; every provider call happens inside the poll, the frame barrier. */
   ScdMachine *machine;
+  GenesisPadType game_pad; /* ADR 0426: what the disc's own header asks for */
   ScdViewerState *state;
   int unthrottled;
 } ScdSdlHost;
@@ -240,6 +241,12 @@ static int sdl_poll(void *ctx, uint64_t boundary, ScdLivePoll *out) {
   }
   out->pause = (uint8_t)h->paused;
   out->pad1 = h->host.pad1 != NULL ? h->host.pad1(h->host.ctx) : 0U;
+  {
+    GenesisPadType types[2];
+    genesis_sdl3_viewer_pad_types(h->sdl, h->game_pad, types);
+    out->pad_type[0] = (uint8_t)types[0];
+    out->pad_type[1] = (uint8_t)types[1];
+  }
   if (h->paused && !out->step) SDL_Delay(4U); /* a held machine sleeps; it never spins and never feeds wall time into the guest */
   perf_boundary(h);
   return 0;
@@ -437,6 +444,7 @@ static void sdl_started(void *ctx, ScdMachine *machine) {
   const char *slots_reason = NULL;
   const char *unthrottled = getenv("SEGARECOMP_VIEWER_UNTHROTTLED");
   h->machine = machine;
+  h->game_pad = (GenesisPadType)scd_input_game_pad_type(machine);
   machine->mod_rumble = sdl_rumble; machine->mod_rumble_ctx = h; /* ADR 0406 */
   machine->frame_rendered = sdl_frame_rendered; machine->frame_rendered_ctx = h;
   h->unthrottled = unthrottled != NULL && strcmp(unthrottled, "1") == 0;

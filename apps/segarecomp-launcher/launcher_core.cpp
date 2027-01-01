@@ -17,6 +17,8 @@
 #include "segarecomp/sha256.hpp"
 
 #include <algorithm>
+#include <span>
+#include <string_view>
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -365,6 +367,11 @@ bool saturn_container(const fs::path &path) {
   std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   return ext == ".chd" || ext == ".iso" || (ext == ".cue" && segarecomp::looks_like_saturn_disc(path));
 }
+// What its header says, and that there is room for the SH-2 part of the header.
+bool is_32x_cartridge(std::span<const std::uint8_t> bytes) {
+  static constexpr std::string_view name = "SEGA 32X";
+  return bytes.size() >= 0x400 && std::equal(name.begin(), name.end(), bytes.begin() + 0x100, [](char a, std::uint8_t b) { return static_cast<std::uint8_t>(a) == b; });
+}
 }  // namespace
 
 RomView inspect_rom_file(const fs::path &path, const Layout &layout) {
@@ -384,6 +391,13 @@ RomView inspect_rom_file(const fs::path &path, const Layout &layout) {
   try {
     const auto bytes = segarecomp::read_binary(path);
     view.sha256 = segarecomp::sha256_hex(bytes);
+    if (is_32x_cartridge(bytes)) {   // ADR 0421: the same connector as a Genesis cartridge, another console
+      view.supported_platform = true;
+      view.platform_id = "32x";
+      view.platform = "32X";
+      view.title = genesis_header_title(std::vector<std::uint8_t>(bytes.begin(), bytes.end()), false, utf8(path.stem()));
+      return view;
+    }
     const auto info = segarecomp::inspect_rom(bytes);
     const bool recognized = info.outcome == segarecomp::ClassificationOutcome::recognized;
     if (recognized && info.platform == segarecomp::Platform::master_system) {
@@ -451,6 +465,7 @@ std::string native_audio_identity(const Layout &layout) {
 // manifest's content digest), so a different declaration or manifest always selects a fresh cache entry.
 std::string platform_key(const RomView &rom, const Layout *layout_for_key) {
   // ADR 0390: another map or BIOS image makes another program.
+  if (rom.platform_id == "32x") return "32x:map=" + rom.recomp_map_sha256;
   if (rom.platform_id == "saturn") return "saturn:map=" + rom.recomp_map_sha256 + ":firmware=" + rom.firmware_sha256;
   // Compatibility keeps the historical Genesis key; Optimized adds the policy, so the two never share a cache entry (ADR 0096).
   if (rom.platform_id != "master-system") {
@@ -504,7 +519,7 @@ fs::path entry_dir(const RomView &rom, const Layout &layout) {
   if (rom.luau_mod() && !rom.luau_native && !rom.luau_data) variant += "|luau=" + rom.luau_identity + ":" + rom.luau_effective_sha256 + ":luau-" + rom.luau_pin;
   // SEG-143-T008: a native ABI 2 mod: package identity (which names every payload digest, the capabilities and the ABI), the effective image and the ABI; the host compiler is part of the product build identity below.
   if (rom.luau_mod() && rom.luau_native) variant += "|natmod=" + rom.luau_identity + ":" + rom.luau_effective_sha256 + ":" + rom.luau_pin;
-  if (rom.platform_id != "master-system" && rom.platform_id != "saturn") variant += "|audio=" + native_audio_identity(layout);
+  if (rom.platform_id != "master-system" && rom.platform_id != "saturn" && rom.platform_id != "32x") variant += "|audio=" + native_audio_identity(layout);
   const std::string key = rom.sha256 + variant + "|cli-" + std::to_string(static_cast<unsigned long long>(cli_size)) + "-" + std::to_string(static_cast<long long>(cli_time)) + "|" SEGARECOMP_LAUNCHER_VERSION "|" + platform_key(rom, &layout) + "|" + host_arch() + "|" +
                           SDL_GetPlatform() + "|zig-" SEGARECOMP_ZIG_VERSION "|O2|" + install_identity(layout.root, SDL_getenv("APPIMAGE"), SDL_getenv("APPDIR"));
   const std::string digest = segarecomp::sha256_hex({reinterpret_cast<const std::uint8_t *>(key.data()), key.size()});
@@ -878,6 +893,12 @@ RestartDecision decide_after_stop(const RomView &rom, int exit_code, const fs::p
 
 std::string missing_code_stop(const RomView &rom, int exit_code, const fs::path &run_log) {
   if (classify_game_exit(rom, exit_code) == RunVerdict::unadmitted_pc) return "unadmitted_pc";
+  if (rom.platform_id == "32x") {
+    const std::string report = read_tail(run_log, 65536);
+    for (const char *name : {"main_missing", "sub_missing"})
+      if (report.find("\"end\":\"" + std::string(name) + "\"") != std::string::npos) return name;
+    return {};
+  }
   if (rom.platform_id != "genesis") return {};
   const std::string tail = read_tail(run_log, 65536);
   for (const char *name : {"unresolved_indirect_target", "known_but_unemitted_target", "discovery_prefix_boundary"})
@@ -1670,6 +1691,10 @@ void BuildJob::run() {
             "--cc", utf8(layout_.cc), "--cc-arg", "cc", "--cc-arg", "-target", "--cc-arg", zig_target(), "--runtime-dir", utf8(layout_.runtime_root), "--viewer", "1",
             "--cache-dir", utf8(cache_root() / "saturn-objects"), "--sdl3-include", utf8(layout_.sdl_include), "--sdl3-lib", utf8(layout_.sdl_lib)};
   }
+  if (rom_.platform_id == "32x")   // ADR 0421: the cartridge and the map
+    args = {utf8(layout_.cli), "32x", "build", "--rom", utf8(rom_.path), "--map", utf8(rom_.recomp_map), "--output", utf8(partial),
+            "--cc", utf8(layout_.cc), "--cc-arg", "cc", "--cc-arg", "-target", "--cc-arg", zig_target(), "--runtime-dir", utf8(layout_.runtime_root), "--viewer", "1",
+            "--cache-dir", utf8(cache_root() / "32x-objects"), "--sdl3-include", utf8(layout_.sdl_include), "--sdl3-lib", utf8(layout_.sdl_lib)};
   if (rom_.supports_hint_alias_discovery() && rom_.hint_alias_discovery) args.insert(args.end(), {"--hint-alias-discovery", "1"});
   if (rom_.patch_native())   // SEG-124 (ADR 0267): a REFERENCE to the installed package and the identity the user approved; the build re-verifies the package itself and extracts the provider from it
     args.insert(args.end(), {"--patch-package", utf8(rom_.patch_package), "--patch-identity", rom_.patch_identity});
@@ -1754,7 +1779,7 @@ void BuildJob::run() {
   SDL_WaitProcess(process, true, &exit_code);
   tree_.release();
   SDL_DestroyProcess(process);
-  if (rom_.platform_id == "saturn" && exit_code == 0) fs::rename(partial / (std::string("program-viewer") + exe_suffix), entry_executable(partial), ec);   // the name every playable entry has
+  if ((rom_.platform_id == "saturn" || rom_.platform_id == "32x") && exit_code == 0) fs::rename(partial / (std::string("program-viewer") + exe_suffix), entry_executable(partial), ec);   // the name every playable entry has
 
   // The decision point. After it the build is published and a cancel request is refused; before it a request wins and nothing is published.
   bool publish = false;
@@ -1771,7 +1796,7 @@ void BuildJob::run() {
     std::ostringstream meta;   // written through a non-inheritable handle below: the partial directory is renamed into place (SEG-153-T071)
     meta << "{\"rom_sha256\":\"" << rom_.sha256 << "\",\"title\":\"" << json_safe(rom_.title)
          << "\",\"segarecomp_version\":\"" SEGARECOMP_LAUNCHER_VERSION "\",\"platform\":\""
-         << (sms ? "master-system" : rom_.platform_id == "saturn" ? "saturn" : "genesis") << "\",";
+         << (sms ? "master-system" : rom_.platform_id == "saturn" ? "saturn" : rom_.platform_id == "32x" ? "32x" : "genesis") << "\",";
     if (sms)
       meta << "\"profile\":\"" << sms_profile << "\",\"mapper\":\"" << json_safe(rom_.mapper) << "\",\"mapper_declaration\":\""
            << (rom_.mapper.empty() ? "manifest" : "option") << "\",\"mapper_manifest_sha256\":\"" << (rom_.mapper.empty() ? rom_.mapper_manifest_sha256 : std::string()) << "\",";
@@ -1835,6 +1860,10 @@ fs::path genesis_save_dir(const RomView &rom) {
   if (!rom.patched()) return dir / "vanilla";
   if (!lowercase_hex(rom.patch_identity, 64)) return {};
   return dir / "patches" / rom.patch_identity;
+}
+
+fs::path s32x_save_file(const RomView &rom) {
+  return rom.platform_id == "32x" && lowercase_hex(rom.sha256, 64) ? library_root() / "saves" / "32x" / rom.sha256 / "cartridge.srm" : fs::path();
 }
 
 fs::path sms_save_dir(const RomView &rom) {

@@ -372,6 +372,14 @@ target_link_libraries(genesis_netplay_tests PRIVATE segarecomp::runtime_genesis_
 target_compile_features(genesis_netplay_tests PRIVATE cxx_std_20)
 segarecomp_enable_warnings(genesis_netplay_tests)
 add_test(NAME genesis_netplay_tests COMMAND genesis_netplay_tests)
+# ADR 0426: the six-button pad (protocol, time-out, save states, mods, recordings).
+add_executable(genesis_six_button_pad_test genesis_six_button_pad_test.cpp ${PROJECT_SOURCE_DIR}/platforms/genesis/runtime/genesis_snapshot.c)
+target_include_directories(genesis_six_button_pad_test PRIVATE ${PROJECT_SOURCE_DIR}/platforms/genesis/viewer ${PROJECT_SOURCE_DIR}/libs/viewer/include)
+target_link_libraries(genesis_six_button_pad_test PRIVATE segarecomp::runtime_genesis_mod segarecomp::runtime_genesis)
+target_compile_features(genesis_six_button_pad_test PRIVATE cxx_std_20)
+segarecomp_enable_warnings(genesis_six_button_pad_test)
+add_test(NAME genesis_six_button_pad_test COMMAND genesis_six_button_pad_test WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+set_property(TEST genesis_six_button_pad_test APPEND PROPERTY LABELS full fast)
 # SEG-026-T001: execution-PC coverage observer + frame-bounded coverage run; reachability challenger fixtures.
 add_executable(genesis_execution_coverage_tests genesis_execution_coverage_test.cpp
   ${PROJECT_SOURCE_DIR}/platforms/genesis/viewer/execution_coverage.c)
@@ -1704,6 +1712,14 @@ if(SEGARECOMP_ENABLE_SDL3_VIEWER)
   target_link_libraries(genesis_viewer_extension_sdl_test PRIVATE segarecomp_viewer_genesis_sdl3)
   set_target_properties(genesis_viewer_extension_sdl_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
   segarecomp_enable_warnings(genesis_viewer_extension_sdl_test)
+  # ADR 0426: the six-button pad on the real SDL3 adapter (keys, gamepad, pad type, automation script).
+  add_executable(genesis_viewer_pad_sdl_test genesis_viewer_pad_sdl_test.c)
+  target_link_libraries(genesis_viewer_pad_sdl_test PRIVATE segarecomp_viewer_genesis_sdl3)
+  set_target_properties(genesis_viewer_pad_sdl_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  segarecomp_enable_warnings(genesis_viewer_pad_sdl_test)
+  add_test(NAME genesis_viewer_pad_sdl_test COMMAND genesis_viewer_pad_sdl_test WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  set_property(TEST genesis_viewer_pad_sdl_test APPEND PROPERTY LABELS full fast)
+  set_property(TEST genesis_viewer_pad_sdl_test PROPERTY TIMEOUT 120)
   # SEG-124: a verified native compatibility provider on the real SDL3 adapter (provenance, scenery cells, HUD overlay, counters).
   add_executable(genesis_native_compat_viewer_sdl_test genesis_native_compat_viewer_sdl_test.c)
   target_link_libraries(genesis_native_compat_viewer_sdl_test PRIVATE segarecomp_viewer_genesis_sdl3)
@@ -3125,6 +3141,17 @@ set_property(TEST chd_test APPEND PROPERTY LABELS full fast)
 add_test(NAME saturn_native_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/saturn_native_test.py $<TARGET_FILE:sh2_fixture> ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER} $<TARGET_FILE:saturn-aot> $<TARGET_FILE:saturn-sound-aot> $<TARGET_FILE:segarecomp>)
 set_property(TEST saturn_native_test APPEND PROPERTY LABELS full fast)
+
+add_test(NAME s32x_build_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/s32x_build_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER})
+set_property(TEST s32x_build_test APPEND PROPERTY LABELS full fast)
+set_property(TEST s32x_build_test PROPERTY TIMEOUT 900)
+# ADR 0425: save states and rewind in the window program (skips without SDL3; the SDL3 job on Linux runs it).
+add_test(NAME s32x_viewer_states_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/s32x_viewer_states_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST s32x_viewer_states_test APPEND PROPERTY LABELS full)
+set_tests_properties(s32x_viewer_states_test PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+if(_scd_sdl_prefix)
+  set_property(TEST s32x_viewer_states_test APPEND PROPERTY ENVIRONMENT "SDL3_PREFIX=${_scd_sdl_prefix}")
+endif()
 
 # CI sharding (see ci_shards.cmake, which also registers its guard test): must come after the LAST add_test and label assignment so
 # every tier test is partitioned.

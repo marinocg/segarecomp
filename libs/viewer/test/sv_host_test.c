@@ -141,7 +141,7 @@ static int pad_hook(void *ctx, SvHost *host, int iteration) {
     case 0:
       for (i = 0; i < 3; ++i) tap(SV_KEY_DOWN);
       tap(SV_KEY_RETURN);                       /* Controls */
-      for (i = 0; i < 6; ++i) tap(SV_KEY_DOWN); /* Player, (Device label skipped), Controller status button, Up, Down, Left, Right, A */
+      for (i = 0; i < 7; ++i) tap(SV_KEY_DOWN); /* Player, (Device label skipped), Controller status button, Controller type, Up, Down, Left, Right, A */
       tap(SV_KEY_RIGHT);                         /* the gamepad column of the A row */
       return 0;
     case 1: pad_button(p, SDL_GAMEPAD_BUTTON_SOUTH, 1); return 0;        /* activate "A pad" with the PAD itself */
