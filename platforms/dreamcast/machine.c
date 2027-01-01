@@ -486,6 +486,9 @@ dc_stop dc_run_field(void) {
   sh4_host_rounding(c->fpscr);
   volatile int field = 0;
   if (!setjmp(stopped)) {
+#if defined(_WIN64)
+    ((_JUMP_BUFFER *)stopped)->Frame = 0;  // Windows would unwind every frame between, which fails on some; without one it only restores the registers
+#endif
     while (!field) {
       if (c->left <= 0 || c->sleeping) {  // the next line
         if (c->left > 0) c->left = 0;
