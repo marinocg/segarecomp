@@ -18,7 +18,7 @@
 extern "C" {
 #endif
 
-typedef enum SvSystem { SV_SYSTEM_GENESIS = 0, SV_SYSTEM_SMS = 1, SV_SYSTEM_SATURN = 2, SV_SYSTEM_COUNT = 3 } SvSystem;
+typedef enum SvSystem { SV_SYSTEM_GENESIS = 0, SV_SYSTEM_SMS = 1, SV_SYSTEM_SATURN = 2, SV_SYSTEM_DREAMCAST = 3, SV_SYSTEM_COUNT = 4 } SvSystem;
 
 /* Generic console actions. Each console adapter maps the bits to its own pad mask. */
 typedef enum SvAction {
@@ -173,6 +173,7 @@ enum {
 int sv_action_available(SvSystem system, int player, SvAction action);
 const char *sv_action_label(SvSystem system, SvAction action);
 const char *sv_system_name(SvSystem system);
+int sv_system_has_triggers(SvSystem system);   /* L and R are buttons of its pad, on the triggers: Saturn and Dreamcast */
 const char *sv_system_key(SvSystem system); /* short stable name: settings keys and screenshot files */
 
 void sv_settings_defaults(SvSettings *settings);

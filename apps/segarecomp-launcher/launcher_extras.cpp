@@ -125,6 +125,7 @@ const std::vector<WorkingGames> &working_games() {
       {"Sega CD (experimental)", "Sonic CD (USA), Earthworm Jim Special Edition", "completed"},
       {"Saturn (experimental)", "Magical Night Dreams: Cotton 2 (Japan), NiGHTS into Dreams... (USA, Brazil), Panzer Dragoon (Japan)", "reach gameplay"},
       {"32X (experimental)", "After Burner Complete, Knuckles' Chaotix, Pitfall: The Mayan Adventure (USA), Star Wars Arcade (USA)", "reach gameplay"},
+      {"Dreamcast (experimental)", "Ikaruga (Japan), Namco Museum (USA)", "reach gameplay"},
   };
   return list;
 }

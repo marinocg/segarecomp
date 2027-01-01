@@ -3,6 +3,7 @@
 #include "json_lite.hpp"
 #include "library_catalog.hpp"
 #include "segarecomp/cartridge_map.hpp"
+#include "segarecomp/dreamcast_map.hpp"
 #include "segarecomp/s32x_map.hpp"
 #include "segarecomp/disc.hpp"
 #include "segarecomp/disc_map.hpp"
@@ -57,8 +58,14 @@ Checked check_32x(std::string_view text) {   // ADR 0421: a 32X cartridge; roots
   return {parsed.map->cartridge, parsed.map->evidence, {}, {}, roots};
 }
 
-constexpr std::array<Platform, 4> kPlatforms{{{"genesis", "cartridge_sha256", check_cartridge, false}, {"saturn", "disc_sha256", check_disc, true}, {"sega-cd", "disc_sha256", check_scd_disc, false},
-                                              {"32x", "cartridge_sha256", check_32x, true}}};
+Checked check_dreamcast(std::string_view text) {   // ADR 0431: a Dreamcast disc, by the digest of its boot header and boot program
+  const auto parsed = segarecomp::dreamcast_map::parse(text);
+  if (!parsed.map) return {{}, {}, parsed.error, {}, 0};
+  return {parsed.map->disc, parsed.map->evidence, {}, {}, 1 + parsed.map->roots.size() + parsed.map->copies.size()};
+}
+
+constexpr std::array<Platform, 5> kPlatforms{{{"genesis", "cartridge_sha256", check_cartridge, false}, {"saturn", "disc_sha256", check_disc, true}, {"sega-cd", "disc_sha256", check_scd_disc, false},
+                                              {"32x", "cartridge_sha256", check_32x, true}, {"dreamcast", "disc_sha256", check_dreamcast, true}}};
 
 fs::path from_u8(const std::string &text) { return fs::path(std::u8string(reinterpret_cast<const char8_t *>(text.c_str()))); }
 

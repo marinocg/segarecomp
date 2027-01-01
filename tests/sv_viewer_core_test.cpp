@@ -8,6 +8,7 @@
 #include <cstring>
 #include <ctime>
 #include <string>
+#include <utility>
 #include <vector>
 
 extern "C" {
@@ -127,6 +128,26 @@ void binding_tests() {
   }
   check(sv_axis_direction(0, 25) == 0 && sv_axis_direction(8000, 25) == 0 && sv_axis_direction(9000, 25) == 1 && sv_axis_direction(-9000, 25) == -1 && sv_axis_direction(32767, 25) == 1, "stick dead zone");
   check(sv_axis_direction(9000, 60) == 0, "a larger dead zone ignores more travel");
+  // ADR 0432: the Dreamcast's pad: four buttons, Start and two triggers, every one with a default of its own
+  {
+    SvSettings dc = defaults();
+    const SvSystem sys = SV_SYSTEM_DREAMCAST;
+    const std::pair<SvAction, const char *> there[] = {{SV_ACT_BUTTON1, "A"}, {SV_ACT_BUTTON2, "B"}, {SV_ACT_BUTTON4, "X"}, {SV_ACT_BUTTON5, "Y"}, {SV_ACT_START, "Start"}, {SV_ACT_SHOULDER_L, "L"}, {SV_ACT_SHOULDER_R, "R"}};
+    for (const auto &button : there)
+      for (int pl = 0; pl < SV_PLAYERS; ++pl) {
+        SvBindingOwner owner{};
+        const SvAction action = button.first;
+        check(sv_action_available(sys, pl, action) && std::string(sv_action_label(sys, action)) == button.second, "a Dreamcast button, by its printed name");
+        check(dc.bind[sys].key[pl][action] != 0 && !sv_find_key_conflict(&dc, sys, dc.bind[sys].key[pl][action], pl, action, &owner), "with a key nothing else uses");
+      }
+    for (SvAction action : {SV_ACT_BUTTON3, SV_ACT_BUTTON6, SV_ACT_MODE, SV_ACT_PAUSE}) check(!sv_action_available(sys, 0, action), "and no button it does not have");
+    check(sv_system_has_triggers(sys) && sv_system_has_triggers(SV_SYSTEM_SATURN) && !sv_system_has_triggers(SV_SYSTEM_GENESIS) && std::string(sv_system_key(sys)) == "dreamcast", "L and R are on the triggers");
+    dc.bind[sys].key[0][SV_ACT_BUTTON4] = 30;
+    char out[8192];
+    SvSettings back = defaults();
+    sv_settings_parse(&back, out, sv_settings_format(&dc, out, sizeof out));
+    check(back.bind[sys].key[0][SV_ACT_BUTTON4] == 30 && back.bind[SV_SYSTEM_SATURN].key[0][SV_ACT_BUTTON4] != 30, "kept under the console's own name");
+  }
   // ADR 0426: the six-button pad. X, Y, Z and Mode are Genesis actions with a default everywhere and no clash, and the SMS has none of them
   {
     SvSettings six = defaults();
@@ -689,7 +710,7 @@ void side_style_tests() {
     SvSettings t;
     sv_settings_defaults(&t);
     t.video.widescreen_side_style = static_cast<SvSideStyle>(i);
-    char text[4096];
+    char text[8192];
     check(sv_settings_format(&t, text, sizeof text) > 0 && std::strstr(text, (std::string("video.widescreen_side_style=") + names[i] + "\n").c_str()) != nullptr, "SEG-123: the style is persisted by name");
     SvSettings u;
     sv_settings_defaults(&u);
@@ -770,7 +791,7 @@ void width_and_profile_tests() {
   SvSettings d;
   sv_settings_defaults(&d);
   check(d.video.widescreen_width == 100, "SEG-123: the default width is 100 (16:9, the previous behaviour)");
-  { SvSettings t; sv_settings_defaults(&t); t.video.widescreen_width = 37; char text[4096];
+  { SvSettings t; sv_settings_defaults(&t); t.video.widescreen_width = 37; char text[8192];
     check(sv_settings_format(&t, text, sizeof text) > 0 && std::strstr(text, "video.widescreen_width=37\n") != nullptr, "SEG-123: the width is stored as an integer");
     SvSettings u; sv_settings_defaults(&u); sv_settings_parse(&u, text, std::strlen(text)); check(u.video.widescreen_width == 37, "SEG-123: the width round-trips");
     const char *bad = "video.widescreen_width=900\n"; sv_settings_parse(&u, bad, std::strlen(bad)); check(u.video.widescreen_width == 100, "SEG-123: an out-of-range width clamps");

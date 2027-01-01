@@ -1155,10 +1155,10 @@ add_test(
   NAME restricted_files_test
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/restricted_files_test.py
 )
-# ADR 0398: the committed shaders are the ones the sources make.
+# ADR 0398, 0432: the committed shaders are the ones the sources make.
 add_test(
-  NAME saturn_shaders_test
-  COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/saturn_shaders.py --check
+  NAME gpu_shaders_test
+  COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/gpu_shaders.py --check
 )
 add_test(   # ADR 0418
   NAME viewer_shaders_test
@@ -1334,7 +1334,7 @@ set(SEGARECOMP_EXTENDED_TESTS ghidra_mcp_smoke_test
 set(SEGARECOMP_FAST_TESTS segarecomp_tests segarecomp_build_command_test moveq_tests direct_flow_tests m68k_timing_tests m68k_dynamic_timing_tests
     genesis_runtime_run_tests genesis_vdp_render_frame_tests genesis_vdp_render_plane_run_differential_tests genesis_raster_display_modes_tests genesis_vdp_shadow_highlight_tests genesis_hint_region_controller_tests genesis_frame_export_tests
     m68k_frontend_rejection_tests genesis_general_startup_cli_test architecture_dependency_test
-    codegen_c11_emitter_ownership_test codegen_c11_translation_units_tests codegen_c11_shard_selection_tests restricted_files_test saturn_shaders_test viewer_shaders_test product_truth_test api_stability_test genesis_viewer_tests sv_perf_test build_profile_test perf_report_test
+    codegen_c11_emitter_ownership_test codegen_c11_translation_units_tests codegen_c11_shard_selection_tests restricted_files_test gpu_shaders_test viewer_shaders_test product_truth_test api_stability_test genesis_viewer_tests sv_perf_test build_profile_test perf_report_test
     cpu_m68k_static_discovery_tests genesis_startup_runtime_c2_test recompiler_fake_cpu_tests recompiler_no_genesis_policy_dependency_test
     genesis_bridge_defaults_test m68k_exception_contract_doc_test
     genesis_execution_coverage_tests reachability_challenger_tests reachability_pc_index_recovery_tests)
@@ -3152,6 +3152,38 @@ set_tests_properties(s32x_viewer_states_test PROPERTIES TIMEOUT 900 SKIP_RETURN_
 if(_scd_sdl_prefix)
   set_property(TEST s32x_viewer_states_test APPEND PROPERTY ENVIRONMENT "SDL3_PREFIX=${_scd_sdl_prefix}")
 endif()
+
+# The SH-4 translation against QEMU's answers (tools/sh4_oracle.py makes both).
+add_executable(sh4_fixture sh4_fixture.cpp)
+target_link_libraries(sh4_fixture PRIVATE segarecomp::codegen_c11_sh4)
+segarecomp_enable_warnings(sh4_fixture)
+add_custom_command(OUTPUT sh4_oracle_generated.c COMMAND sh4_fixture sh4_oracle_generated.c DEPENDS sh4_fixture)
+add_executable(sh4_differential_test sh4_differential_test.c ${CMAKE_CURRENT_BINARY_DIR}/sh4_oracle_generated.c ${PROJECT_SOURCE_DIR}/platforms/dreamcast/cpu.c)
+set_target_properties(sh4_differential_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+target_include_directories(sh4_differential_test PRIVATE ${PROJECT_SOURCE_DIR}/libs/codegen/c11/include)
+if(NOT MSVC)
+  target_compile_options(sh4_differential_test PRIVATE -ffp-contract=off)
+endif()
+if(NOT WIN32)
+  target_link_libraries(sh4_differential_test PRIVATE m)
+endif()
+segarecomp_enable_warnings(sh4_differential_test)
+add_test(NAME sh4_differential_test COMMAND sh4_differential_test)
+set_property(TEST sh4_differential_test APPEND PROPERTY LABELS full fast)
+# The same for the sound processor (tools/arm7_oracle.py).
+add_executable(arm7_fixture arm7_fixture.cpp)
+target_link_libraries(arm7_fixture PRIVATE segarecomp::codegen_c11_arm7)
+segarecomp_enable_warnings(arm7_fixture)
+add_custom_command(OUTPUT arm7_oracle_generated.c COMMAND arm7_fixture arm7_oracle_generated.c DEPENDS arm7_fixture)
+add_executable(arm7_differential_test arm7_differential_test.c ${CMAKE_CURRENT_BINARY_DIR}/arm7_oracle_generated.c ${PROJECT_SOURCE_DIR}/platforms/dreamcast/arm7.c)
+set_target_properties(arm7_differential_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+target_include_directories(arm7_differential_test PRIVATE ${PROJECT_SOURCE_DIR}/libs/codegen/c11/include)
+segarecomp_enable_warnings(arm7_differential_test)
+add_test(NAME arm7_differential_test COMMAND arm7_differential_test)
+set_property(TEST arm7_differential_test APPEND PROPERTY LABELS full fast)
+# An authored GD-ROM image and its map through `segarecomp dreamcast`, compiled and run on the machine.
+add_test(NAME dreamcast_native_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/dreamcast_native_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER})
+set_property(TEST dreamcast_native_test APPEND PROPERTY LABELS full fast)
 
 # CI sharding (see ci_shards.cmake, which also registers its guard test): must come after the LAST add_test and label assignment so
 # every tier test is partitioned.

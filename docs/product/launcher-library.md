@@ -35,11 +35,13 @@ A fresh profile (no settings, library or viewer-settings file) starts with a wel
   *Find game file* and the headless `--import` / `--build`. A sidecar `.mapper.json` inside a zip is not read (declare the Master System mapper on the game's page).
 * **Sega CD** - goes through the same **Add game** review: choose or drop the disc's **.cue**; the review shows the disc's verdict (tracks found, missing track files by
   name, or a typed unsupported-layout reason) and what the game runs with: your own BIOS image (remembered BIOS references are measured again at every use; see [sega-cd-play.md](sega-cd-play.md#remembered-bios-local-profiles)) or,
-  for a US disc, the experimental Segarecomp firmware, which needs no BIOS ([how](sega-cd-play.md#playing-without-a-bios-experimental)). The BIOS and disc are referenced by path (never copied or bundled); only paths, sizes and SHA-256 values are stored.
+  for a Japanese, US or European disc, the experimental Segarecomp firmware, which needs no BIOS ([how](sega-cd-play.md#playing-without-a-bios-experimental)). The BIOS and disc are referenced by path (never copied or bundled); only paths, sizes and SHA-256 values are stored.
   After that a Sega CD game is an ordinary library game with the same cards, states, actions, page, queue and storage actions; only the BIOS / disc rows, *Import / Replace / Verify program*
   (Game > Advanced), *Locate BIOS...* / *Locate disc...* and an *Input recording* section differ. See [sega-cd-play.md](sega-cd-play.md).
 * **32X** - a `.32x` cartridge (or a ZIP with one) is recognised by its header and goes through the same **Add game** review. It needs a [recompilation map](32x-recompilation-map.md): one beside the file or in the official
   catalog is found by itself, and a game without one says so. Its page shows the map in place of the Genesis build options, and it has no states, widescreen or mods ([ADR 0421](../decisions/0421-sega-32x.md)).
+* **Dreamcast** (experimental) - a GD-ROM as a `.chd` is recognised by the disc itself and goes through the same **Add game** review. It needs a [recompilation map](dreamcast-recompilation-map.md), found
+  as for 32X, and no BIOS. It has no memory card yet, so a game forgets its progress, and no states, widescreen or mods ([ADR 0432](../decisions/0432-dreamcast-window-and-hardware-renderer.md)).
 * **Game page** - a header (cover with a pencil to change it, the editable display name, favorite, platform, ONE state pill, one sentence of what happens next and ONE primary action:
   *Play*, *Install & play*, *Install*, *Update*, *Retry*, *Choose mapper*, *Add BIOS*, *Find game file* or *Cancel*, with **More** beside it) above four tabs:
   * **Overview** - notices, the failure card (*What happened*: the reason, what can be done, *View log*, *Game settings*), and rows that open the other tabs.

@@ -21,7 +21,7 @@ using View = std::span<const std::uint8_t>;
 
 constexpr std::uint32_t kFrameBytes = 2448, kSectorBytes = 2352, kSubcodeBytes = 96;
 constexpr std::uint32_t kMaxHunkBytes = 1U << 20U;
-constexpr std::uint32_t kMaxFrames = 450000;  // 99 minutes
+constexpr std::uint32_t kMaxFrames = 600000;  // a CD has up to 450000 (99 minutes), a GD-ROM about 549300
 constexpr std::uint32_t kMaxMapBytes = 16U << 20U;
 constexpr std::uint32_t tag(const char (&t)[5]) {
   return static_cast<std::uint32_t>(static_cast<unsigned char>(t[0])) << 24U | static_cast<std::uint32_t>(static_cast<unsigned char>(t[1])) << 16U |
@@ -476,6 +476,7 @@ class Chd {
   }
 
   std::vector<ChdTrack> tracks;
+  bool gd = false;  // a GD-ROM: frames include the padding after a track
   std::string sha1;  // of the data and metadata, as the header records it
 
   // One 2448-byte frame (2352 bytes of sector, then subcode).
@@ -545,7 +546,9 @@ class Chd {
       const Bytes head = read(at, 16);
       const auto kind = static_cast<std::uint32_t>(be(head, 0, 4));
       const auto length = static_cast<std::uint32_t>(be(head, 5, 3));
-      if (kind == tag("CHT2") || kind == tag("CHTR")) {
+      if (kind == tag("CHT2") || kind == tag("CHTR") || kind == tag("CHGD")) {
+        if (!tracks.empty() && gd != (kind == tag("CHGD"))) fail("invalid CHD metadata");
+        gd = kind == tag("CHGD");
         if (length > 512) fail("invalid CHD metadata");
         const Bytes raw = read(at + 16, length);
         const std::string text(raw.begin(), raw.end());
@@ -554,6 +557,7 @@ class Chd {
         track.frames = number(text, "FRAMES:");
         track.type = field(text, "TYPE:");
         track.first = first;
+        if (gd && (track.pad = number(text, "PAD:")) >= track.frames) fail("invalid CHD track metadata");
         if (text.find(" PREGAP:") != std::string::npos) {
           track.pregap = number(text, "PREGAP:");
           track.pregap_stored = text.find(" PGTYPE:V") != std::string::npos;
@@ -637,15 +641,17 @@ class Chd {
 
 ChdResult read_chd_tracks(const std::filesystem::path &path) {
   try {
-    return {Chd(path).tracks, {}};
+    Chd chd(path);
+    return {chd.tracks, {}, chd.gd};
   } catch (const Failure &f) {
-    return {{}, f.text};
+    return {{}, f.text, false};
   }
 }
 
 ChdResult read_chd_data_track(const std::filesystem::path &path, const std::function<bool(std::span<const std::uint8_t>)> &sink) {
   try {
     Chd chd(path);
+    if (chd.gd) fail("a GD-ROM image is not a CD-ROM");
     const ChdTrack &track = chd.tracks.front();
     // A cooked frame holds its user data first; a raw one after sync and header.
     std::size_t offset = 0;
@@ -653,18 +659,32 @@ ChdResult read_chd_data_track(const std::filesystem::path &path, const std::func
     else if (track.type != "MODE1") fail("track 1 of the CHD is not Mode 1 data");
     for (std::uint32_t i = 0; i < track.frames; ++i)
       if (!sink(chd.frame(track.first + i).subspan(offset, 2048))) fail("reading the CHD was stopped");
-    return {chd.tracks, {}};
+    return {chd.tracks, {}, false};
   } catch (const Failure &f) {
-    return {{}, f.text};
+    return {{}, f.text, false};
   }
 }
 
-std::string read_chd_sectors(const std::filesystem::path &path, std::uint32_t first, std::uint32_t count, const std::function<bool(std::span<const std::uint8_t>)> &sink) {
+struct ChdSectors::State {
+  std::optional<Chd> chd;
+  std::string error;
+};
+ChdSectors::ChdSectors(const std::filesystem::path &path) : state_(std::make_unique<State>()) {
   try {
-    Chd chd(path);
+    state_->chd.emplace(path);
+  } catch (const Failure &f) {
+    state_->error = f.text;
+  }
+}
+ChdSectors::ChdSectors(ChdSectors &&) noexcept = default;
+ChdSectors::~ChdSectors() = default;
+
+std::string ChdSectors::read(std::uint32_t first, std::uint32_t count, const std::function<bool(std::span<const std::uint8_t>)> &sink) {
+  if (!state_->chd) return state_->error;
+  try {
     if (count > kMaxFrames || first > kMaxFrames) fail("a track lies outside the CHD");
     for (std::uint32_t i = 0; i < count; ++i)
-      if (!sink(chd.frame(first + i).first(kSectorBytes))) fail("reading the CHD was stopped");
+      if (!sink(state_->chd->frame(first + i).first(kSectorBytes))) fail("reading the CHD was stopped");
     return {};
   } catch (const Failure &f) {
     return f.text;
@@ -763,6 +783,7 @@ std::filesystem::path default_disc_cache() {
 ChdUnpacked unpack_chd(const std::filesystem::path &path, const std::filesystem::path &cache) {
   try {
     Chd chd(path);
+    if (chd.gd) fail("a GD-ROM image is not a CD-ROM");
     const std::u8string stem8 = path.stem().u8string();
     const std::string stem(stem8.begin(), stem8.end());
     if (stem.empty() || stem.size() > 200 || stem.find_first_of("\"\\:") != std::string::npos ||

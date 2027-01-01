@@ -277,7 +277,7 @@ void App::draw_details_identity(LibraryEntry &entry, const StatusInfo &info, flo
   }
   {  // platform and ONE status (text + symbol + color, the library's words); a second pill only when the game file is missing but an existing version still plays
     ImVec2 p(x0, y), size;
-    pill(ctx_, dl, p, entry.platform_id == "master-system" ? "Master System" : entry.platform_id == "sega-cd" ? "Sega CD" : entry.platform_id == "saturn" ? "Saturn" : entry.platform_id == "32x" ? "32X" : "Genesis / Mega Drive", col::info, ctx_.icon("controller"), ctx_.u(12.0F), &size);
+    pill(ctx_, dl, p, entry.platform_id == "master-system" ? "Master System" : entry.platform_id == "sega-cd" ? "Sega CD" : entry.platform_id == "saturn" ? "Saturn" : entry.platform_id == "32x" ? "32X" : entry.platform_id == "dreamcast" ? "Dreamcast" : "Genesis / Mega Drive", col::info, ctx_.icon("controller"), ctx_.u(12.0F), &size);
     p.x += size.x + ctx_.u(8.0F);
     ImU32 sc = col::text2;
     std::string state;
@@ -562,7 +562,7 @@ std::string App::scd_cartridge_summary(const LibraryEntry &entry) const {
 
 std::string App::selected_mode_label(const LibraryEntry &entry) const {
   if (entry.platform_id == "sega-cd") return scd_mode_name(scd::selected_build_mode(entry.sega_cd));
-  if (entry.aot_policy != "optimized" || entry.platform_id == "saturn" || entry.platform_id == "32x") return "Compatibility";
+  if (entry.aot_policy != "optimized" || entry.platform_id == "saturn" || entry.platform_id == "32x" || entry.platform_id == "dreamcast") return "Compatibility";
   if (entry.platform_id == "master-system" && !sms_probe_.valid() && !sms_optimized_available_) return "Compatibility";
   return "Optimized";
 }
@@ -1724,7 +1724,7 @@ void App::draw_details_overview(LibraryEntry &entry, const StatusInfo &info, flo
     if (link_row(ctx_, "ov_mods", "Mods", sub_line, w, &focus_label_)) set_details_tab(DetailsTab::mods);
   }
   {
-    const bool saturn_game = entry.platform_id == "saturn", mapped_game = saturn_game || entry.platform_id == "32x";
+    const bool saturn_game = entry.platform_id == "saturn", mapped_game = saturn_game || entry.platform_id == "32x" || entry.platform_id == "dreamcast";
     std::string sub = saturn_game ? std::string("BIOS, recompilation map") : mapped_game ? std::string("recompilation map") : selected_mode_label(entry) + " mode";
     if (entry.platform_id == "genesis") sub += "  -  region " + std::string(region_label(entry.platform_id, entry.region));
     if (entry.platform_id == "master-system") sub += "  -  mapper " + (entry.mapper.empty() ? (entry.mapper_manifest_sha256.empty() ? std::string("not chosen") : std::string("from manifest")) : (entry.mapper == "sega" ? std::string("Sega") : std::string("ROM only")));
@@ -1770,7 +1770,8 @@ float App::draw_library_entry_card(LibraryEntry &entry, const StatusInfo &info, 
 
 // ADR 0390: the two inputs of a Saturn game beside its disc, and what its experimental runtime does not do yet.
 float App::draw_saturn_inputs(const LibraryEntry &entry, float w) {
-  const bool disc = entry.platform_id == "saturn";   // ADR 0421: a 32X game needs its map only
+  const bool saturn = entry.platform_id == "saturn", cartridge = entry.platform_id == "32x";   // ADR 0421, 0432: a 32X or Dreamcast game needs its map only
+  const std::string console = platform_short(entry.platform_id);
   ImDrawList *dl = ImGui::GetWindowDrawList();
   const ImVec2 a = ImGui::GetCursorScreenPos();
   const float pad = ctx_.u(16.0F), inner = w - 2 * pad;
@@ -1786,22 +1787,22 @@ float App::draw_saturn_inputs(const LibraryEntry &entry, float w) {
   if (saturn_view_.sha256 != entry.sha256 || SDL_GetTicks() > saturn_view_at_ + 1000) {   // two small files, read again after a second
     saturn_view_ = RomView{};
     saturn_view_.sha256 = entry.sha256;
-    if (disc) saturn::attach(saturn_view_, library_dir_);
+    if (saturn) saturn::attach(saturn_view_, library_dir_);
     else { saturn_view_.platform_id = entry.platform_id; maps::attach(saturn_view_, library_dir_); }
     saturn_view_at_ = SDL_GetTicks();
   }
   const bool mapped = !saturn_view_.recomp_map_sha256.empty();
-  block("Recompilation map", mapped ? "Installed (" + saturn_view_.recomp_map_sha256.substr(0, 12) + "). It tells Segarecomp which code this " + (disc ? "disc" : "cartridge") + " holds."
+  block("Recompilation map", mapped ? "Installed (" + saturn_view_.recomp_map_sha256.substr(0, 12) + "). It tells Segarecomp which code this " + (cartridge ? "cartridge" : "disc") + " holds."
                                     : std::string("Not installed. It is looked for beside the game file and in the official catalog when you install the game."));
-  if (disc) block("BIOS image", !mapped ? std::string("The recompilation map names the BIOS version it needs; you are asked for it once.")
+  if (saturn) block("BIOS image", !mapped ? std::string("The recompilation map names the BIOS version it needs; you are asked for it once.")
                               : saturn_view_.firmware.empty() ? std::string("Not added yet.") : u8s(saturn_view_.firmware));
-  if (disc && mapped) {
+  if (saturn && mapped) {
     ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
     if (button(ctx_, "saturn_bios", saturn_view_.firmware.empty() ? "Add BIOS" : "Change BIOS file", ImVec2(ctx_.u(180.0F), ctx_.u(30.0F)), Style::secondary, !is_building(entry.id()))) saturn_ask_firmware(entry.id(), false);
     y += ctx_.u(42.0F);
   }
-  block("Experimental", std::string(disc ? "Saturn" : "32X") + " support is new. Games may run below full speed on a slower computer, and may stop at something that is not supported yet.");
-  const float h = close_card(ctx_, dl, a, w, y, disc ? "SATURN - THIS GAME" : "32X - THIS GAME", col::info);
+  block("Experimental", console + " support is new. Games may run below full speed on a slower computer, and may stop at something that is not supported yet.");
+  const float h = close_card(ctx_, dl, a, w, y, saturn ? "SATURN - THIS GAME" : cartridge ? "32X - THIS GAME" : "DREAMCAST - THIS GAME", col::info);
   note_layout("build", a, ImVec2(a.x + w, a.y + h));
   return h;
 }
@@ -1863,7 +1864,7 @@ void App::draw_details(float w, float h) {
     case DetailsTab::overview: draw_details_overview(*entry, info, w); break;
     case DetailsTab::mods: draw_variants(*entry, info, w); break;   // SEG-150-T006: the per-game Mods card
     case DetailsTab::settings: {
-      if (entry->platform_id == "saturn" || entry->platform_id == "32x") draw_saturn_inputs(*entry, w);
+      if (entry->platform_id == "saturn" || entry->platform_id == "32x" || entry->platform_id == "dreamcast") draw_saturn_inputs(*entry, w);
       else draw_build_config(*entry, info, w);
       ImGui::Dummy(ImVec2(1, ctx_.u(12.0F)));
       if (entry->platform_id == "sega-cd") { draw_scd_recordings(*entry, info, w); ImGui::Dummy(ImVec2(1, ctx_.u(12.0F))); }

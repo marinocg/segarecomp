@@ -19,7 +19,7 @@ with as many pixels as the window has, and at moments the game never drew.
    `SEGARECOMP_VIEWER_GPU=off` asks for none.
 3. **The scene is data** (`scene.h`). The picture thread describes each line where it draws it: registers and tables as they were for that
    line, layers, windows, rotation. The command list is copied when it is issued, with its texture memory. The shaders are the integer
-   arithmetic of `video.c`. They are committed compiled (`tools/saturn_shaders.py`); a test compares the digest of their sources.
+   arithmetic of `video.c`. They are committed compiled (`tools/gpu_shaders.py`); a test compares the digest of their sources.
 4. **Internal resolution**: the window's own pixels, or 1 to 8 for each pixel of the console. Textures stay sharp; edges, slopes, zoom
    and scroll fractions become finer. A sprite's dots are squares, so sprites cover what they cover on the console.
 5. **Smooth Motion** (ADR 0377) with any rate up to 480. Sprites are found again in the previous list as ADR 0400 describes;

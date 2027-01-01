@@ -1,5 +1,4 @@
 #include "app.hpp"
-#include "segarecomp/saturn_disc.hpp"
 
 #include <sstream>
 
@@ -80,7 +79,7 @@ std::map<std::string, StatusInfo> compute_statuses(std::vector<LibraryEntry> ent
     info.key = u8s(info.entry.filename());
     info.bios_missing = e.platform_id == "saturn" && !view.firmware_sha256.empty() && view.firmware.empty();
     info.variant = view.variant_id();
-    if (e.platform_id == "genesis" || e.platform_id == "master-system" || e.platform_id == "saturn" || e.platform_id == "32x") {  // SEG-122: every variant's build state, whichever is selected (SEG-147-T016: Master System mods too)
+    if (e.platform_id == "genesis" || e.platform_id == "master-system" || e.platform_id == "saturn" || e.platform_id == "32x" || e.platform_id == "dreamcast") {  // SEG-122: every variant's build state, whichever is selected (SEG-147-T016: Master System mods too)
       info.vanilla_ready = entry_ready_for(entry_dir(view_for_variant(e, std::string()), layout), view_for_variant(e, std::string()), layout);
       for (const auto &p : e.patches) {
         const RomView pv = view_for_variant(e, p.identity);
@@ -772,7 +771,7 @@ void App::start_import(std::vector<std::string> paths) {
     for (auto &p : paths) {
       std::string ext = u8s(from_u8(p).extension());
       std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-      ((ext == ".cue" || ext == ".chd") && !segarecomp::looks_like_saturn_disc(from_u8(p)) ? discs : others).push_back(std::move(p));   // ADR 0390: a Saturn CUE is an ordinary one-file game
+      ((ext == ".cue" || ext == ".chd") && !one_file_disc(from_u8(p)) ? discs : others).push_back(std::move(p));   // ADR 0390, 0432: a Saturn or Dreamcast disc is an ordinary one-file game
     }
     paths = std::move(others);
     if (!discs.empty()) scd_start_inspect(std::move(discs));
@@ -832,7 +831,7 @@ void App::poll_import() {
       const bool needs_mapper = rom.platform_id == "master-system" && rom.mapper_manifest.empty();
       item.verdict = needs_mapper ? ReviewItem::Verdict::needs_choice : ReviewItem::Verdict::valid;
       item.selected = true;
-      item.message = needs_mapper ? "Master System game: its cartridge mapper is not declared." : rom.platform_id == "saturn" ? "Saturn disc." : "Valid game file.";
+      item.message = needs_mapper ? "Master System game: its cartridge mapper is not declared." : rom.platform_id == "saturn" ? "Saturn disc." : rom.platform_id == "dreamcast" ? "Dreamcast disc." : "Valid game file.";
       item.next_action = needs_mapper ? "It can be added now; choose the mapper on the game's page before installing it. It is never guessed." : "Ready to add.";
     }
     if (std::any_of(review_.begin(), review_.end(), [&](const ReviewItem &o) { return o.path == item.path && o.verdict == item.verdict && o.message == item.message; })) continue;  // the same file dropped twice
@@ -1022,7 +1021,7 @@ bool App::start_build(const std::string &id, bool restart_after) {
   // A Saturn disc is hundreds of megabytes and is read by the build itself, which refuses any disc but the one the map (chosen by this entry's digest) is for.
   RomView view = entry->platform_id == "saturn" ? view_from_entry(*entry) : inspect_rom_file(rom_path, layout_);
   view.path = rom_path;
-  if (entry->platform_id == "32x") maps::attach(view, library_dir_);
+  if (entry->platform_id == "32x" || entry->platform_id == "dreamcast") maps::attach(view, library_dir_);
   if (!view.error.empty()) { show_message("The ROM could not be read", {view.error}); return false; }
   if (view.sha256 != entry->sha256) {
     show_message("The ROM file has changed", {"The file at this location no longer matches the game in the library (its SHA-256 differs).", "Use Locate ROM to choose the original file, or import the changed file as a different game."});
@@ -1352,6 +1351,7 @@ bool App::launch(const std::string &id, bool restarted) {
     fs::remove_all(fs::path(save).concat(".writing"), ec);   // left by a run that was killed while saving; the save itself is replaced only by a complete one
     arguments = {u8s(view.firmware), u8s(dir / "disc.track"), "--clock-set", "--backup=" + u8s(save)};
   }
+  if (view.platform_id == "dreamcast") arguments = {u8s(view.path), "--instruction-budget", "0"};   // ADR 0432: the disc itself; played until the window is closed
   if (view.platform_id == "32x") {   // ADR 0421: the cartridge itself (the program holds only its code) and its battery memory; played until the window is closed
     const fs::path save = s32x_save_file(view);
     std::error_code ec;

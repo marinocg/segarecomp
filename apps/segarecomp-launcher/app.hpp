@@ -285,7 +285,7 @@ private:
   void remove_cover(LibraryEntry &entry);
   [[nodiscard]] std::string details_primary_label(const LibraryEntry &entry, const StatusInfo &info) const;   // the one primary action of the header in this state (script `expect primary_action=`)
   [[nodiscard]] std::string prepare_label(const LibraryEntry &entry, const StatusInfo &info) const;   // the Details primary action's words (the library's vocabulary)
-  float draw_saturn_inputs(const LibraryEntry &entry, float w);   // ADR 0390, 0421: the recompilation map (and a Saturn game's BIOS), in place of the cartridge build options
+  float draw_saturn_inputs(const LibraryEntry &entry, float w);   // ADR 0390, 0421, 0432: the recompilation map (and a Saturn game's BIOS), in place of the cartridge build options
   float draw_build_config(LibraryEntry &entry, const StatusInfo &info, float w);
   void draw_provenance(LibraryEntry &entry, const StatusInfo &info, float w);
   // SEG-122 (ADR 0266): the Patches / Variants card of a Genesis game's Details page and its actions.

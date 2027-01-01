@@ -232,7 +232,7 @@ int main(int argc, char **argv) {
     std::puts("@stage compile begin\n@stage compile done\n@stage link begin\n@stage link done\n@stage pass begin\n@stage pass done\n@stage confirm begin\n@stage confirm done\n@stage viewer begin\n@stage viewer done");
     return 0;
   }
-  if ((command == "saturn" || command == "32x") && !args.empty() && args[0] == "build") {   // ADR 0390: the Saturn build of the launcher, without a compiler; the disc, BIOS and map must exist. ADR 0421: the 32X build, of a cartridge and a map
+  if ((command == "saturn" || command == "32x" || command == "dreamcast") && !args.empty() && args[0] == "build") {   // ADR 0390: the Saturn build of the launcher, without a compiler; the disc, BIOS and map must exist. ADR 0421: the 32X build, of a cartridge and a map. ADR 0432: the Dreamcast build, of a disc and a map
     const fs::path out = option("--output");
     if (!env("FAKE_BUILD_ARGS_LOG").empty()) {
       std::ofstream line(env("FAKE_BUILD_ARGS_LOG"), std::ios::app);
@@ -240,7 +240,7 @@ int main(int argc, char **argv) {
       for (const auto &arg : args) line << ' ' << arg;
       line << '\n';
     }
-    for (const char *input : command == "32x" ? std::vector<const char *>{"--rom", "--map"} : std::vector<const char *>{"--disc", "--firmware", "--map"})
+    for (const char *input : command == "32x" ? std::vector<const char *>{"--rom", "--map"} : command == "dreamcast" ? std::vector<const char *>{"--disc", "--map"} : std::vector<const char *>{"--disc", "--firmware", "--map"})
       if (!fs::is_regular_file(option(input))) { std::printf("@result failed stage=analyze message=%s is missing\n", input); return 3; }
     if (fail_listed(command)) { std::puts("@result failed stage=compile message=The fake Saturn build failed on request."); return 3; }
     fs::create_directories(out);

@@ -134,6 +134,33 @@
       ]
     },
     {
+      "id": "dreamcast",
+      "name": "Dreamcast",
+      "status": "experimental",
+      "cpu_mode": "generated-native SH-4 and, for the game's own sound driver, ARM7 (no interpreter, JIT or runtime opcode decoding)",
+      "capabilities": [
+        "launcher and command-line build of a title from its disc (CHD) and a byte-free recompilation map; no BIOS is needed",
+        "polygon picture with a software renderer, and an optional hardware renderer with internal resolution, antialiasing, smooth textures and Smooth Motion",
+        "sound from the title's own driver with the effect processor",
+        "two pads with the analog stick and triggers in the shared viewer"
+      ],
+      "limitations": [
+        "a title needs a recompilation map made for it; maps exist for two titles",
+        "code the map does not name stops with a typed stop",
+        "no memory card, save states, rewind, CD audio, widescreen or mods",
+        "modifier volumes, fog, bump maps and mipmap filtering are not drawn",
+        "triggers are on or off",
+        "the hardware renderer was run on a software Vulkan only",
+        "timing is approximate; neither picture nor sound was compared with hardware or an emulator"
+      ],
+      "evidence": [
+        "platforms/dreamcast/README.md",
+        "docs/product/dreamcast-recompilation-map.md",
+        "ADR 0431",
+        "ADR 0432"
+      ]
+    },
+    {
       "id": "saturn",
       "name": "Sega Saturn",
       "status": "experimental",
@@ -853,6 +880,67 @@
         "comparison with an emulator reference",
         "loading and saving",
         "other BIOS versions and regions",
+        "comparison with hardware"
+      ]
+    },
+    {
+      "id": "dreamcast-ikaruga",
+      "platform": "dreamcast",
+      "title": "Ikaruga",
+      "edition": "Japan",
+      "execution_level": "gameplay",
+      "evidence": [
+        {
+          "category": "automated_gameplay_route",
+          "scope": "deterministic runs with scripted input, from the disc and its map, judged by inspected frames: title, menu and part of the first stage",
+          "refs": [
+            "platforms/dreamcast/README.md",
+            "ADR 0431"
+          ]
+        }
+      ],
+      "build_mode": "unknown",
+      "input": "original",
+      "unknown_conditions": [
+        "Dreamcast builds have one mode, which this field cannot name"
+      ],
+      "blockers": [],
+      "untested": [
+        "later stages",
+        "two players",
+        "a complete human playthrough",
+        "sound by ear",
+        "comparison with an emulator reference",
+        "comparison with hardware"
+      ]
+    },
+    {
+      "id": "dreamcast-namco-museum",
+      "platform": "dreamcast",
+      "title": "Namco Museum",
+      "edition": "USA",
+      "execution_level": "gameplay",
+      "evidence": [
+        {
+          "category": "automated_gameplay_route",
+          "scope": "deterministic runs with scripted input, from the disc and its map, judged by inspected frames: title, menu and play of one of the collection's games",
+          "refs": [
+            "platforms/dreamcast/README.md",
+            "ADR 0431"
+          ]
+        }
+      ],
+      "build_mode": "unknown",
+      "input": "original",
+      "unknown_conditions": [
+        "Dreamcast builds have one mode, which this field cannot name"
+      ],
+      "blockers": [],
+      "untested": [
+        "the other games of the collection",
+        "a complete human playthrough",
+        "sound by ear",
+        "comparison with an emulator reference",
         "comparison with hardware"
       ]
     },

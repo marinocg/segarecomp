@@ -1,6 +1,6 @@
 # Shared in-game viewer: implemented behavior and review
 
-Genesis, Master System, Sega CD and Saturn use the same strict-C11 SDL3 host UI, not the same
+Genesis, Master System, Sega CD, Saturn, 32X and Dreamcast use the same strict-C11 SDL3 host UI, not the same
 console execution loop. Gameplay has no permanent menu chrome. Esc, Back/Select
 (Nintendo minus) or Guide/Home opens host pause; execution is blocked until the
 overlay closes. **Start/Plus is a guest input**, not a menu shortcut. SMS Pause
@@ -232,7 +232,7 @@ Video & Display has an **Enhancements** section on consoles whose viewer impleme
 
 | Entry | Saved key | Values |
 |---|---|---|
-| **Renderer** (Saturn, with a graphics processor) | `video.hardware` | `0` software, the console's own picture (default), `1` hardware: the same scene drawn by the graphics processor (ADR 0398). F2 switches in the game. Smooth Motion belongs to it on Saturn |
+| **Renderer** (Saturn and Dreamcast, with a graphics processor) | `video.hardware` | `0` software, the console's own picture (default), `1` hardware: the same scene drawn by the graphics processor (ADR 0398, 0432). F2 switches in the game. Smooth Motion belongs to it on both |
 | **Internal Resolution** (on **Hardware Renderer Options**, with the rows below) | `video.resolution` | `0` the window's own pixels (default), or 1 to 8 pixels for each pixel of the console, across and down |
 | **Preset** | - | Original, Clean (default) or Modern; any other combination is Custom. These options are saved for the game, not for all (ADR 0399) |
 | **Anti-aliasing** | `video.antialias` | `0` off, `1` 4 samples (default), `2` 16 samples |

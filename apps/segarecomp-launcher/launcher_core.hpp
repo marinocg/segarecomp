@@ -41,7 +41,7 @@ struct RomView {
   std::string sha256;
   std::string title;
   std::string platform;               // "Genesis / Mega Drive" / "Master System" when supported
-  std::string platform_id;            // "genesis", "master-system" or "saturn" when supported, else empty
+  std::string platform_id;            // the console ("genesis", "saturn", "dreamcast", ...) when supported, else empty
   bool supported_platform = false;
   // Master System only. The header never identifies the mapper: it is declared by the user (selection control or the
   // headless --mapper option) or by a sidecar manifest `<rom>.mapper.json`, and never defaulted.
@@ -156,6 +156,9 @@ void apply_game_environment(SDL_Environment *environment, const RomView &rom);
 // state container carries the same facts and refuses a mismatch regardless of where a file was copied. No cartridge battery memory is persisted (the board contract cannot identify it).
 // Empty when the game is not a Master System cartridge, the digest is not lowercase hex, or no mapper has been declared.
 [[nodiscard]] std::filesystem::path sms_save_dir(const RomView &rom);
+// A disc that is an ordinary one-file game: a Saturn one in any container, or a Dreamcast GD-ROM in a CHD. Any other belongs to the Sega CD.
+[[nodiscard]] bool one_file_disc(const std::filesystem::path &path);
+
 // The file of a 32X cartridge's battery memory (empty for any other console): <library>/saves/32x/<cartridge sha256>/cartridge.srm.
 [[nodiscard]] std::filesystem::path s32x_save_file(const RomView &rom);
 // The player's data folder of whatever console `rom` is (empty for a game with none): genesis_save_dir or sms_save_dir.

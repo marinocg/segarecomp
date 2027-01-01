@@ -96,20 +96,21 @@ static void build_hardware(SvHost *h, SvPage *p) {
   static const char *const preset[] = {"Original", "Clean", "Modern", "Custom"};
   static const char *const fine[] = {"Window", "1x (original)", "2x", "3x", "4x", "5x", "6x", "7x", "8x"};
   static const char *const aa[] = {"Off", "4 samples", "16 samples"};
-  static const char *const smooth[] = {"Off", "Sharp", "Smooth"};
+  static const char *const smooth[] = {"Off", "Sharp", "Smooth"}, *const as_asked[] = {"Console", "Sharp", "Smooth"};
+  const int layers = h->cfg.system != SV_SYSTEM_DREAMCAST;   /* ADR 0432: it has no scroll layers and no meshes of dots, and blends most textures itself */
   const SvVideoSettings *v = &h->settings.video;
   const int now = (int)sv_hardware_preset(v);
-  add_choice(p, I_HW_PRESET, "Preset", now, now == SV_HW_CUSTOM ? 4 : 3, preset, "Original keeps the console's own pixels. Clean draws them at the window's size with smooth edges and real transparency. Modern also smooths textures and motion.");
+  add_choice(p, I_HW_PRESET, "Preset", now, now == SV_HW_CUSTOM ? 4 : 3, preset, layers ? "Original keeps the console's own pixels. Clean draws them at the window's size with smooth edges and real transparency. Modern also smooths textures and motion." : "Original keeps the console's own pixels. Clean draws them at the window's size with smooth edges. Modern also smooths motion.");
   section(p, "Picture");
   if (sv_host_tv_active(h)) add_note(p, "CRT Television is on: the picture is drawn at the console's resolution, and the television blends the meshes of dots.");   /* ADR 0418 */
   else add_choice(p, I_RESOLUTION, "Internal Resolution", v->resolution, SV_RESOLUTION_MAX + 1, fine, "How finely polygons, sprites and rotated or zoomed layers are drawn. Window uses every pixel of the window.");
   add_choice(p, I_ANTIALIAS, "Anti-aliasing", v->antialias, SV_AA_COUNT, aa, "Smooths edges by drawing every pixel 4 or 16 times. 16 samples needs a fast graphics card; it falls back to 4 where the picture would become too large.");
   section(p, "Textures");
-  add_choice(p, I_POLYGONS, "Polygons", v->smooth_polygons, SV_SMOOTH_COUNT, smooth, "Textures on 3D shapes. Sharp keeps square texels with soft joints, Smooth blends them.");
-  add_choice(p, I_SPRITES, "Sprites", v->smooth_sprites, SV_SMOOTH_COUNT, smooth, "Upright 2D sprites and most text and counters. Smooth can make text look soft.");
-  add_choice(p, I_LAYERS, "Backgrounds", v->smooth_layers, SV_SMOOTH_COUNT, smooth, "Scrolling and rotating layers, and movies.");
+  add_choice(p, I_POLYGONS, "Polygons", v->smooth_polygons, SV_SMOOTH_COUNT, layers ? smooth : as_asked, layers ? "Textures on 3D shapes. Sharp keeps square texels with soft joints, Smooth blends them." : "Textures on 3D shapes. Console does what the game asks, which is mostly smooth. Sharp shows square texels.");
+  add_choice(p, I_SPRITES, "Sprites", v->smooth_sprites, SV_SMOOTH_COUNT, layers ? smooth : as_asked, layers ? "Upright 2D sprites and most text and counters. Smooth can make text look soft." : "What faces the screen: 2D sprites, text, menus and movies. Sharp suits old pixel art.");
+  if (layers) add_choice(p, I_LAYERS, "Backgrounds", v->smooth_layers, SV_SMOOTH_COUNT, smooth, "Scrolling and rotating layers, and movies.");
   section(p, "Transparency and motion");
-  if (!sv_host_tv_active(h)) add_toggle(p, I_MESH, "Dither Blend", v->mesh_blend, "What the console draws as a mesh of dots becomes really transparent.");
+  if (layers && !sv_host_tv_active(h)) add_toggle(p, I_MESH, "Dither Blend", v->mesh_blend, "What the console draws as a mesh of dots becomes really transparent.");
   add_fps(h, p);
   if (v->fps_target != SV_FPS_CONSOLE) add_toggle(p, I_FADES, "Smooth Fades", v->smooth_fades, "Colour fades move with Smooth Motion instead of stepping with the game.");
   add_note(p, sv_host_profile_active(h) ? "Saved for this game. F2 switches the renderer in the game." : "F2 switches the renderer in the game.");

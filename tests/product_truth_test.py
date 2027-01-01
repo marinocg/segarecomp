@@ -108,7 +108,7 @@ class LedgerRulesTest(unittest.TestCase):
         self.assertRejected(lambda l: l["features"][0].update(released_in="v9.9.9"), "released_in must be null or")
 
     def test_feature_unknown_platform(self):
-        self.assertRejected(lambda l: l["features"][0].update(platforms=["dreamcast"]), "known platform ids")
+        self.assertRejected(lambda l: l["features"][0].update(platforms=["jupiter"]), "known platform ids")
 
     def test_feature_status_values(self):
         self.assertRejected(lambda l: l["features"][0].update(status="done"), "unsupported status")

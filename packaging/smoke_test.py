@@ -319,6 +319,27 @@ def smoke_saturn_runtime(package_root, compiler, env, tmp):
         require(built.returncode == 0 and out.is_file(), f"the packaged Saturn runtime source {unit.name} {defines} must compile with the bundled compiler: {built.stderr[-1500:]}")
 
 
+def smoke_dreamcast_runtime(package_root, compiler, env, tmp):
+    """The same check for the Dreamcast, which needs the user's own disc: each packaged source of its build (apps/segarecomp/dreamcast_command.cpp) compiles with the bundled compiler."""
+    runtime = package_root / "runtime"
+    dreamcast, viewer = runtime / "platforms" / "dreamcast", runtime / "libs" / "viewer"
+    require((dreamcast / "runner.cpp").is_file(), "the package must ship the Dreamcast runtime")
+    dreamcast_env = dict(env, ZIG_GLOBAL_CACHE_DIR=str(tmp / "zig-global-dreamcast"), ZIG_LOCAL_CACHE_DIR=str(tmp / "zig-local-dreamcast"))
+    own = [dreamcast, runtime / "libs" / "codegen" / "c11" / "include", runtime / "libs" / "media" / "include"]
+    host = [viewer / "include", viewer / "src", package_root / "sdl3" / "include"]
+    units = [(unit, own, []) for unit in [*sorted(dreamcast.glob("*.c")), *(runtime / "libs/media/src" / f"{name}.cpp" for name in ("chd", "disc", "iso9660", "patch_archive", "patch_bps", "sha256"))]]
+    units += [(dreamcast / "runner.cpp", own, []), (dreamcast / "runner.cpp", own + host, ["-DDREAMCAST_DISPLAY"])]
+    for unit, includes, defines in units:
+        cxx = unit.suffix == ".cpp"
+        out = tmp / "dreamcast-unit.o"
+        out.unlink(missing_ok=True)
+        command = [str(compiler), "c++" if cxx else "cc", "-target", zig_target(), "-std=c++20" if cxx else "-std=c11", "-w", "-O1", *defines]
+        for directory in includes:
+            command += ["-I", str(directory)]
+        built = subprocess.run(command + ["-c", str(unit), "-o", str(out)], env=dreamcast_env, text=True, capture_output=True, timeout=900)
+        require(built.returncode == 0 and out.is_file(), f"the packaged Dreamcast runtime source {unit.name} {defines} must compile with the bundled compiler: {built.stderr[-1500:]}")
+
+
 def smoke_32x_runtime(package_root, compiler, env, tmp):
     """The same check for 32X, which needs the user's own cartridge: each packaged source of its build (apps/segarecomp/s32x_command.cpp) compiles with the bundled compiler."""
     runtime = package_root / "runtime"
@@ -343,6 +364,23 @@ def smoke_32x_runtime(package_root, compiler, env, tmp):
             command += ["-I", str(directory)]
         built = subprocess.run(command + ["-c", str(unit), "-o", str(out)], env=s32x_env, text=True, capture_output=True, timeout=900)
         require(built.returncode == 0 and out.is_file(), f"the packaged 32X runtime source {unit.name} {defines} must compile with the bundled compiler: {built.stderr[-1500:]}")
+
+
+def smoke_dreamcast_runtime(package_root, compiler, env, tmp):
+    """The same check for the Dreamcast, which needs the user's own disc: each packaged source of its build (apps/segarecomp/dreamcast_command.cpp) compiles with the bundled compiler."""
+    runtime = package_root / "runtime"
+    board, media = runtime / "platforms" / "dreamcast", runtime / "libs" / "media"
+    require((board / "runner.cpp").is_file(), "the package must ship the Dreamcast runtime")
+    board_env = dict(env, ZIG_GLOBAL_CACHE_DIR=str(tmp / "zig-global-dreamcast"), ZIG_LOCAL_CACHE_DIR=str(tmp / "zig-local-dreamcast"))
+    out = tmp / "dreamcast-unit.o"
+    for unit in [*sorted(board.glob("*.c")), board / "runner.cpp", *(media / "src" / f"{name}.cpp" for name in ("chd", "disc", "iso9660", "patch_archive", "patch_bps", "sha256"))]:
+        cxx = unit.suffix == ".cpp"
+        out.unlink(missing_ok=True)
+        command = [str(compiler), "c++" if cxx else "cc", "-target", zig_target(), "-std=c++20" if cxx else "-std=c11", "-w", "-O1", *([] if cxx else ["-ffp-contract=off", "-frounding-math"])]
+        for directory in (board, runtime / "libs/codegen/c11/include", media / "include"):
+            command += ["-I", str(directory)]
+        built = subprocess.run(command + ["-c", str(unit), "-o", str(out)], env=board_env, text=True, capture_output=True, timeout=900)
+        require(built.returncode == 0 and out.is_file(), f"the packaged Dreamcast runtime source {unit.name} must compile with the bundled compiler: {built.stderr[-1500:]}")
 
 
 def main():
@@ -438,6 +476,8 @@ def main():
         require(code == 1 and "problem" in "".join(unreadable.values()) + str(unreadable), "unreadable ROM must fail cleanly")
         smoke_saturn_runtime(package_root, compiler, env, tmp)
         smoke_32x_runtime(package_root, compiler, env, tmp)
+        smoke_dreamcast_runtime(package_root, compiler, env, tmp)
+        smoke_dreamcast_runtime(package_root, compiler, env, tmp)
         smoke_master_system(tmp, launch)
         smoke_optimized(tmp, launch)
         smoke_sms_optimized(tmp, launch)

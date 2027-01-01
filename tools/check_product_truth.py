@@ -507,7 +507,7 @@ def check_consistency(ledger, texts):
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
         if line.startswith("|") and len(cells) >= 3:
             rows[re.sub(r"[\[\]]|\(.*?\)", "", cells[0]).strip().lower()] = cells[1].lower()
-    names = {"genesis": "genesis / mega drive", "master_system": "master system", "sega_cd": "sega cd", "game_gear": "game gear", "sega_32x": "32x", "saturn": "saturn"}
+    names = {"genesis": "genesis / mega drive", "master_system": "master system", "sega_cd": "sega cd", "game_gear": "game gear", "sega_32x": "32x", "saturn": "saturn", "dreamcast": "dreamcast"}
     for platform in ledger.get("platforms", []):
         key = names.get(platform.get("id"))
         if key is None or key not in rows:
@@ -523,9 +523,9 @@ def check_consistency(ledger, texts):
 
 
 SHOWCASE_DIR = "docs/assets/showcase"
-SHOWCASE_MAX_FILES = 8
+SHOWCASE_MAX_FILES = 10
 SHOWCASE_MAX_BYTES = 512 * 1024
-SHOWCASE_SIZES = ((1200, 675), (900, 675), (1056, 672))  # 16:9 widescreen captures, 4:3 originals and a Saturn original at 3x
+SHOWCASE_SIZES = ((1200, 675), (900, 675), (1056, 672), (640, 478))  # 16:9 widescreen captures, 4:3 originals, a Saturn original at 3x and Dreamcast originals
 
 
 def check_showcase(root):
