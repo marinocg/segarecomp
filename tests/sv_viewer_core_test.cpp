@@ -133,10 +133,11 @@ void binding_tests() {
     SvSettings dc = defaults();
     const SvSystem sys = SV_SYSTEM_DREAMCAST;
     const std::pair<SvAction, const char *> there[] = {{SV_ACT_BUTTON1, "A"}, {SV_ACT_BUTTON2, "B"}, {SV_ACT_BUTTON4, "X"}, {SV_ACT_BUTTON5, "Y"}, {SV_ACT_START, "Start"}, {SV_ACT_SHOULDER_L, "L"}, {SV_ACT_SHOULDER_R, "R"}};
-    for (const auto &[action, name] : there)
+    for (const auto &button : there)
       for (int pl = 0; pl < SV_PLAYERS; ++pl) {
         SvBindingOwner owner{};
-        check(sv_action_available(sys, pl, action) && std::string(sv_action_label(sys, action)) == name, "a Dreamcast button, by its printed name");
+        const SvAction action = button.first;
+        check(sv_action_available(sys, pl, action) && std::string(sv_action_label(sys, action)) == button.second, "a Dreamcast button, by its printed name");
         check(dc.bind[sys].key[pl][action] != 0 && !sv_find_key_conflict(&dc, sys, dc.bind[sys].key[pl][action], pl, action, &owner), "with a key nothing else uses");
       }
     for (SvAction action : {SV_ACT_BUTTON3, SV_ACT_BUTTON6, SV_ACT_MODE, SV_ACT_PAUSE}) check(!sv_action_available(sys, 0, action), "and no button it does not have");
