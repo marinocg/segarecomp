@@ -20,7 +20,8 @@ int main(int argc, char **argv) {
   // SEG-146-T006: the session recorder's environment the launcher handed to the program (--record / --replay / --allow-variant).
   if (const char *log = std::getenv("FAKE_GAME_SESSION_LOG")) {
     const auto get = [](const char *name) { const char *v = std::getenv(name); return std::string(v != nullptr ? v : "-"); };
-    std::ofstream(log, std::ios::app) << "record=" << get("SEGARECOMP_RECORD") << " replay=" << get("SEGARECOMP_REPLAY") << " variant=" << get("SEGARECOMP_ALLOW_VARIANT") << " save_dir=" << get("SEGARECOMP_SAVE_DIR") << '\n';
+    std::ofstream(log, std::ios::app) << "record=" << get("SEGARECOMP_RECORD") << " replay=" << get("SEGARECOMP_REPLAY") << " variant=" << get("SEGARECOMP_ALLOW_VARIANT") << " save_dir=" << get("SEGARECOMP_SAVE_DIR")
+                                      << " host=" << get("SEGARECOMP_NET_HOST") << " join=" << get("SEGARECOMP_NET_JOIN") << " code=" << get("SEGARECOMP_NET_CODE") << " delay=" << get("SEGARECOMP_NET_DELAY") << '\n';
   }
   // SEG-117: models the in-game Video menu changing the shared viewer settings file during a play (the real viewer rewrites the same file on exit).
   if (const char *mode = std::getenv("FAKE_VIEWER_WIDESCREEN"); mode != nullptr && std::getenv("SEGARECOMP_VIEWER_SETTINGS") != nullptr) {

@@ -128,7 +128,7 @@ void binding_tests() {
   }
   check(sv_axis_direction(0, 25) == 0 && sv_axis_direction(8000, 25) == 0 && sv_axis_direction(9000, 25) == 1 && sv_axis_direction(-9000, 25) == -1 && sv_axis_direction(32767, 25) == 1, "stick dead zone");
   check(sv_axis_direction(9000, 60) == 0, "a larger dead zone ignores more travel");
-  // ADR 0429: the Dreamcast's pad: four buttons, Start and two triggers, every one with a default of its own
+  // ADR 0432: the Dreamcast's pad: four buttons, Start and two triggers, every one with a default of its own
   {
     SvSettings dc = defaults();
     const SvSystem sys = SV_SYSTEM_DREAMCAST;

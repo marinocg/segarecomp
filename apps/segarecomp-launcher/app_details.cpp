@@ -1380,6 +1380,41 @@ float App::draw_storage_rail(const LibraryEntry &entry, const StatusInfo &info, 
 }
 
 
+// ---------------------------------------------------------------- Genesis: two players at two computers (ADR 0427)
+
+float App::draw_online(LibraryEntry &entry, const StatusInfo &info, float w) {
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+  const ImVec2 a = ImGui::GetCursorScreenPos();
+  const float pad = ctx_.u(16.0F), inner = w - 2 * pad, gap = ctx_.u(8.0F), bw = ctx_.u(120.0F), bh = ctx_.u(34.0F);
+  dl->ChannelsSplit(2);
+  dl->ChannelsSetCurrent(1);
+  const bool can = info.runnable() && !game_ && !maintenance_active();
+  ImGui::SetCursorScreenPos(ImVec2(a.x + pad, a.y + ctx_.u(38.0F)));
+  paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::dim, inner,
+            "Two players at two computers with the same game, version and mods. One hosts and starts playing; the other joins with the host's address and becomes player 2. "
+            "Outside your own network the host has to forward UDP port 41976, or both use a private network (VPN). The code is optional: with one, only someone who knows it can join.");
+  float y = ImGui::GetCursorScreenPos().y + ctx_.u(4.0F);
+  const float code_w = std::min(ctx_.u(220.0F), inner - bw - gap);
+  ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
+  input_text(ctx_, "online_code", online_code_, sizeof online_code_, code_w, "Code (optional)", nullptr, "edit");
+  ImGui::SetCursorScreenPos(ImVec2(a.x + pad + code_w + gap, y));
+  if (button(ctx_, "online_host", "Host a game", ImVec2(bw, bh), Style::secondary, can)) { netplay_ = NetPlay::host; launch(entry.id(), false); }
+  y += bh + gap;
+  const float address_w = std::min(ctx_.u(360.0F), inner - bw - gap);
+  ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
+  input_text(ctx_, "online_address", online_address_, sizeof online_address_, address_w, "The host's address", nullptr, "controller");
+  ImGui::SetCursorScreenPos(ImVec2(a.x + pad + address_w + gap, y));
+  if (button(ctx_, "online_join", "Join", ImVec2(bw, bh), Style::secondary, can && online_address_[0] != '\0')) { netplay_ = NetPlay::join; launch(entry.id(), false); }
+  const float h = y + bh - a.y + ctx_.u(14.0F);
+  dl->ChannelsSetCurrent(0);
+  section_card(ctx_, dl, a, ImVec2(a.x + w, a.y + h), "PLAY ONLINE");
+  note_layout("online", a, ImVec2(a.x + w, a.y + h));
+  dl->ChannelsMerge();
+  ImGui::SetCursorScreenPos(ImVec2(a.x, a.y + h));
+  ImGui::Dummy(ImVec2(w, 0.0F));
+  return h;
+}
+
 // ---------------------------------------------------------------- Genesis: session recording (SEG-146-T006)
 
 float App::draw_session_recordings(LibraryEntry &entry, const StatusInfo &info, float w) {
@@ -1735,7 +1770,7 @@ float App::draw_library_entry_card(LibraryEntry &entry, const StatusInfo &info, 
 
 // ADR 0390: the two inputs of a Saturn game beside its disc, and what its experimental runtime does not do yet.
 float App::draw_saturn_inputs(const LibraryEntry &entry, float w) {
-  const bool saturn = entry.platform_id == "saturn", cartridge = entry.platform_id == "32x";   // ADR 0421, 0429: a 32X or Dreamcast game needs its map only
+  const bool saturn = entry.platform_id == "saturn", cartridge = entry.platform_id == "32x";   // ADR 0421, 0432: a 32X or Dreamcast game needs its map only
   const std::string console = platform_short(entry.platform_id);
   ImDrawList *dl = ImGui::GetWindowDrawList();
   const ImVec2 a = ImGui::GetCursorScreenPos();
@@ -1833,7 +1868,7 @@ void App::draw_details(float w, float h) {
       else draw_build_config(*entry, info, w);
       ImGui::Dummy(ImVec2(1, ctx_.u(12.0F)));
       if (entry->platform_id == "sega-cd") { draw_scd_recordings(*entry, info, w); ImGui::Dummy(ImVec2(1, ctx_.u(12.0F))); }
-      else if (entry->platform_id == "genesis") { draw_session_recordings(*entry, info, w); ImGui::Dummy(ImVec2(1, ctx_.u(12.0F))); }   // SEG-146-T006: the shared session recorder (Master System is not wired yet)
+      else if (entry->platform_id == "genesis") { draw_online(*entry, info, w); ImGui::Dummy(ImVec2(1, ctx_.u(12.0F))); draw_session_recordings(*entry, info, w); ImGui::Dummy(ImVec2(1, ctx_.u(12.0F))); }   // SEG-146-T006: the shared session recorder (Master System is not wired yet)
       draw_display_audio_card(*entry, w);
       ImGui::Dummy(ImVec2(1, ctx_.u(12.0F)));
       draw_library_entry_card(*entry, info, w);

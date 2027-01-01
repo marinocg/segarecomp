@@ -1,6 +1,6 @@
-# ADR 0427 · Dreamcast: an experiment with static SH-4 translation
+# ADR 0430 · Dreamcast: an experiment with static SH-4 translation
 
-- Status: accepted as an experiment; the tool, the file of roots and the missing sound were replaced by [ADR 0428](0428-dreamcast-maps-and-sound.md)
+- Status: accepted as an experiment; the tool, the file of roots and the missing sound were replaced by [ADR 0431](0431-dreamcast-maps-and-sound.md)
 - Date: 2027-01-01
 - Relates to: ADR 0421 (32X), the SH-2 decoder and emitter that the SH-4 ones extend
 

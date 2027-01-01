@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ADR 0429: Dreamcast games in the launcher, on the real window with the product and game doubles and an authored disc.
+"""ADR 0432: Dreamcast games in the launcher, on the real window with the product and game doubles and an authored disc.
 
 A GD-ROM image is recognised as a Dreamcast disc, not as another console's. Its recompilation map is found without a question, beside the file or in the official catalog, and the build gets exactly
 these files; no BIOS is asked for, and the program gets the disc. A disc without a map says so and builds nothing, and neither does a damaged one.

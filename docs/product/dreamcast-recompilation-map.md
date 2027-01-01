@@ -1,13 +1,13 @@
 # Dreamcast recompilation map (schema 1)
 
 A Dreamcast disc names one boot program for the SH-4 and usually holds a driver for the sound processor, an ARM7. Most of the code is found by following it from the start, but a few places are reached only through addresses the program calculates, and some code
-is moved before it runs. A **recompilation map** names those for one exact disc. Decision record: [ADR 0428](../decisions/0428-dreamcast-maps-and-sound.md). The envelope, the reader's strictness and the place where maps are published are those of the
+is moved before it runs. A **recompilation map** names those for one exact disc. Decision record: [ADR 0431](../decisions/0431-dreamcast-maps-and-sound.md). The envelope, the reader's strictness and the place where maps are published are those of the
 [Genesis maps](cartridge-recompilation-map.md).
 
 A map holds paths, offsets, lengths, addresses and SHA-256 digests and **no bytes of the game**. It is data without authority: the program is compared with the code it was compiled from while it runs. A wrong or incomplete map ends in a typed stop, never in other
 behavior.
 
-Dreamcast support is an experiment. The [launcher](launcher-library.md) finds the map of a game, builds it and plays it; the commands below do the same by hand ([ADR 0429](../decisions/0429-dreamcast-window-and-hardware-renderer.md)).
+Dreamcast support is an experiment. The [launcher](launcher-library.md) finds the map of a game, builds it and plays it; the commands below do the same by hand ([ADR 0432](../decisions/0432-dreamcast-window-and-hardware-renderer.md)).
 
 ## Use
 

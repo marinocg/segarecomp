@@ -1,8 +1,8 @@
-# ADR 0428 · Dreamcast: recompilation maps and sound
+# ADR 0431 · Dreamcast: recompilation maps and sound
 
 - Status: accepted, still as an experiment
 - Date: 2027-01-01
-- Changes: ADR 0427 (points 1, 4 and 8: the tool, the file of roots and the stand-in for the sound driver are gone)
+- Changes: ADR 0430 (points 1, 4 and 8: the tool, the file of roots and the stand-in for the sound driver are gone)
 - Relates to: ADR 0421 (32X maps and the shared build), ADR 0383 (map envelope)
 
 ## Context
@@ -28,7 +28,7 @@ The experiment took its roots from a text file and had no sound: for one driver,
 - The ARM translation agrees with QEMU on an authored program of 6,559 results. Misaligned loads, processor modes, interrupts and the stops are checked by authored cases from the data sheet.
 - The ADPCM rules were checked on a long one-shot sample: decoded, it ends within 0.2% of zero after some 38,000 steps, which a wrong step table or nibble order does not.
 - Sound takes an eighth of the processor time in the 3D title, most of it for the voices, and less in the other.
-- A field of the 3D title takes 8.0 ms of processor time (median) and 38 ms at most, sound included, on the server core of ADR 0427; waits are still not passed over.
+- A field of the 3D title takes 8.0 ms of processor time (median) and 38 ms at most, sound included, on the server core of ADR 0430; waits are still not passed over.
 - Each read of the disc had opened the image and parsed its index again, a third of the time of the runs that were measured. An image now stays open.
 
 ## Consequences
@@ -36,4 +36,4 @@ The experiment took its roots from a text file and had no sound: for one driver,
 - **Not compared with a console or a recording.** The speed of the filter's envelope, its resonance, and the output's 18-bit mode are the least certain.
 - Not there: the chip's own DMA (a typed stop), MIDI, CD audio tracks.
 - A driver that loads further code from another file is not covered by schema 1, which has one driver.
-- Still no window or launcher entry (both since ADR 0429), memory card or saved state.
+- Still no window or launcher entry (both since ADR 0432), memory card or saved state.

@@ -21,7 +21,7 @@ if(SEGARECOMP_ENABLE_SDL3_VIEWER)
   target_link_libraries(segarecomp_viewer_dreamcast_check PRIVATE segarecomp::runtime_dreamcast segarecomp::media segarecomp::viewer_host)
   segarecomp_enable_warnings(segarecomp_viewer_dreamcast_check)
   if(BUILD_TESTING)
-    # Both draw on the graphics processor only where there is one; the rest is checked everywhere (ADR 0429).
+    # Both draw on the graphics processor only where there is one; the rest is checked everywhere (ADR 0432).
     foreach(name IN ITEMS dreamcast_display_test dreamcast_hardware_test)
       add_executable(${name} ${PROJECT_SOURCE_DIR}/tests/${name}.cpp)
       target_link_libraries(${name} PRIVATE segarecomp::runtime_dreamcast segarecomp::viewer_host)

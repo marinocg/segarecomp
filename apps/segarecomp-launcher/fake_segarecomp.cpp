@@ -232,7 +232,7 @@ int main(int argc, char **argv) {
     std::puts("@stage compile begin\n@stage compile done\n@stage link begin\n@stage link done\n@stage pass begin\n@stage pass done\n@stage confirm begin\n@stage confirm done\n@stage viewer begin\n@stage viewer done");
     return 0;
   }
-  if ((command == "saturn" || command == "32x" || command == "dreamcast") && !args.empty() && args[0] == "build") {   // ADR 0390: the Saturn build of the launcher, without a compiler; the disc, BIOS and map must exist. ADR 0421: the 32X build, of a cartridge and a map. ADR 0429: the Dreamcast build, of a disc and a map
+  if ((command == "saturn" || command == "32x" || command == "dreamcast") && !args.empty() && args[0] == "build") {   // ADR 0390: the Saturn build of the launcher, without a compiler; the disc, BIOS and map must exist. ADR 0421: the 32X build, of a cartridge and a map. ADR 0432: the Dreamcast build, of a disc and a map
     const fs::path out = option("--output");
     if (!env("FAKE_BUILD_ARGS_LOG").empty()) {
       std::ofstream line(env("FAKE_BUILD_ARGS_LOG"), std::ios::app);

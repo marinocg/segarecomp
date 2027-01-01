@@ -56,7 +56,7 @@ install(FILES ${_src}/libs/media/include/segarecomp/sha256.hpp DESTINATION ${_rt
 # ADR 0421: the 32X runtime, compiled with the user's generated program by `segarecomp 32x build`. Sources only.
 install(DIRECTORY ${_src}/platforms/32x/ DESTINATION ${_rt}/platforms/32x FILES_MATCHING PATTERN "*.c" PATTERN "*.h" PATTERN "runner.cpp" PATTERN "display.hpp" PATTERN "states.hpp")
 
-# ADR 0428: the Dreamcast machine, compiled with the user's generated program by `segarecomp dreamcast build`, and the parts that read the user's disc. Sources only.
+# ADR 0431: the Dreamcast machine, compiled with the user's generated program by `segarecomp dreamcast build`, and the parts that read the user's disc. Sources only.
 install(DIRECTORY ${_src}/platforms/dreamcast/ DESTINATION ${_rt}/platforms/dreamcast FILES_MATCHING PATTERN "*.c" PATTERN "*.h" PATTERN "runner.cpp" PATTERN "disc.hpp" PATTERN "display.hpp" PATTERN "hardware.hpp" PATTERN "motion.hpp" PATTERN "workers.hpp" PATTERN "shaders" EXCLUDE)
 install(FILES ${_src}/libs/media/src/chd.cpp ${_src}/libs/media/src/disc.cpp ${_src}/libs/media/src/iso9660.cpp ${_src}/libs/media/src/patch_archive.cpp ${_src}/libs/media/src/patch_bps.cpp ${_src}/libs/media/src/patch_archive.hpp DESTINATION ${_rt}/libs/media/src)
 install(FILES ${_src}/libs/media/include/segarecomp/chd.hpp ${_src}/libs/media/include/segarecomp/disc.hpp ${_src}/libs/media/include/segarecomp/iso9660.hpp ${_src}/libs/media/include/segarecomp/patch.hpp DESTINATION ${_rt}/libs/media/include/segarecomp)

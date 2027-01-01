@@ -442,6 +442,23 @@ int sv_geomdecl_in_range(const SvGeomDecl *decl, SvDisplayRatio requested) {
   return cov_ratio_le(decl->min, requested) && cov_ratio_le(requested, decl->max);
 }
 
+SvVideoSettings sv_geom_for_parts(const SvVideoSettings *video, SvPlayersParts parts, const SvGeomDecl *decl) {
+  SvVideoSettings v = *video;
+  SvDisplayRatio r = v.widescreen_ratio, low = {4, 3}, high = {32, 9};
+  if (parts == SV_PARTS_WHOLE || v.widescreen == SV_WIDESCREEN_ORIGINAL) return v;
+  if (!sv_ratio_valid(r)) sv_widescreen_width_ratio(v.widescreen_width, &r.num, &r.den);
+  if (decl != NULL && decl->present && decl->has_range && !decl->invalid) { low = decl->min; high = decl->max; }
+  if (parts == SV_PARTS_STACKED) r.num *= 2;
+  else r.den *= 2;
+  if (!cov_ratio_le(low, r)) r = low;
+  if (!cov_ratio_le(r, high)) r = high;
+  if (r.num > SV_RATIO_MAX_TERM || r.den > SV_RATIO_MAX_TERM) { r.num = (r.num + 1) / 2; r.den = (r.den + 1) / 2; }   /* only terms near the limit: the rounding is far below one pixel */
+  if (!cov_ratio_le(low, r)) r = low;
+  if (!cov_ratio_le(r, high)) r = high;
+  v.widescreen_ratio = r;
+  return v;
+}
+
 static int cov_scene_index(const SvGeomDecl *decl, const char *scene) {
   int i;
   if (decl == NULL || scene == NULL) return -1;

@@ -1,7 +1,7 @@
 # Dreamcast (experimental)
 
-A game's own SH-4 program and its sound driver for the ARM7, translated ahead of time to C11, played in the shared viewer and from the launcher. Decision records: [ADR 0427](../../docs/decisions/0427-dreamcast-spike.md),
-[ADR 0428](../../docs/decisions/0428-dreamcast-maps-and-sound.md) and [ADR 0429](../../docs/decisions/0429-dreamcast-window-and-hardware-renderer.md).
+A game's own SH-4 program and its sound driver for the ARM7, translated ahead of time to C11, played in the shared viewer and from the launcher. Decision records: [ADR 0430](../../docs/decisions/0430-dreamcast-spike.md),
+[ADR 0431](../../docs/decisions/0431-dreamcast-maps-and-sound.md) and [ADR 0432](../../docs/decisions/0432-dreamcast-window-and-hardware-renderer.md).
 
 ```sh
 segarecomp dreamcast map-new --disc DISC.chd > MAP.json

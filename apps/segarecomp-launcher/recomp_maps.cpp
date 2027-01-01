@@ -58,7 +58,7 @@ Checked check_32x(std::string_view text) {   // ADR 0421: a 32X cartridge; roots
   return {parsed.map->cartridge, parsed.map->evidence, {}, {}, roots};
 }
 
-Checked check_dreamcast(std::string_view text) {   // ADR 0428: a Dreamcast disc, by the digest of its boot header and boot program
+Checked check_dreamcast(std::string_view text) {   // ADR 0431: a Dreamcast disc, by the digest of its boot header and boot program
   const auto parsed = segarecomp::dreamcast_map::parse(text);
   if (!parsed.map) return {{}, {}, parsed.error, {}, 0};
   return {parsed.map->disc, parsed.map->evidence, {}, {}, 1 + parsed.map->roots.size() + parsed.map->copies.size()};

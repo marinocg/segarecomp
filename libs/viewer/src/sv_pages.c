@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "sv_internal.h"
+#include "sv_players.h"
 #include "sv_state_service.h"
 
 
@@ -96,7 +97,7 @@ static void build_hardware(SvHost *h, SvPage *p) {
   static const char *const fine[] = {"Window", "1x (original)", "2x", "3x", "4x", "5x", "6x", "7x", "8x"};
   static const char *const aa[] = {"Off", "4 samples", "16 samples"};
   static const char *const smooth[] = {"Off", "Sharp", "Smooth"}, *const as_asked[] = {"Console", "Sharp", "Smooth"};
-  const int layers = h->cfg.system != SV_SYSTEM_DREAMCAST;   /* ADR 0429: it has no scroll layers and no meshes of dots, and blends most textures itself */
+  const int layers = h->cfg.system != SV_SYSTEM_DREAMCAST;   /* ADR 0432: it has no scroll layers and no meshes of dots, and blends most textures itself */
   const SvVideoSettings *v = &h->settings.video;
   const int now = (int)sv_hardware_preset(v);
   add_choice(p, I_HW_PRESET, "Preset", now, now == SV_HW_CUSTOM ? 4 : 3, preset, layers ? "Original keeps the console's own pixels. Clean draws them at the window's size with smooth edges and real transparency. Modern also smooths textures and motion." : "Original keeps the console's own pixels. Clean draws them at the window's size with smooth edges. Modern also smooths motion.");
@@ -113,6 +114,20 @@ static void build_hardware(SvHost *h, SvPage *p) {
   add_fps(h, p);
   if (v->fps_target != SV_FPS_CONSOLE) add_toggle(p, I_FADES, "Smooth Fades", v->smooth_fades, "Colour fades move with Smooth Motion instead of stepping with the game.");
   add_note(p, sv_host_profile_active(h) ? "Saved for this game. F2 switches the renderer in the game." : "F2 switches the renderer in the game.");
+}
+/* ADR 0427: a mod that draws a picture for each player. */
+static void build_players_row(SvHost *h, SvPage *p) {
+  static const char *const where[] = {"Automatic", "Small picture", "Side by side", "Hidden", "One above the other"};
+  if (!h->players_offered) return;
+  add_choice(p, I_OTHER_PLAYER, "Other Player", h->settings.video.other_player, SV_OTHER_COUNT, where,
+             h->online ? "Where the other player's picture goes. Automatic: small, in the corner of yours." : "Where player 2's picture goes. Automatic: one above the other in widescreen, else side by side.");
+}
+/* ADR 0428: how much is said about the connection. */
+static void build_net_row(SvHost *h, SvPage *p) {
+  static const char *const much[SV_NET_INFO_COUNT] = {"Off", "Simple", "Advanced"};
+  if (h->net_read == NULL) return;
+  add_choice(p, I_NET_INFO, "Connection Info", h->settings.video.net_info, SV_NET_INFO_COUNT, much,
+             "While two play online. Simple: the ping, and a word when the connection is slow or unstable. Advanced: every figure, and a graph of the corrected frames. Shift+F3 cycles it.");
 }
 /* ADR 0419: the mod's own picture: the switch, and everything about how it is drawn. The panel stands beside the picture, which changes at once. */
 static void build_canvas_rows(SvHost *h, SvPage *p) {
@@ -241,6 +256,8 @@ static void build_video_core(SvHost *h, SvPage *p, int full) {
   SvWidescreenCaps caps;
   int k;
   build_canvas_rows(h, p);   /* ADR 0419 */
+  build_players_row(h, p);   /* ADR 0427 */
+  build_net_row(h, p);       /* ADR 0428 */
   /* the picture and the window first, the CRT effect and its strengths after (a section of their own on the full page) */
   add_toggle(p, I_FULLSCREEN, "Fullscreen", v->fullscreen, "Borderless desktop fullscreen; no display mode change. F11 also toggles.");
   add_choice(p, I_SCALE, "Scaling", (int)v->scale, 2, scale, "Fit uses any size; Integer keeps whole-number pixel multiples when they fit.");
@@ -1102,6 +1119,8 @@ void sv_pages_apply(SvHost *h, SvMenuEvent ev) {
     case I_VSYNC: v->vsync = ev.value; sv_host_apply_video(h); break;
     case I_FPS: v->show_fps = ev.value; break;
     case I_PERF: v->perf_overlay = ev.value; break;
+    case I_OTHER_PLAYER: v->other_player = ev.value; break;
+    case I_NET_INFO: v->net_info = ev.value; break;
     case I_CANVAS: v->canvas = ev.value; h->canvas_broken = 0; sv_pages_rebuild(h); break;   /* ADR 0419 */
     case I_CANVAS_PRESET: sv_canvas_preset_apply(v, (SvCanvasPreset)ev.value); h->canvas_broken = 0; sv_pages_rebuild(h); break;
     case I_CANVAS_SHADOWS: v->canvas_shadows = ev.value; sv_pages_rebuild(h); break;

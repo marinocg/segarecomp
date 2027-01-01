@@ -1,6 +1,6 @@
 #pragma once
 
-// A Dreamcast recompilation map (docs/product/dreamcast-recompilation-map.md, ADR 0428): what of one exact disc is code, and where it runs.
+// A Dreamcast recompilation map (docs/product/dreamcast-recompilation-map.md, ADR 0431): what of one exact disc is code, and where it runs.
 //
 // The document holds NO bytes of the game: offsets, lengths, addresses and digests. It is data without authority: every entry is checked against the disc, and
 // the generated code compares what it runs with what was compiled.

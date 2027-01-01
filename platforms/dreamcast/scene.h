@@ -1,7 +1,7 @@
 #ifndef SEGARECOMP_DREAMCAST_SCENE_H
 #define SEGARECOMP_DREAMCAST_SCENE_H
 // One render of the PowerVR2 as data: everything a renderer needs, so that it can be drawn at any later time and by something other
-// than raster.c (ADR 0429). Never changed once made. All of this belongs to the machine's thread; only raster.c reads scenes on others.
+// than raster.c (ADR 0432). Never changed once made. All of this belongs to the machine's thread; only raster.c reads scenes on others.
 #include <stddef.h>
 #include <stdint.h>
 #ifdef __cplusplus

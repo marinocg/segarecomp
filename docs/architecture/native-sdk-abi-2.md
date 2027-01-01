@@ -130,6 +130,14 @@ textures, options, cameras, light and instances, in `render` only; the viewer dr
 a fault of the callback), a picture belongs to a callback that did not fault, and no call returns anything about the player's display or choices. A headless program records the same and draws nothing. Meshes
 and textures are not part of a saved state: `revision_of` is 0 for what the host does not hold. Guide: [canvas mods](../product/canvas-mods.md).
 
+### 3.1d A picture for each player (minor 10, [ADR 0427](../decisions/0427-online-play-with-rollback-and-a-picture-for-each-player.md))
+
+`SegaGenesisFeatures::players` (`const SegaModPlayersApi *`, `segarecomp_mod_players.h`, the same for every platform) is non-NULL exactly when `render.players` was granted. `view(player, width, height, rgba, flags)`
+belongs to `render` and is copied (`flags` `SEGA_MOD_PLAYERS_SMALL`: what the small picture in the corner shows instead; an even width above 320 is a widescreen picture); the pictures of a callback that faulted are dropped. `online()` may be asked in any phase and changes between two frames, at the same frame on both computers. While two computers play,
+`save_state` runs after every frame and `load_state` whenever a guess was wrong, so both have to be quick.
+`processor(percent)` ([ADR 0429](../decisions/0429-a-mod-may-ask-for-a-faster-processor.md)) asks, in the phases of a frame, for a faster main processor while two players' worlds run; it is part of the saved state. `<segarecomp_mod_view.h>` may be included beside the platform header; it holds inline functions only.
+Guide: [multiplayer mods](../product/multiplayer-mods.md).
+
 ### 3.2 Declared ROM ranges (SEG-152-T018, ADR 0321)
 
 `memory.read.m68k.rom` (capability id 7, the existing memory-read id; no header, struct, enum or minor change) lets a native provider read bytes of the machine's EFFECTIVE cartridge image through `host->read(SEGA_GEN_SPACE_M68K_ROM, offset, width, &value)`.

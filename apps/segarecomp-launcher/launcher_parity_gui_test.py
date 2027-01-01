@@ -361,10 +361,10 @@ def stage_journey(r, c, size):
     r.trace(f"{size} retry", trace)
     # ---- structural comparison: same sections, same order, same columns, same menus ----
     def order(layout):
-        return [n for n, _ in sorted(layout.items(), key=lambda kv: (kv[1][1] // 8, kv[1][0])) if n not in ("recording", "variants")]   # platform-specific cards: Sega CD and Genesis input recordings (SEG-146-T006), Genesis patches / variants (SEG-122)
+        return [n for n, _ in sorted(layout.items(), key=lambda kv: (kv[1][1] // 8, kv[1][0])) if n not in ("recording", "variants", "online")]   # platform-specific cards: Sega CD and Genesis input recordings (SEG-146-T006), Genesis patches / variants (SEG-122)
     ref = PLATFORMS[0]
     for p in PLATFORMS[1:]:
-        r.ok(set(layouts[p]) - {"recording", "variants"} == set(layouts[ref]) - {"recording", "variants"}, f"{p} {size}: the same sections as {ref}: {sorted(layouts[p])} vs {sorted(layouts[ref])}")
+        r.ok(set(layouts[p]) - {"recording", "variants", "online"} == set(layouts[ref]) - {"recording", "variants", "online"}, f"{p} {size}: the same sections as {ref}: {sorted(layouts[p])} vs {sorted(layouts[ref])}")
         r.ok({"config", "display", "entry"} <= set(layouts[p]) and {"provenance", "storage"} <= set(layouts[p]) and {"play", "build", "more"} <= set(layouts[p]),
              f"{p} {size}: the tabs carry their sections (Overview actions; Game settings config / display / entry; Advanced provenance / storage): {sorted(layouts[p])}")
         for tab in ("overview", "settings", "advanced"):

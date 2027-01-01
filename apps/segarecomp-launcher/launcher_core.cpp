@@ -386,7 +386,7 @@ bool one_file_disc(const fs::path &path) { return dreamcast_container(path) || s
 RomView inspect_rom_file(const fs::path &path, const Layout &layout) {
   RomView view;
   view.path = path;
-  if (dreamcast_container(path)) {   // ADR 0429: a disc is identified by its boot header and boot program, as its map is
+  if (dreamcast_container(path)) {   // ADR 0432: a disc is identified by its boot header and boot program, as its map is
     view.title = clean_title(utf8(path.stem()));
     const segarecomp::dreamcast::Disc disc(path);
     const auto boot = disc.error.empty() ? disc.boot() : segarecomp::dreamcast::Disc::Boot{{}, {}, {}, disc.error, {}};
@@ -1717,7 +1717,7 @@ void BuildJob::run() {
             "--cc", utf8(layout_.cc), "--cc-arg", "cc", "--cc-arg", "-target", "--cc-arg", zig_target(), "--runtime-dir", utf8(layout_.runtime_root), "--viewer", "1",
             "--cache-dir", utf8(cache_root() / "saturn-objects"), "--sdl3-include", utf8(layout_.sdl_include), "--sdl3-lib", utf8(layout_.sdl_lib)};
   }
-  if (rom_.platform_id == "dreamcast")   // ADR 0429: the disc and the map; no BIOS image
+  if (rom_.platform_id == "dreamcast")   // ADR 0432: the disc and the map; no BIOS image
     args = {utf8(layout_.cli), "dreamcast", "build", "--disc", utf8(rom_.path), "--map", utf8(rom_.recomp_map), "--output", utf8(partial),
             "--cc", utf8(layout_.cc), "--cc-arg", "cc", "--cc-arg", "-target", "--cc-arg", zig_target(), "--runtime-dir", utf8(layout_.runtime_root), "--viewer", "1",
             "--cache-dir", utf8(cache_root() / "dreamcast-objects"), "--sdl3-include", utf8(layout_.sdl_include), "--sdl3-lib", utf8(layout_.sdl_lib)};

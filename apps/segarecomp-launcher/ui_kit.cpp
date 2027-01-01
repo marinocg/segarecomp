@@ -457,7 +457,7 @@ void menu_separator(Ctx &ctx, float width) {
 
 void badge(Ctx &ctx, ImDrawList *dl, ImVec2 pos, const char *text, ImU32 color, float px, ImVec2 *size_out) { pill(ctx, dl, pos, text, color, nullptr, px, size_out); }
 
-bool input_text(Ctx &ctx, const char *id, char *buffer, std::size_t capacity, float width, const char *hint, bool *active) {
+bool input_text(Ctx &ctx, const char *id, char *buffer, std::size_t capacity, float width, const char *hint, bool *active, const char *icon) {
   ImGui::PushID(id);
   ImGui::PushStyleColor(ImGuiCol_FrameBg, col::field);
   ImGui::PushStyleColor(ImGuiCol_Text, col::text);
@@ -471,7 +471,7 @@ bool input_text(Ctx &ctx, const char *id, char *buffer, std::size_t capacity, fl
   const bool changed = hint != nullptr ? ImGui::InputTextWithHint("##t", hint, buffer, capacity) : ImGui::InputText("##t", buffer, capacity);
   if (active != nullptr) *active = ImGui::IsItemActive();
   note_focus(id);
-  icon_image(ImGui::GetWindowDrawList(), ctx.icon("search"), ImVec2(p.x + ctx.u(10.0F), p.y + ctx.u(9.0F)), ctx.u(16.0F), rgba(150, 175, 220));
+  icon_image(ImGui::GetWindowDrawList(), ctx.icon(icon), ImVec2(p.x + ctx.u(10.0F), p.y + ctx.u(9.0F)), ctx.u(16.0F), rgba(150, 175, 220));
   ImGui::PopFont();
   ImGui::PopStyleVar(3);
   ImGui::PopStyleColor(3);

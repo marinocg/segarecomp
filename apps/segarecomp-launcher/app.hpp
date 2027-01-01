@@ -285,7 +285,7 @@ private:
   void remove_cover(LibraryEntry &entry);
   [[nodiscard]] std::string details_primary_label(const LibraryEntry &entry, const StatusInfo &info) const;   // the one primary action of the header in this state (script `expect primary_action=`)
   [[nodiscard]] std::string prepare_label(const LibraryEntry &entry, const StatusInfo &info) const;   // the Details primary action's words (the library's vocabulary)
-  float draw_saturn_inputs(const LibraryEntry &entry, float w);   // ADR 0390, 0421, 0429: the recompilation map (and a Saturn game's BIOS), in place of the cartridge build options
+  float draw_saturn_inputs(const LibraryEntry &entry, float w);   // ADR 0390, 0421, 0432: the recompilation map (and a Saturn game's BIOS), in place of the cartridge build options
   float draw_build_config(LibraryEntry &entry, const StatusInfo &info, float w);
   void draw_provenance(LibraryEntry &entry, const StatusInfo &info, float w);
   // SEG-122 (ADR 0266): the Patches / Variants card of a Genesis game's Details page and its actions.
@@ -748,6 +748,12 @@ private:
   [[nodiscard]] std::filesystem::path session_dir(const LibraryEntry &entry) const;
   [[nodiscard]] std::vector<std::filesystem::path> session_recordings(const LibraryEntry &entry) const;
   float draw_session_recordings(LibraryEntry &entry, const StatusInfo &info, float w);
+  // ADR 0427: playing with someone at another computer (Genesis). What the player typed is kept while the launcher is open.
+  enum class NetPlay { no, host, join };
+  NetPlay netplay_ = NetPlay::no;                       // one-shot: set by Host / Join, consumed by the next launch
+  char online_address_[160] = "";
+  char online_code_[32] = "";
+  float draw_online(LibraryEntry &entry, const StatusInfo &info, float w);
   // SEG-148-T016 (ADR 0359): the mods of a Sega CD game. Verifying or installing one hashes the whole disc, so both run on one worker with a copy of the entry; the result is merged here. Each job below
   // remembers the variant it was started for ("" = Vanilla), so its result can only reach that variant.
   struct ScdModResult { std::string id, package; bool install = false; PatchPreview preview; PatchInstall installed; LibraryEntry entry; };

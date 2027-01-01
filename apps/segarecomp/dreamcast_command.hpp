@@ -1,6 +1,6 @@
 #pragma once
 
-// `segarecomp dreamcast ...` (ADR 0428, 0429): a Dreamcast title from the user's own GD-ROM image and a recompilation map. Experimental.
+// `segarecomp dreamcast ...` (ADR 0431, 0432): a Dreamcast title from the user's own GD-ROM image and a recompilation map. Experimental.
 inline constexpr const char *segarecomp_dreamcast_usage =
     "  segarecomp dreamcast map-new --disc <disc.chd>\n"
     "      (prints the map to start from: the boot program and the usual sound driver, without roots)\n"

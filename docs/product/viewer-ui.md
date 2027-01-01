@@ -232,13 +232,15 @@ Video & Display has an **Enhancements** section on consoles whose viewer impleme
 
 | Entry | Saved key | Values |
 |---|---|---|
-| **Renderer** (Saturn and Dreamcast, with a graphics processor) | `video.hardware` | `0` software, the console's own picture (default), `1` hardware: the same scene drawn by the graphics processor (ADR 0398, 0429). F2 switches in the game. Smooth Motion belongs to it on both |
+| **Renderer** (Saturn and Dreamcast, with a graphics processor) | `video.hardware` | `0` software, the console's own picture (default), `1` hardware: the same scene drawn by the graphics processor (ADR 0398, 0432). F2 switches in the game. Smooth Motion belongs to it on both |
 | **Internal Resolution** (on **Hardware Renderer Options**, with the rows below) | `video.resolution` | `0` the window's own pixels (default), or 1 to 8 pixels for each pixel of the console, across and down |
 | **Preset** | - | Original, Clean (default) or Modern; any other combination is Custom. These options are saved for the game, not for all (ADR 0399) |
 | **Anti-aliasing** | `video.antialias` | `0` off, `1` 4 samples (default), `2` 16 samples |
 | **Textures: Polygons, Sprites, Backgrounds** | `video.smooth_polygons`, `video.smooth_sprites`, `video.smooth_layers` | `0` off (default), `1` sharp: square texels with soft joints, `2` smooth |
 | **Dither Blend** | `video.mesh_blend` | `1` (default) what the console draws as a mesh of dots is really transparent, `0` the dots |
 | **Smooth Fades** (with Smooth Motion) | `video.smooth_fades` | `1` colour fades move with Smooth Motion, `0` (default) they step with the game |
+| **Other Player** (Genesis, with a mod that draws a picture for each player) | `video.other_player` | `0` automatic: small online; on one screen one above the other in widescreen, else side by side (default), `1` small picture, `2` side by side, `3` hidden, `4` one above the other ([ADR 0427](../decisions/0427-online-play-with-rollback-and-a-picture-for-each-player.md)) |
+| **Connection Info** (Genesis, while the game is hosted or joined) | `video.net_info` | `0` off, `1` simple: the ping and what is wrong (default), `2` advanced: every figure and a graph. Shift+F3 in the game ([online play](multiplayer.md#how-good-is-it)) |
 | **Picture** (Genesis, with a mod that draws its own) | `video.canvas` | `1` the mod's picture (default), `0` the original game's. F2 switches in the game. **Mod Picture Options** beside it has the mod's own options, the resolution, the anti-aliasing and more: [canvas mods](canvas-mods.md) (ADR 0419) |
 | **Smooth Motion (FPS)** | `video.fps_target` | `0` the console's rate (default), `1` the display's rate, or any number from 61 to 480. Draws the scrolling and the sprites between two game frames. The picture is shown up to one frame later |
 | **Dither Blending** | `video.blend` | `0` off, `1` checkerboard, `2` checkerboard and lines (striped ghosts, curtains and shadows, for example in Aladdin). Turns dotted fake transparency and shading into real blended colours |

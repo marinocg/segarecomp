@@ -1,5 +1,5 @@
 #pragma once
-// The Dreamcast's side of the shared in-game viewer (libs/viewer, ADR 0120, 0429): what a finished field looks like, what the shared
+// The Dreamcast's side of the shared in-game viewer (libs/viewer, ADR 0120, 0432): what a finished field looks like, what the shared
 // control names mean on its pad, its sound, and the pace of a field. Window, gamepads, remapping, pause menu, video settings and
 // screenshots belong to the host.
 #include <SDL3/SDL.h>

@@ -1,8 +1,8 @@
-# ADR 0429 · Dreamcast: pictures as data, a window, a hardware renderer and the launcher
+# ADR 0432 · Dreamcast: pictures as data, a window, a hardware renderer and the launcher
 
 - Status: accepted
 - Date: 2027-01-01
-- Extends: ADR 0120 (the shared viewer), 0398 (Saturn's hardware renderer), 0421 (a launcher game with a map), 0427, 0428
+- Extends: ADR 0120 (the shared viewer), 0398 (Saturn's hardware renderer), 0421 (a launcher game with a map), 0430, 0431
 
 ## Context
 

@@ -82,7 +82,7 @@ std::vector<const char *> battery_files(const std::string &platform) {
   return {};
 }
 // A Saturn state belongs to one build of one program (ADR 0393): a copy could never open.
-// A 32X or Dreamcast program has none to copy (ADR 0421, 0429).
+// A 32X or Dreamcast program has none to copy (ADR 0421, 0432).
 bool carries_states(const std::string &platform) { return platform != "saturn" && platform != "32x" && platform != "dreamcast"; }
 
 fs::path options_file(const LibraryEntry &entry, const std::string &identity, const fs::path &viewer_settings) {

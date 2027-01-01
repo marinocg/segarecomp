@@ -66,7 +66,7 @@ C_UNITS = [("platforms/genesis/runtime/mod_scheduler.c", []), ("platforms/genesi
 
 # `segarecomp saturn build` compiles every C file of the folder and reset.cpp, with and without the viewer, and with these include directories only (ADR 0389).
 SATURN_INCLUDES = ["platforms/saturn", "libs/codegen/c11/include", "libs/cpu/m68k/include", "libs/media/include"]
-# `segarecomp dreamcast build` (ADR 0428, 0429): every C file of the folder, the runner with and without the viewer, and what reads the disc.
+# `segarecomp dreamcast build` (ADR 0431, 0432): every C file of the folder, the runner with and without the viewer, and what reads the disc.
 DREAMCAST_INCLUDES = ["platforms/dreamcast", "libs/codegen/c11/include", "libs/media/include"]
 DREAMCAST_CXX = [("platforms/dreamcast/runner.cpp", []), ("platforms/dreamcast/runner.cpp", ["-DDREAMCAST_DISPLAY"]), *((f"libs/media/src/{name}.cpp", []) for name in ("chd", "disc", "iso9660", "patch_archive", "patch_bps", "sha256"))]
 VIEWER_INCLUDES = ["libs/viewer/include", "libs/viewer/src"]

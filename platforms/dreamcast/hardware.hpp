@@ -1,5 +1,5 @@
 #pragma once
-// The hardware renderer (ADR 0429): the same scenes as raster.c draws, drawn by the graphics processor at any size, and between two
+// The hardware renderer (ADR 0432): the same scenes as raster.c draws, drawn by the graphics processor at any size, and between two
 // pictures of the game at any moment. It only reads scenes, and changes nothing in the machine.
 #include <SDL3/SDL.h>
 

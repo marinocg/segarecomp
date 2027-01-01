@@ -160,6 +160,10 @@ GenesisSnapshotStatus genesis_snapshot_validate(const GenesisSnapshotMachine *ma
 GenesisSnapshotStatus genesis_snapshot_restore(const GenesisSnapshotMachine *machine, const GenesisSnapshotIdentity *identity,
                                                const uint8_t *data, size_t size);
 
+/* ADR 0427: the same from a buffer of genesis_snapshot_capture_unsealed that never left this process (rollback restores several of them in a second, and hashing one costs more than
+ * the rest of the restore). Every other check still runs. Never for bytes from a file or from the network: those are sealed, and genesis_snapshot_restore wants the digest. */
+GenesisSnapshotStatus genesis_snapshot_restore_unsealed(const GenesisSnapshotMachine *machine, const GenesisSnapshotIdentity *identity, const uint8_t *data, size_t size);
+
 /* A state carried over from an older version of the same mod (ADR 0414). `from` names the versions the save folder was carried from (package identities, `carried-from` in the
  * states folder). When the state belongs to one of them and still fits this program, `out` receives a copy that belongs to this version; the file's bytes are never changed.
  * The machine profile, the region and the mod's declared state schema must be the same, and the mod's scheduler state must not refer to the older version's hooks.

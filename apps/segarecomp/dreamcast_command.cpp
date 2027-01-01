@@ -1,6 +1,6 @@
 #include "dreamcast_command.hpp"
 
-// ADR 0428: disc + recompilation map -> C of the title -> object cache -> link with the Dreamcast machine. The steps every console shares are in program_build.hpp.
+// ADR 0431: disc + recompilation map -> C of the title -> object cache -> link with the Dreamcast machine. The steps every console shares are in program_build.hpp.
 
 #include <iostream>
 

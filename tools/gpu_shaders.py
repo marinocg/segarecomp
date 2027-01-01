@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds the shaders.h of a hardware renderer from its shaders folder (ADR 0398, 0429).
+"""Builds the shaders.h of a hardware renderer from its shaders folder (ADR 0398, 0432).
 
 The compiled shaders are committed, so that a program needs no shader compiler. `--check` compares
 the digest of the sources only and needs no tools either; building needs glslangValidator and

@@ -771,7 +771,7 @@ void App::start_import(std::vector<std::string> paths) {
     for (auto &p : paths) {
       std::string ext = u8s(from_u8(p).extension());
       std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-      ((ext == ".cue" || ext == ".chd") && !one_file_disc(from_u8(p)) ? discs : others).push_back(std::move(p));   // ADR 0390, 0429: a Saturn or Dreamcast disc is an ordinary one-file game
+      ((ext == ".cue" || ext == ".chd") && !one_file_disc(from_u8(p)) ? discs : others).push_back(std::move(p));   // ADR 0390, 0432: a Saturn or Dreamcast disc is an ordinary one-file game
     }
     paths = std::move(others);
     if (!discs.empty()) scd_start_inspect(std::move(discs));
@@ -1286,6 +1286,7 @@ void App::finish_build() {
 
 bool App::launch(const std::string &id, bool restarted) {
   LibraryEntry *entry = catalog_.find_id(id);
+  const NetPlay online = std::exchange(netplay_, NetPlay::no);   // ADR 0427
   if (entry == nullptr || game_) return false;
   if (entry->platform_id == "sega-cd") { scd_play(id, 0); return true; }  // SEG-078-T002: verified program, not a cache entry
   RomView view = view_for(*entry);
@@ -1302,6 +1303,10 @@ bool App::launch(const std::string &id, bool restarted) {
       show_message("This build cannot be played", {"The stored build no longer matches this game's current identity (a different release, option set or a removed build).",
                                                    older.candidate_seen ? "An earlier build cannot be used: " + older.reason + "." : std::string("There is no earlier build to fall back on."), "Update the game to play it."});
       request_status_refresh();
+      return false;
+    }
+    if (online != NetPlay::no) {   // it may not know online play, or not play it like the other computer does
+      show_message("Update the game first", {"This game was built by an earlier version. Both computers need the same version of Segarecomp, and the game built with it, to play together."});
       return false;
     }
     dir = older.dir;
@@ -1324,7 +1329,14 @@ bool App::launch(const std::string &id, bool restarted) {
       trace("session=record");
     }
   }
-  const bool playing = !session_record_ && session_replay_.empty();   // a recording or a replay is not a session to time or resume
+  if (online != NetPlay::no && entry->platform_id == "genesis") {
+    session_env.clear();   // never recorded
+    if (online == NetPlay::host) session_env.emplace_back("SEGARECOMP_NET_HOST", "0");
+    else session_env.emplace_back("SEGARECOMP_NET_JOIN", online_address_);
+    if (online_code_[0] != '\0') session_env.emplace_back("SEGARECOMP_NET_CODE", online_code_);
+    trace(online == NetPlay::host ? "online=host" : "online=join");
+  }
+  const bool playing = online == NetPlay::join ? false : online == NetPlay::host || (!session_record_ && session_replay_.empty());   // a recording or a replay is not a session to time or resume
   session_replay_.clear();
   if (playing) {
     session_env.emplace_back("SEGARECOMP_AUTO_SAVE", "1");
@@ -1339,7 +1351,7 @@ bool App::launch(const std::string &id, bool restarted) {
     fs::remove_all(fs::path(save).concat(".writing"), ec);   // left by a run that was killed while saving; the save itself is replaced only by a complete one
     arguments = {u8s(view.firmware), u8s(dir / "disc.track"), "--clock-set", "--backup=" + u8s(save)};
   }
-  if (view.platform_id == "dreamcast") arguments = {u8s(view.path), "--instruction-budget", "0"};   // ADR 0429: the disc itself; played until the window is closed
+  if (view.platform_id == "dreamcast") arguments = {u8s(view.path), "--instruction-budget", "0"};   // ADR 0432: the disc itself; played until the window is closed
   if (view.platform_id == "32x") {   // ADR 0421: the cartridge itself (the program holds only its code) and its battery memory; played until the window is closed
     const fs::path save = s32x_save_file(view);
     std::error_code ec;
@@ -1777,6 +1789,12 @@ void App::run_script() {
     if (const LibraryEntry *e = catalog_.find_id(detail_id_); e != nullptr) scd_start_import(detail_id_, {}, {}, {}, e->selected_variant);
   } else if (cmd == "session_record") {  // SEG-146-T006: the Genesis "Record this session" switch
     session_record_ = arg == "on";
+  } else if (cmd == "online_code") {  // ADR 0427: the Play Online card's fields and buttons
+    std::snprintf(online_code_, sizeof online_code_, "%s", arg.c_str());
+  } else if (cmd == "online_host" || cmd == "online_join") {
+    if (cmd == "online_join") std::snprintf(online_address_, sizeof online_address_, "%s", arg.c_str());
+    netplay_ = cmd == "online_host" ? NetPlay::host : NetPlay::join;
+    if (!detail_id_.empty()) launch(detail_id_, false);
   } else if (cmd == "session_variant") {  // SEG-146-T006: "Allow another version" for replays
     session_allow_variant_ = arg == "on";
   } else if (cmd == "session_replay") {  // SEG-146-T006: replay the newest recording of the open Genesis game

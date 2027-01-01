@@ -1,5 +1,5 @@
 #pragma once
-// Smooth Motion (ADR 0398, 0429): where the corners of a scene were a picture earlier.
+// Smooth Motion (ADR 0398, 0432): where the corners of a scene were a picture earlier.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>

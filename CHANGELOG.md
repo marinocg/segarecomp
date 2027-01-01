@@ -5,6 +5,17 @@ Releases are published on the [Releases](../../releases) page. This file records
 
 ## Unreleased
 
+* **Two players online, with rollback (experimental, Genesis).** One hosts, the other joins the running game with the host's address: **Settings > Play Online** on the game's page, or `--host` and `--join` (ADR 0427).
+  Mods work online when their state can be saved. The computers connect directly, so over the internet the host forwards a UDP port or both use a VPN. Tried between two programs on one Linux computer
+  so far. Guide: [playing together online](docs/product/multiplayer.md).
+* **How good is the connection?** While two play online, a corner shows the ping and says when the connection is slow or unstable. **Video & Display > Connection Info** or **Shift+F3** switches to every figure with a
+  graph, or off (ADR 0428). Online play now sends half as much, and button presses leave a little earlier.
+* **Measuring online play.** Performance reports have the cost and the counts of a session, `SEGARECOMP_NET_REHEARSE` tries corrections without a second player and finds mods that would come apart online, and
+  `tools/netplay_perf.py` measures a built game over slow lines. Guide: [performance profiling](docs/testing/performance-profiling.md#online-play).
+* **A picture for each player.** A native Genesis mod with the new capability `render.players` draws what player 1 or player 2 sees. Online everyone has their own picture with the other's small in the corner, on one
+  screen the two stand one above the other in widescreen, else side by side; **Video & Display > Other Player** changes it. The pictures may be widescreen ones, each as wide as its part of the window. Guide: [multiplayer mods](docs/product/multiplayer-mods.md).
+* **No slowdown from two worlds.** A mod for two players may ask for a faster main processor while two are in play (`processor()`), on both computers alike and as part of the saved state (ADR 0429).
+* **Native ABI 2 minor 10** adds the headers `segarecomp_mod_players.h` and `segarecomp_mod_view.h`. Older mods build and run unchanged.
 * **Six-button controllers for Genesis, Sega CD and 32X** (ADR 0426). X, Y, Z and Mode work in games that support them. **Controls > Controller type** chooses the pad for each player and is kept with the game: **Automatic** (the default) follows
   the game's own header, **3-button** helps an older game that misreads the newer pad, **6-button** a game whose header does not mention it. The four buttons can be bound like the others; by default A / S / D / Q on the keyboard and left
   shoulder, top face button, right shoulder and left trigger on a gamepad. Save states, rewind, recordings and Sega CD input scripts know the pad. Choose **Update** once on an installed game to get it. It also works without a BIOS: the Segarecomp firmware now
@@ -14,7 +25,7 @@ Releases are published on the [Releases](../../releases) page. This file records
   [recompilation map](docs/product/32x-recompilation-map.md); segarecomp-patches has maps for After Burner Complete, Knuckles' Chaotix, Pitfall: The Mayan Adventure and Star Wars Arcade. They were tested with automatic input only.
   Save states, Resume and rewind work as on the other consoles; a state belongs to one build of the game (ADR 0425).
   A library with a 32X game is opened read-only by older releases.
-* **Dreamcast (experimental, ADR 0427 to 0429).** A Dreamcast disc as a CHD can be added to the launcher, or built with `segarecomp dreamcast build`. The SH-4 program and the game's own sound driver run as compiled code; no BIOS is
+* **Dreamcast (experimental, ADR 0430 to 0432).** A Dreamcast disc as a CHD can be added to the launcher, or built with `segarecomp dreamcast build`. The SH-4 program and the game's own sound driver run as compiled code; no BIOS is
   needed. A game needs a [recompilation map](docs/product/dreamcast-recompilation-map.md); segarecomp-patches has maps for Ikaruga (Japan) and Namco Museum (USA). They were tested with automatic input only. The analog stick and the triggers
   work. **Video & Display > Renderer** offers the hardware renderer with the options Saturn has: internal resolution, antialiasing, smooth textures and Smooth Motion. Only a software Vulkan was tested so far. There is no memory card
   yet, so games forget their progress, and there are no save states. A library with a Dreamcast game is opened read-only by older releases.

@@ -156,8 +156,8 @@
       "evidence": [
         "platforms/dreamcast/README.md",
         "docs/product/dreamcast-recompilation-map.md",
-        "ADR 0428",
-        "ADR 0429"
+        "ADR 0431",
+        "ADR 0432"
       ]
     },
     {
@@ -895,7 +895,7 @@
           "scope": "deterministic runs with scripted input, from the disc and its map, judged by inspected frames: title, menu and part of the first stage",
           "refs": [
             "platforms/dreamcast/README.md",
-            "ADR 0428"
+            "ADR 0431"
           ]
         }
       ],
@@ -926,7 +926,7 @@
           "scope": "deterministic runs with scripted input, from the disc and its map, judged by inspected frames: title, menu and play of one of the collection's games",
           "refs": [
             "platforms/dreamcast/README.md",
-            "ADR 0428"
+            "ADR 0431"
           ]
         }
       ],
