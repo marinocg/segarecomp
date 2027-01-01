@@ -415,7 +415,7 @@ void scd_input_live_pads(ScdMachine *m, const uint8_t type[2]) {
 int scd_input_game_pad_type(const ScdMachine *m) {
   uint8_t sector[2048];
   if (m->disc == NULL || m->disc->track_count == 0U || scd_disc_read_user_data(m->disc, m->disc->tracks[0].first_lba, sector) != SCD_DISC_OK) return GENESIS_PAD_THREE_BUTTON;
-  return genesis_pad_type_from_support_field(sector + 0x190);
+  return (int)genesis_pad_type_from_support_field(sector + 0x190);
 }
 
 /* One serialised event line into `out` (at least SCD_INPUT_LINE_BYTES); returns its length. Buttons in the table's order. */
