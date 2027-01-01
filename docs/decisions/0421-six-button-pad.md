@@ -23,9 +23,15 @@ games read the port so often within a frame that they meet the later answers and
    cannot be changed, and a replay plugs the recorded ones in.
 6. **Save states** hold the count only while it is not zero, as extra bytes at the end of the controller section. Older states load as before. A state saved within a poll by this version is refused by older versions.
 7. **Mods keep their eight buttons.** The mod interface is unchanged. While a mod changes the input, X, Y, Z and Mode go to the game as the player holds them.
+8. **The Segarecomp firmware (Sega CD without a BIOS) works with both pads.** It starts the game with both ports ready to be read (TH an output, high), as its own pad call leaves them; before, a game that did not set the direction itself saw
+   neither the added buttons nor A and Start. READ_JOYPAD, DETECT_CONTROLLER and VBLANK_HANDLER give the right answer at any point of the sequence: when D3-D0 are all 1 with TH low the pad is late in it, and the directions stay as last read.
+   Each call makes TH fall once, so a game that reads the pad right after one finds the sequence one step on, as after any other read.
 
 ## Consequences
 
 - Games that look for the pad find it. Nothing has to be rebuilt by hand, but an installed game needs **Update** once, since the controller device is part of its program.
-- The Sega CD viewer still drives Player 1 only. The experimental Segarecomp firmware's own joypad calls report the three-button buttons; a game that reads the port itself gets all of them.
+- The Sega CD viewer still drives Player 1 only. The firmware's pad call has one byte per pad, all eight bits used, so a game can read X, Y, Z and Mode only
+  from the port itself, with and without a BIOS.
+- The firmware keeps version 0.13.0: a new version needs the comparison with original firmware (ADR 0370) again, for which no original was at hand. That the originals leave the ports ready is inferred (they read the pads before they start a
+  disc), not observed.
 - The evidence is the sequence of a well-known emulator and synthetic programs, not a console. No commercial game was run for this record.

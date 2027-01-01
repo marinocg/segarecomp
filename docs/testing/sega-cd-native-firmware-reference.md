@@ -51,6 +51,8 @@ originals every case passes on: `library`, `cdbios` (which includes the backup R
 **qualification runs**: their differences are recorded here and are not accepted by rule. What each profile may be said to be validated for is `runtime/scd_native_capability.h`, repeated in the inventory and in the
 capability report.
 
+Changed since that run, still as 0.13.0, and **not** compared: the controller ports at the start, and the pad calls in the middle of a six-button pad's sequence ([ADR 0421](../decisions/0421-six-button-pad.md)). Raise the version with the next run.
+
 | original | profile | library: equal + accepted / different / not comparable | services: equal / different / not comparable | cartridge: equal + accepted / different |
 | --- | --- | --- | --- | --- |
 | US 1.00, 1.10 | `us-model1` | 163 + 4 / 0 / 0 | 34 / 0 / 0 | 25 + 8 / 0 |

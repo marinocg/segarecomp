@@ -199,7 +199,7 @@ set(SEGARECOMP_CI_TEST_COSTS
   sega_cd_native_cdda_test=91
   sega_cd_native_file_first_test=31
   sega_cd_native_firmware_test=105
-  sega_cd_native_mainlib_test=135
+  sega_cd_native_mainlib_test=155
   sega_cd_native_region_test=156
   sega_cd_native_services_test=313
   sega_cd_native_snapshot_test=228

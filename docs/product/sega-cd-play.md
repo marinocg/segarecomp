@@ -87,6 +87,7 @@ What to know:
   diagnostic).
 * **Another game than the same disc with a BIOS.** Both can be in the library, each with its own program, saves, states and recordings. A program built for one is refused
   for the other (*Mismatched*).
+* **Six-button pads work here, too** (Controls > **Controller type**), in games that read X, Y, Z and Mode from the controller port. The firmware's own pad call has room for the other eight buttons only. **Update** an installed game once.
 * **The firmware is inside the program.** The launcher checks what the program states about it. A program with another firmware version plays as before and is labelled *Playable (older firmware)*;
   **Rebuild** updates it: your in-game saves stay, save states made with the old version will not load afterwards. A program whose firmware has another interface, or is for another console
   profile than the disc's, is refused until you rebuild it (`program_firmware_stale`), and so is one whose statement does not add up (`program_firmware_invalid`).
