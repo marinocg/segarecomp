@@ -201,11 +201,15 @@ static GenesisRuntime *scd_host(ScdMachine *m) {
 }
 
 /* SEG-070-T002: a machine-input pad transition reaches the Genesis controller pin model through the host's pad masks. */
-void scd_vdp_set_pad(ScdMachine *m, uint32_t port, uint8_t mask) {
+void scd_vdp_set_pad(ScdMachine *m, uint32_t port, uint16_t mask) {
   GenesisRuntime *host = (GenesisRuntime *)m->vdp_host;
   if (host == NULL) return;
   if (port == 1U) genesis_runtime_set_pad1(host, mask);
   else if (port == 2U) genesis_runtime_set_pad2(host, mask);
+}
+
+void scd_vdp_set_pad_type(ScdMachine *m, uint32_t port, int type) {
+  if (m->vdp_host != NULL && port >= 1U) (void)genesis_runtime_set_pad_type((GenesisRuntime *)m->vdp_host, port - 1U, (GenesisPadType)type);
 }
 
 static int scd_vdp_enables_dma(uint32_t word) { return (word & 0xFF00U) == 0x8100U && (word & 0x10U) != 0U; }

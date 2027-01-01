@@ -151,6 +151,8 @@ struct SvHost {
   SvVideoSettings global_ws;   /* the three widescreen fields as the GLOBAL file states them (written back unchanged) */
   int patch_defaults;          /* SEG-122: a verified patch's presentation defaults are in effect (profile_path then names the variant's own profile) */
   int global_cpu_speed, profile_cpu_speed;   /* ADR 0381: the same two values of SvSettings.cpu_speed */
+  int global_pad_type[SV_PLAYERS], profile_pad_type[SV_PLAYERS];   /* ADR 0421: the same two values of SvSettings.pad_type */
+  int auto_pad_six;            /* ADR 0421: what Automatic means for this game: 1 = six-button, 0 = three-button, -1 = not said */
   unsigned patch_options;      /* ADR 0381: SV_OPT_* the patch states; only these belong to the variant's profile and not to the global file */
   SvVideoSettings profile_ws;  /* the three fields as last loaded/saved for this game */
   int side_blocked;            /* the treatment could not be built: show no side (fail closed) */
@@ -254,7 +256,7 @@ enum {
   I_CANVAS, I_GO_CANVAS, I_CANVAS_PRESET, I_CANVAS_SHADOWS, I_CANVAS_REFLECTIONS, I_CANVAS_DETAIL, I_CANVAS_GLOW, I_CANVAS_FIELD, I_CANVAS_STYLE, I_CANVAS_SPLIT, I_PHOTO,
   I_VOLUME, I_MUTE, I_AUDIO_NOTE, I_AUDIO_DEFAULTS,
   I_SHOT, I_RESET, I_INFO, I_REWIND_PICTURES,
-  I_PLAYER, I_PAD, I_PAD_ASSIGNED, I_DEADZONE, I_RUMBLE, I_MENUKEY, I_CTRL_DEFAULTS, I_GO_PADSTATUS, I_PAD_RESCAN, I_PAD_HID,
+  I_PLAYER, I_PAD, I_PAD_ASSIGNED, I_PAD_TYPE, I_DEADZONE, I_RUMBLE, I_MENUKEY, I_CTRL_DEFAULTS, I_GO_PADSTATUS, I_PAD_RESCAN, I_PAD_HID,
   I_YES, I_NO,
   I_STATE_SAVE, I_STATE_LOAD, I_REWIND, I_SESSION_STOP,
   I_CANVAS_OPTION = 200, /* + the mod's option (from 1) */
@@ -296,6 +298,7 @@ void sv_host_apply_video(SvHost *host);
 void sv_host_apply_audio(SvHost *host);
 void sv_host_release_inputs(SvHost *host);
 int sv_host_pad_assigned(const SvHost *host, int player); /* slot index or -1 */
+int sv_host_triggers_are_buttons(const SvHost *host);
 void sv_host_toggle_fullscreen(SvHost *host);
 void sv_host_take_screenshot(SvHost *host);
 void sv_host_start_hid_scan(SvHost *host);

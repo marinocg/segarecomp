@@ -24,12 +24,14 @@ typedef struct GenesisViewerHost {
   void (*sleep_ns)(void *ctx, uint64_t ns); /* may be NULL only if unthrottled */
   int (*present)(void *ctx, const GenesisFrameArtifact *frame); /* 0 == ok */
   int (*window_closed)(void *ctx);          /* pumps events; nonzero == closed */
-  uint8_t (*pad1)(void *ctx);               /* optional GENESIS_PAD_* mask; NULL == released */
+  uint16_t (*pad1)(void *ctx);              /* optional GENESIS_PAD_* mask; NULL == released */
   /* SEG-032-T009: optional. Called after every completed slice (a pure observer of the runtime, e.g. the audio drain: it must not
    * mutate guest state and never feeds host time back). NULL == none. */
   void (*after_slice)(void *ctx, GenesisRuntime *runtime);
   /* SEG-055: Player 2 (port 2) GENESIS_PAD_* mask, independent of pad1; NULL == released. */
-  uint8_t (*pad2)(void *ctx);
+  uint16_t (*pad2)(void *ctx);
+  /* ADR 0421: optional. Fills the pad wanted in each port; asked before every slice, so a changed setting acts at once. NULL == the runtime's own choice. */
+  void (*pad_types)(void *ctx, const GenesisRuntime *runtime, GenesisPadType out[2]);
   /* SEG-131: optional. Returns nonzero once after the host replaced the machine state (save-state load, rewind): the guest clock and frame counters then
    * jumped, so the loop re-bases its pacing and presentation baselines on the restored machine instead of treating the jump as frames to wait for. */
   int (*discontinuity)(void *ctx);
@@ -41,12 +43,13 @@ typedef struct GenesisViewerOptions {
 } GenesisViewerOptions;
 
 /* Fixed key maps (SDL3 viewer). Player 1: arrows = D-pad, Z = A, X = B, C = C, Return = Start. Player 2
- * (SEG-055): I/K/J/L = Up/Down/Left/Right, U = A, O = B, P = C, Right Shift = Start. Pure translation of held-key flags to a GENESIS_PAD_* mask,
+ * (SEG-055): I/K/J/L = Up/Down/Left/Right, U = A, O = B, P = C, Right Shift = Start. The configurable keys (sv_settings.h) add the six-button pad's X, Y, Z and Mode. Pure translation of held-key flags to a GENESIS_PAD_* mask,
  * kept free of SDL types so it is testable without a window. */
 typedef struct GenesisViewerKeys {
   uint8_t up, down, left, right, a, b, c, start; /* nonzero == held */
+  uint8_t x, y, z, mode;                         /* ADR 0421: read only by a six-button pad */
 } GenesisViewerKeys;
-uint8_t genesis_viewer_pad_from_keys(const GenesisViewerKeys *keys);
+uint16_t genesis_viewer_pad_from_keys(const GenesisViewerKeys *keys);
 
 #define GENESIS_VIEWER_DEFAULT_SLICE UINT32_C(500)
 /* A wake later than this many frame periods resynchronizes the schedule. */

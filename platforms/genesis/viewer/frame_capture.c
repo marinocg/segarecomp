@@ -227,9 +227,9 @@ static int genesis_capture_parse_u64(const char *text, uint64_t *out) {
   return 0;
 }
 
-/* Parses "<frame>:<player>:<mask>[,<frame>:<player>:<mask>...]"; a mask is decimal or 0x-hex (<= 255). Returns the entry count or
-   -1 when malformed / too long / out of order. */
-static int genesis_pad_script_parse(const char *text, GenesisPadScriptEntry *out) {
+/* Parses "<frame>:<player>:<mask>[,<frame>:<player>:<mask>...]"; a mask is decimal or 0x-hex, at most `max_mask`: 255, or 4095 (X, Y, Z and Mode) when SEGARECOMP_GENESIS_PADS
+   names the pads (ADR 0421). Returns the entry count or -1 when malformed / too long / out of order. */
+static int genesis_pad_script_parse(const char *text, unsigned long long max_mask, GenesisPadScriptEntry *out) {
   uint32_t count = 0U;
   const char *cursor = text;
   while (*cursor != '\0') {
@@ -254,13 +254,13 @@ static int genesis_pad_script_parse(const char *text, GenesisPadScriptEntry *out
     } else {
       mask = strtoull(cursor, &end, 10);
     }
-    if (errno != 0 || end == cursor || mask > 255U) return -1;
+    if (errno != 0 || end == cursor || mask > max_mask) return -1;
     cursor = end;
     if (*cursor == ',') ++cursor;
     else if (*cursor != '\0') return -1;
     out[count].frame = (uint64_t)frame;
     out[count].player = (uint8_t)player;
-    out[count].mask = (uint8_t)mask;
+    out[count].mask = (uint16_t)mask;
     ++count;
   }
   return genesis_pad_script_valid(out, count) ? (int)count : -1;
@@ -321,7 +321,7 @@ GenesisControlTransfer genesis_frame_capture_run_from_environment(GenesisRuntime
   int script_count = 0, ram_count = 0;
   memset(&options, 0, sizeof(options));
   options.out_dir = getenv("SEGARECOMP_CAPTURE_DIR");
-  if (script_text != NULL && (script_count = genesis_pad_script_parse(script_text, pad_script)) < 0) {
+  if (script_text != NULL && (script_count = genesis_pad_script_parse(script_text, getenv("SEGARECOMP_GENESIS_PADS") != NULL && getenv("SEGARECOMP_GENESIS_PADS")[0] != '\0' ? 4095U : 255U, pad_script)) < 0) {
     fprintf(stderr, "capture: malformed SEGARECOMP_PAD_SCRIPT\n");
     exit(3);
   }

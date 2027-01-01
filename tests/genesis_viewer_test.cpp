@@ -39,12 +39,12 @@ uint64_t f_now(void *c) { auto *f = (Fake *)c; uint64_t n = f->now; if (f->ai < 
 void f_sleep(void *c, uint64_t ns) { auto *f = (Fake *)c; f->sleeps.push_back(ns); f->now += ns; }
 int f_present(void *c, const GenesisFrameArtifact *) { auto *f = (Fake *)c; ++f->presents; return f->fail_present; }
 int f_closed(void *c) { auto *f = (Fake *)c; return f->closed_after >= 0 && f->polls++ >= f->closed_after; }
-uint8_t f_pad(void *c) { return ((Fake *)c)->pad; }
-uint8_t f_pad2(void *c) { return (uint8_t)(((Fake *)c)->pad ^ 0xFFu); }  // SEG-055: an independent, distinguishable Player 2 mask
+uint16_t f_pad(void *c) { return ((Fake *)c)->pad; }
+uint16_t f_pad2(void *c) { return (uint8_t)(((Fake *)c)->pad ^ 0xFFu); }  // SEG-055: an independent, distinguishable Player 2 mask
 void f_after(void *c, GenesisRuntime *) { ++((Fake *)c)->after_calls; }
 GenesisViewerHost host(Fake &f) {
   return {&f, f_now, f_sleep, f_present, f_closed, f.use_pad ? f_pad : nullptr, f.use_after ? f_after : nullptr,
-          f.use_pad ? f_pad2 : nullptr, nullptr};
+          f.use_pad ? f_pad2 : nullptr, nullptr, nullptr};
 }
 
 void pacer_tests() {
@@ -72,7 +72,7 @@ void pacer_tests() {
   Fake g; auto hg = host(g); GenesisPacer u; genesis_pacer_init(&u, 1);
   for (int i = 0; i < 5; ++i) (void)genesis_pacer_wait(&u, &hg);
   check(g.sleeps.empty() && u.sleep_calls == 0, "unthrottled never sleeps");
-  GenesisViewerHost bad = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+  GenesisViewerHost bad = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
   check(genesis_pacer_wait(&p, &bad) == -1 && genesis_pacer_wait(nullptr, &h) == -1, "null args fail");
 }
 
@@ -118,13 +118,13 @@ void pad_tests() {
 
 /* SEG-154: after a restore (discontinuity) the guest reads what the host holds now, from its first instruction on: not what this process had committed before, until the
  * next frame onset. */
-struct Restore { uint8_t pad = GENESIS_PAD_A; int iteration = 0; std::vector<uint8_t> seen; };
+struct Restore { uint8_t pad = GENESIS_PAD_A; int iteration = 0; std::vector<uint16_t> seen; };
 Restore *g_restore = nullptr;
 void restore_tests() {
   Restore state; g_restore = &state;
   Run run; std::memset(&run.r, 0, sizeof(run.r)); setup(run.r); attach(run.s, run.r); g_count = 0; g_limit = 8;
   GenesisViewerOptions o{1, 1}; Fake f; GenesisViewerHost h = host(f);
-  h.pad1 = [](void *) -> uint8_t { return g_restore->pad; };
+  h.pad1 = [](void *) -> uint16_t { return g_restore->pad; };
   h.discontinuity = [](void *) -> int { if (++g_restore->iteration != 4) return 0; g_restore->pad = GENESIS_PAD_C; return 1; };
   GenesisPacer p; genesis_pacer_init(&p, 1);
   (void)genesis_viewer_run(&run.r, [](GenesisRuntime *r) { g_restore->seen.push_back(r->pad1); return dispatch_fn(r); }, &o, &h, &p, 100);
@@ -223,8 +223,8 @@ uint8_t script_pad(int script, uint64_t frame, int port) {
   if (script == 2) return port == 1 ? (uint8_t)GENESIS_PAD_C : (uint8_t)GENESIS_PAD_UP;   // held from power-on
   return 0U;
 }
-uint8_t host_pad1(void *) { return script_pad(g_tr->script, g_tr->rt->virtual_frame_count, 1); }
-uint8_t host_pad2(void *) { return script_pad(g_tr->script, g_tr->rt->virtual_frame_count, 2); }
+uint16_t host_pad1(void *) { return script_pad(g_tr->script, g_tr->rt->virtual_frame_count, 1); }
+uint16_t host_pad2(void *) { return script_pad(g_tr->script, g_tr->rt->virtual_frame_count, 2); }
 void noop_hook(void *, GenesisRuntime *) {}
 std::vector<Read> trace_run(uint32_t slice, int script, bool mod_host, bool perturb) {
   Run run; Trace t; GenesisFrameHooks hooks{};

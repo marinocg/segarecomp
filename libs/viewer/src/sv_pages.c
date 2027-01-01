@@ -404,6 +404,11 @@ static void build_controls(SvHost *h, SvPage *p) {
   }
   item = sv_page_add(p, SV_ITEM_BUTTON, I_GO_PADSTATUS, "Controller status & test");
   if (item != NULL) { sv_item_set_icon(item, "controller"); sv_item_set_hint(item, "Shows what SDL sees (also controllers it cannot use), live buttons and the exact reason a pad does not work."); }
+  if (h->cfg.system == SV_SYSTEM_GENESIS) {   /* ADR 0421 */
+    const char *const types[SV_PAD_TYPE_COUNT] = {h->auto_pad_six < 0 ? "Automatic" : h->auto_pad_six ? "Automatic (6-button)" : "Automatic (3-button)", "3-button", "6-button"};
+    add_choice(p, I_PAD_TYPE, "Controller type", h->settings.pad_type[player], SV_PAD_TYPE_COUNT, types,
+               "For this game. Automatic: 6-button when the game says it supports one. Choose 6-button if its X, Y and Z do nothing, 3-button if the game misreads the controller.");
+  }
   for (a = 0; a < SV_ACT_COUNT; ++a) {
     char label[24];
     if (!sv_action_available(h->cfg.system, player, (SvAction)a)) continue;
@@ -412,7 +417,9 @@ static void build_controls(SvHost *h, SvPage *p) {
     snprintf(item->label, sizeof item->label, "%s", label);
     sv_item_set_text(item, key_name(b->key[player][a]));
     sv_item_set_text2(item, slot >= 0 || b->pad[player][a] >= 0 ? pad_button_name(b->pad[player][a]) : "No pad");
-    sv_item_set_hint(item, a == SV_ACT_PAUSE ? "The console's own Pause button (a game input, never the menu). Left/Right: keyboard or gamepad column; Enter: press the new input."
+    sv_item_set_hint(item, h->cfg.system == SV_SYSTEM_GENESIS && ((a >= SV_ACT_BUTTON4 && a <= SV_ACT_BUTTON6) || a == SV_ACT_MODE) ?
+                               "Only on a 6-button controller. Left/Right: keyboard or gamepad column. Enter: press the new input. Backspace while listening clears it." :
+                               a == SV_ACT_PAUSE ? "The console's own Pause button (a game input, never the menu). Left/Right: keyboard or gamepad column; Enter: press the new input."
                                               : "Left/Right: keyboard or gamepad column. Enter: press the new input. Backspace while listening clears it.");
   }
   add_slider(p, I_DEADZONE, "Stick dead zone", h->settings.deadzone, 5, 60, 5, "%", "Analog stick travel ignored before a direction registers.");
@@ -977,6 +984,7 @@ void sv_pages_apply(SvHost *h, SvMenuEvent ev) {
           case PAGE_CONFIRM_CONTROLS:
             sv_bindings_defaults(&h->settings, h->cfg.system);
             h->settings.deadzone = 25; h->settings.rumble = 1; h->settings.menu_key = SV_KEY_ESCAPE; h->settings.pad_name[0] = '\0';
+            memset(h->settings.pad_type, 0, sizeof h->settings.pad_type);
             sv_host_mark_dirty(h); sv_host_toast(h, "Controls restored to defaults");
             sv_menu_pop(&h->menu); sv_pages_rebuild(h);
             break;
@@ -1128,6 +1136,7 @@ void sv_pages_apply(SvHost *h, SvMenuEvent ev) {
     case I_PLAYER: h->bind_player = ev.value; break;
     case I_PAD: h->settings.pad_name[0] = '\0'; if (ev.value >= 1 && ev.value <= h->pad_count) snprintf(h->settings.pad_name, sizeof h->settings.pad_name, "%s", h->pads[ev.value - 1].name); break;
     case I_DEADZONE: h->settings.deadzone = ev.value; break;
+    case I_PAD_TYPE: h->settings.pad_type[h->bind_player] = ev.value; break;
     case I_RUMBLE: h->settings.rumble = ev.value; if (!ev.value) sv_host_rumble_stop(h); break;
     default: return;
   }

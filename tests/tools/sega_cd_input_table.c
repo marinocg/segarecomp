@@ -289,6 +289,35 @@ int main(void) {
     }
   }
 
+  /* ---- ADR 0421: a six-button pad, declared by the script. third low 0SA0000, the high after it 1CBMXYZ, fourth low 0SA1111; the count lapses after 26 lines ---- */
+  {
+    static const uint32_t none[8] = {0x7FU, 0x33U, 0x7FU, 0x33U, 0x7FU, 0x30U, 0x7FU, 0x3FU};
+    static const struct { const char *name; uint32_t high; } b[] = {{"Z", 0x7EU}, {"Y", 0x7DU}, {"X", 0x7BU}, {"MODE", 0x77U}, {"X,Y,Z,MODE", 0x70U}};
+    const uint64_t lapse = UINT64_C(26) * 3420U * 500000U;
+    unsigned i, k;
+    for (i = 0U; i < 5U; ++i) {
+      char script[120], label[120];
+      fresh();
+      snprintf(script, sizeof script, "segarecomp-input-script 1\npads 6 3\n100 1 press %s\n100 2 press A\n", b[i].name);
+      row(install(script) == 0, "install a six-button press");
+      io_write(DATA1, 1U, 0x40U); /* before the direction: an output with a low latch would be a fall */
+      io_write(CTRL1, 1U, 0x40U);
+      io_write(CTRL2, 1U, 0x40U);
+      for (k = 0U; k < 8U; ++k) expect(th_read(DATA1, (k & 1U) == 0U), none[k], "six-button pad, nothing held");
+      run_to(lapse);
+      for (k = 0U; k < 8U; ++k) {
+        snprintf(label, sizeof label, "%s held, read %u of the poll", b[i].name, k + 1U);
+        expect(th_read(DATA1, (k & 1U) == 0U), k == 6U ? b[i].high : none[k], label);
+      }
+      for (k = 0U; k < 8U; ++k) expect(th_read(DATA2, (k & 1U) == 0U), (k & 1U) == 0U ? 0x7FU : 0x23U, "port 2 is still a three-button pad");
+    }
+  }
+  refuse_s("segarecomp-input-script 1\npads 3 6\n100 1 press X\n", "unsupported_button", 3U, "X on the three-button port of a mixed pair");
+  refuse_s("segarecomp-input-script 1\npads 6 6\npads 6 6\n", "bad_pads", 3U, "pads declared twice");
+  refuse_s("segarecomp-input-script 1\n100 1 press A\npads 6 6\n", "bad_pads", 3U, "pads declared after an event");
+  refuse_s("segarecomp-input-script 1\npads 6\n", "bad_pads", 2U, "one pad only");
+  refuse_s("segarecomp-input-script 1\npads 6 4\n", "bad_pads", 2U, "an unknown pad");
+
   /* ---- script validation: every refusal class, with its line; nothing is applied ---- */
   refuse_s("", "missing_header", 0U, "an empty script");
   refuse_s("# only a comment\n", "missing_header", 0U, "no header at all");

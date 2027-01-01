@@ -50,7 +50,7 @@ dump's name, or a mod made for that dump will not match.
    | Running | the viewer is open |
    | Typed execution stop | the program stopped on a documented condition (the class is shown) |
 
-3. **Play** opens the viewer. Keys: arrows = D-pad, Z/X/C = A/B/C, Return = Start (change them in the viewer's pause menu, shared with Genesis);
+3. **Play** opens the viewer. Keys: arrows = D-pad, Z/X/C = A/B/C, Return = Start, and on a six-button pad A/S/D = X/Y/Z, Q = Mode (change them in the viewer's pause menu, shared with Genesis);
    Esc or the gamepad's Back button opens the pause menu; **F6** holds the machine, **F9** steps one frame while held (F7 is the rewind key on every console; **F5** / **F8** quick save / quick load, five more slots in the pause menu: see [save-states.md](save-states.md)). Closing the window returns to the
    launcher (a clean end).
 4. **Record this session** (the game page, Game settings) writes a small text script of your button presses at exact frame boundaries. **Replay** plays it back in the
@@ -221,4 +221,4 @@ Headless, the generated program takes `--ram-cartridge <file>` and `--ram-cartri
 * **Audio validation:** the main-side Z80 driver executes and the shared YM2612/PSG are mixed in since SEG-115 (ADR 0259), but that output is not reference-checked, not verified by listening, its level against CD-DA/PCM is not established, and it trails the other sources by two output frames. The RF5C164 PCM output is a deterministic 44.1 kHz zero-order-hold conversion, not a model of the analog output stage. CD-DA tracks other than 2,352-byte BIN audio (compressed or WAV-backed tracks) are not supported.
 * **Saves:** the **internal** backup RAM (8 KiB per game) is persisted, stored by the launcher as protected user data (ADR 0252), and so is an optional backup RAM cartridge (see "Backup RAM cartridge"). Whether a given title's own save workflow works end to end is not claimed.
 * **Complete compilation of every title:** code that is generated or decompressed at run time, code reached only after input the build never saw, computed jump destinations the build never observed and any code region a program's build did not admit stop with a typed stop. Automatic discovery and File-first compilation are bounded by what the build observed and by ISO9660 files of at most 512 KiB each.
-* 6-button pads and player 2 input in the Sega CD viewer; other titles' compatibility.
+* Player 2 input in the Sega CD viewer; other titles' compatibility.

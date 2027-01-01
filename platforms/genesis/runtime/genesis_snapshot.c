@@ -302,6 +302,12 @@ static void put_io(Writer *w, const GenesisRuntime *rt) {
   w_u8(w, rt->z80_epoch.executed);
   w_bytes(w, rt->z80_epoch.written, (uint32_t)sizeof rt->z80_epoch.written);
   w_u64(w, rt->z80_synced_ticks);
+  /* ADR 0421: the six-button pads' counters, written only once one has counted, so every other state keeps its bytes and older states still load. */
+  if ((rt->devices.controller_io.th_falls[0] | rt->devices.controller_io.th_falls[1]) != 0U)
+    for (i = 0; i < 2U; ++i) {
+      w_u8(w, rt->devices.controller_io.th_falls[i]);
+      w_u64(w, rt->devices.controller_io.th_fall_tick[i]);
+    }
 }
 
 static int get_io(Reader *r, GenesisRuntime *rt) {
@@ -334,6 +340,15 @@ static int get_io(Reader *r, GenesisRuntime *rt) {
   rt->z80_epoch.executed = r_u8(r);
   r_bytes(r, rt->z80_epoch.written, (uint32_t)sizeof rt->z80_epoch.written);
   rt->z80_synced_ticks = r_u64(r);
+  for (i = 0; i < 2U; ++i) { rt->devices.controller_io.th_falls[i] = 0U; rt->devices.controller_io.th_fall_tick[i] = 0U; }
+  if (!r->error && r->off != r->size) {
+    for (i = 0; i < 2U; ++i) {
+      rt->devices.controller_io.th_falls[i] = r_u8(r);
+      rt->devices.controller_io.th_fall_tick[i] = r_u64(r);
+      if (rt->devices.controller_io.th_falls[i] > 4U || rt->devices.controller_io.th_fall_tick[i] > rt->scheduler.master_ticks) return 0;
+    }
+    if ((rt->devices.controller_io.th_falls[0] | rt->devices.controller_io.th_falls[1]) == 0U) return 0; /* present, yet saying nothing */
+  }
   if (!r_done(r)) return 0;
   if (bus->bus_requested > 1U || bus->bus_granted > 1U || bus->reset_released > 1U || bus->bank > 0x1FFU) return 0;
   if (rt->devices.interrupt.vblank_pending > 1U || rt->devices.interrupt.checkpoint_entered > 1U) return 0;

@@ -27,8 +27,8 @@ int main(void) {
   SvSessionRecorder rec;
   SvSessionReplay rp;
   char err[400];
-  uint8_t pad[2], digest[32], wrong[32], abab[32];
-  uint8_t held[2];
+  uint8_t digest[32], wrong[32], abab[32];
+  uint16_t pad[2], held[2];
   ident(&a, 0x11, 0);
   ident(&b, 0x22, 0);
   ident(&c, 0x11, 0x33);
@@ -169,6 +169,45 @@ int main(void) {
     CHECK(!sv_session_record_active(&rec) && strstr(rec.message, "checkpoint could not be written") != NULL, "and the recording is over, with the reason");
   }
 #endif
+
+  /* ADR 0421: the pad types. Three-button pads write no line at all (a file is what it was before six-button pads); a six-button pad is declared before the first event. */
+  {
+    const uint8_t three[2] = {0, 0}, first[2] = {1, 0};
+    char text[1024];
+    FILE *f;
+    size_t n;
+    CHECK(sv_session_record_open(&rec, path, &a, err, sizeof err) == 0, "open three");
+    sv_session_record_pad_types(&rec, three);
+    (void)sv_session_record_checkpoint(&rec, 1, digest);
+    (void)sv_session_record_end(&rec, 1);
+    f = fopen(path, "rb"); n = f != NULL ? fread(text, 1, sizeof text - 1U, f) : 0U; text[n] = 0; if (f != NULL) fclose(f);
+    CHECK(strstr(text, "pads ") == NULL, "three-button pads are not mentioned");
+    CHECK(sv_session_replay_load(&rp, path, &a, 0, err, sizeof err) == 0 && rp.six_button[0] == 0 && rp.six_button[1] == 0, "and read back as three-button");
+    sv_session_replay_free(&rp);
+
+    CHECK(sv_session_record_open(&rec, path, &a, err, sizeof err) == 0, "open six");
+    sv_session_record_pad_types(&rec, first);
+    held[0] = 0x900; held[1] = 0;
+    CHECK(sv_session_record_pads(&rec, 2, held) == SV_SESSION_RECORD_OK, "Mode and Z");
+    (void)sv_session_record_checkpoint(&rec, 3, digest);
+    (void)sv_session_record_end(&rec, 3);
+    f = fopen(path, "rb"); n = f != NULL ? fread(text, 1, sizeof text - 1U, f) : 0U; text[n] = 0; if (f != NULL) fclose(f);
+    CHECK(strstr(text, "\npads 6 3\n") != NULL, "the six-button pad is declared");
+    CHECK(sv_session_replay_load(&rp, path, &a, 0, err, sizeof err) == 0 && rp.six_button[0] == 1 && rp.six_button[1] == 0, "and read back");
+    sv_session_replay_pads(&rp, 2, pad);
+    CHECK(pad[0] == 0x900 && pad[1] == 0, "all twelve buttons come back");
+    sv_session_replay_free(&rp);
+    {   /* the same events without the declaration, a button for a three-button port, and a repeated or malformed declaration are refused */
+      char *line = strstr(text, "pads 6 3");
+      static const char *const bad[] = {"pads 3 6", "pads 7 3", "pads 6  "};
+      size_t k;
+      for (k = 0; line != NULL && k < sizeof bad / sizeof bad[0]; ++k) {
+        memcpy(line, bad[k], 8U);
+        f = fopen(path, "wb"); if (f != NULL) { (void)fwrite(text, 1, n, f); fclose(f); }
+        if (sv_session_replay_load(&rp, path, &a, 0, err, sizeof err) == 0) { CHECK(0, bad[k]); sv_session_replay_free(&rp); }
+      }
+    }
+  }
 
   /* privacy: a recording holds the header hashes, masks and frames only */
   CHECK(sv_session_record_open(&rec, path, &a, err, sizeof err) == 0, "open privacy");

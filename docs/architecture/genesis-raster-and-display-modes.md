@@ -157,7 +157,7 @@ The cause is therefore the configured console region (version register), **not**
 ## 6. Controllers
 
 `runtime->pad1` / `runtime->pad2` are independent host input masks (`GENESIS_PAD_*`), read through the three-button TH protocol on DATA1 ($A10003) / DATA2 ($A10005). The SDL viewer maps Player 1 to the arrows + Z/X/C + Return and Player 2 to I/K/J/L + U/O/P + Right Shift
-(`GenesisViewerHost::pad2`). Six-button controllers, multitaps and serial ports are out of scope.
+(`GenesisViewerHost::pad2`). Six-button pads are ADR 0421; multitaps and serial ports are out of scope.
 
 ## 7. Viewer pacing
 

@@ -5,6 +5,10 @@ Releases are published on the [Releases](../../releases) page. This file records
 
 ## Unreleased
 
+* **Six-button controllers for Genesis and Sega CD** (ADR 0421). X, Y, Z and Mode work in games that support them. **Controls > Controller type** chooses the pad for each player and is kept with the game: **Automatic** (the default) follows
+  the game's own header, **3-button** helps an older game that misreads the newer pad, **6-button** a game whose header does not mention it. The four buttons can be bound like the others; by default A / S / D / Q on the keyboard and left
+  shoulder, top face button, right shoulder and left trigger on a gamepad. Save states, rewind, recordings and Sega CD input scripts know the pad. Choose **Update** once on an installed game to get it. Tested with synthetic programs and
+  virtual gamepads, not with commercial games or a physical pad.
 * **Mods can draw a game anew on the graphics processor (experimental, Genesis).** A native mod with the new capability `render.canvas` describes a scene of models, cameras and light, and the viewer draws it at
   the window's resolution in place of the game's picture (ADR 0419). **F2** switches between the two at any time, **Shift+F2** shows them side by side, **F4** changes the camera and **F6** opens a photo
   mode. **Video & Display > Mod Picture Options** has the mod's own options, presets, resolution, anti-aliasing, shadows, reflections, detail, glow, field of view and colours, saved for each game. Smooth

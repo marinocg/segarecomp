@@ -832,7 +832,7 @@ typedef struct ScdMachine {
   struct ScdReloc *reloc;                 /* SEG-111 (ADR 0255): the build pass's bounded write-stream observer, or NULL (final programs never attach it) */
   /* SEG-148-T005 (ADR 0329): the mod layer's seams, all NULL in a program without a mod (the machine is then exactly what it was). */
   const struct ScdFrameHooks *frame_hooks; /* the mod phase scheduler's two dispatch boundaries */
-  const uint8_t *pad_intercept;           /* two bytes: what the guest reads on ports 1 and 2 instead of the physical pads, while a mod intercepts input */
+  const uint8_t *pad_intercept;           /* two bytes: the eight three-button bits the guest reads on ports 1 and 2 instead of the physical pads', while a mod intercepts input */
   const struct ScdModState *mod_state;    /* SEG-148-T007: the codec of the save state's MODSTATE section (scd_mod_state.h) */
   /* SEG-148-T015: published by the mod layer of a program whose mod draws (platforms/sega-cd/mod/scd_mod_render.h): the compatibility table of the shared Genesis VDP presentation adapter and its
    * GENESIS_CAP_* grants, for the presentation target the viewer attaches. Host-side only: never serialized, hashed or read by guest semantics. NULL / 0 in every other program. */
@@ -1026,7 +1026,7 @@ typedef struct ScdInputEvent {
   uint64_t tick;  /* absolute machine tick since reset (500,000 ticks per master clock) */
   uint8_t port;   /* 1 or 2 */
   uint8_t press;  /* 1 press, 0 release */
-  uint8_t mask;   /* GENESIS_PAD_* bits */
+  uint16_t mask;  /* GENESIS_PAD_* bits */
 } ScdInputEvent;
 typedef struct ScdInputRead {
   uint64_t tick;   /* machine time of the reading instruction */
@@ -1037,7 +1037,7 @@ typedef struct ScdInputRead {
 typedef struct ScdInput {
   ScdInputEvent *events;
   size_t count, next;
-  uint8_t pad[2];                    /* the state applied so far, per port */
+  uint16_t pad[2];                   /* the state applied so far, per port */
   ScdInputRead *log;                 /* data-port reads, in order (bounded; NULL when not logging) */
   size_t log_count, log_dropped;
   uint64_t reads[2];
@@ -1047,9 +1047,11 @@ typedef struct ScdInput {
   uint8_t recording;                 /* the events are kept for a script; otherwise applied events are discarded (a long session has no limit) */
   size_t compacted;                  /* events discarded so far (the report counts them) */
   uint64_t live_last_tick;           /* the tick of the last appended event */
-  uint8_t live_pad[2];
+  uint16_t live_pad[2];
   size_t script_bytes;
   uint32_t ram_cart_bytes;           /* SEG-154: the script's `ram-cartridge` declaration (0: none) */
+  uint8_t pad_type[2];               /* ADR 0421: the script's `pads` declaration (GenesisPadType; three-button when it declares none) */
+  uint8_t pads_fixed;                /* a recording's pads are decided once, before its first event */
 } ScdInput;
 /* Parse and validate a script (`error` receives the refusal class and `line` its 1-based line); `events` has room for
  * SCD_INPUT_MAX_EVENTS. Returns 0 on success. Nothing is applied. */
@@ -1079,13 +1081,18 @@ int scd_input_live_begin(ScdMachine *m, int log, int record);
  * recorded tick (so one tick never touches a button twice). All or nothing: at the grammar's limits (4,096 events, 65,536 bytes) nothing is appended. */
 /* SEG-154: a recording made with a (freshly formatted) backup RAM cartridge says so; before the first event. */
 void scd_input_live_declare_cartridge(ScdMachine *m, uint32_t bytes);
-ScdLiveSample scd_input_live_sample(ScdMachine *m, uint64_t tick, uint8_t pad1);
+ScdLiveSample scd_input_live_sample(ScdMachine *m, uint64_t tick, uint16_t pad1);
+/* ADR 0421: the pads (GenesisPadType) a live host has plugged in. A recording takes the first call's and declares them; later calls change nothing there. */
+void scd_input_live_pads(ScdMachine *m, const uint8_t type[2]);
+/* The pad the disc's own header asks for (GenesisPadType; the device support field of its system area); three-button when it cannot be read. */
+int scd_input_game_pad_type(const ScdMachine *m);
 /* The recorded script as grammar text; returns its length, or 0 when `capacity` is too small or no live input is installed. The text
  * is re-parsed by the script validator before it is returned (a recorder defect is an error, never an invalid file). */
 size_t scd_input_serialize(const ScdMachine *m, char *out, size_t capacity);
 int scd_input_live_write(const ScdMachine *m, const char *path);
 /* The device host's pad mask for a port (scd_vdp.c owns the Genesis runtime). */
-void scd_vdp_set_pad(ScdMachine *m, uint32_t port, uint8_t mask);
+void scd_vdp_set_pad(ScdMachine *m, uint32_t port, uint16_t mask);
+void scd_vdp_set_pad_type(ScdMachine *m, uint32_t port, int type); /* ADR 0421: GenesisPadType */
 
 /* Device internals shared between runtime translation units. */
 void scd_log(ScdMachine *m, uint32_t kind, uint32_t address, uint32_t value);

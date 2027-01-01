@@ -9,6 +9,8 @@ must not be copied, and its license must be reviewed before adapting implementat
 
 ## Indexed contracts
 
+- [Genesis six-button pad](genesis-six-button-pad.md) records the sequence, the time-out and
+  the sources behind ADR 0421.
 - [Bounded Genesis and SMS/Game Gear header classification](header-classification-contract.md)
   records the cited header facts and the project classification policy for SEG-000-T001.
 - [MC68000 `MOVEQ` contract](moveq-contract.md) records the primary-manual facts,

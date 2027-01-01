@@ -63,6 +63,47 @@ static uint32_t th_high_read(void) {
 static char text[SCD_INPUT_MAX_SCRIPT_BYTES + 2U];
 static size_t serialize(void) { return scd_input_serialize(m, text, sizeof text); }
 
+/* ADR 0421: a live six-button pad. The recording names it, keeps it until the end, and replays to the same reads; X, Y, Z and Mode of a three-button pad do not exist. */
+static void six_buttons(void) {
+  const uint8_t six[2] = {1U, 0U}, three[2] = {0U, 0U};
+  static ScdInputEvent events[SCD_INPUT_MAX_EVENTS];
+  char copy[256];
+  size_t n, count = 0U;
+  const char *error = NULL;
+  unsigned line = 0U, k, pass;
+  uint32_t seen[2] = {0U, 0U};
+  fresh();
+  row(scd_input_live_begin(m, 0, 1) == 0, "six buttons: live input installed");
+  scd_input_live_pads(m, six);
+  row(scd_input_live_sample(m, 2000U, GENESIS_PAD_X | GENESIS_PAD_MODE | GENESIS_PAD_B) == SCD_LIVE_SAMPLE_OK, "B, X and Mode pressed at 2000");
+  scd_input_live_pads(m, three);
+  row(m->input->pad_type[0] == 1U, "a recording keeps the pad it began with");
+  n = serialize();
+  row(n > 0U && n < sizeof copy && strcmp(text, "segarecomp-input-script 1\npads 6 3\n2000 1 press B,X,MODE\n") == 0, "the script names the pads and the new buttons");
+  row(scd_input_parse(text, n, events, &count, &error, &line) == 0 && count == 1U, "and the validator accepts it");
+  memcpy(copy, text, n + 1U);
+  for (pass = 0U; pass < 2U; ++pass) {
+    if (pass == 1U) {
+      fresh();
+      row(scd_input_install(m, copy, n, 0, &error, &line) == 0, "it installs as an ordinary script");
+    }
+    m->now = 0U;
+    run_to(2000U);
+    scd_write(m, SCD_MAIN, 0xA10003U, 1U, 0x40U, 0xFF0100U); /* before the direction: an output with a low latch would be a fall */
+    (void)th_high_read();
+    for (k = 0U; k < 3U; ++k) {
+      scd_write(m, SCD_MAIN, 0xA10003U, 1U, 0x00U, 0xFF0100U);
+      scd_write(m, SCD_MAIN, 0xA10003U, 1U, 0x40U, 0xFF0100U);
+    }
+    seen[pass] = th_high_read();
+  }
+  row(seen[0] == 0x63U && seen[1] == 0x63U, "the seventh read carries B, X and Mode ($63), live and replayed");
+  fresh();
+  scd_input_live_begin(m, 0, 1);
+  scd_input_live_pads(m, three);
+  row(scd_input_live_sample(m, 2000U, GENESIS_PAD_Z) == SCD_LIVE_SAMPLE_OK && serialize() == 26U, "Z on a three-button pad: nothing recorded, no pads line");
+}
+
 static void recorder(void) {
   size_t n;
   uint64_t t;
@@ -259,6 +300,7 @@ int main(void) {
   m = (ScdMachine *)calloc(1U, sizeof *m);
   if (m == NULL) return 2;
   recorder();
+  six_buttons();
   unrecorded();
   pacing();
   pacing_total();

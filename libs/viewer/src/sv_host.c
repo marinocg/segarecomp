@@ -19,6 +19,7 @@
 SV_PIN(SV_KEY_A, SDL_SCANCODE_A); SV_PIN(SV_KEY_C, SDL_SCANCODE_C); SV_PIN(SV_KEY_I, SDL_SCANCODE_I); SV_PIN(SV_KEY_J, SDL_SCANCODE_J);
 SV_PIN(SV_KEY_K, SDL_SCANCODE_K); SV_PIN(SV_KEY_L, SDL_SCANCODE_L); SV_PIN(SV_KEY_O, SDL_SCANCODE_O); SV_PIN(SV_KEY_P, SDL_SCANCODE_P);
 SV_PIN(SV_KEY_U, SDL_SCANCODE_U); SV_PIN(SV_KEY_X, SDL_SCANCODE_X); SV_PIN(SV_KEY_Z, SDL_SCANCODE_Z); SV_PIN(SV_KEY_RETURN, SDL_SCANCODE_RETURN);
+SV_PIN(SV_KEY_Q, SDL_SCANCODE_Q); SV_PIN(SV_KEY_T, SDL_SCANCODE_T); SV_PIN(SV_PAD_LSHOULDER, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER); SV_PIN(SV_PAD_RSHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
 SV_PIN(SV_KEY_ESCAPE, SDL_SCANCODE_ESCAPE); SV_PIN(SV_KEY_BACKSPACE, SDL_SCANCODE_BACKSPACE); SV_PIN(SV_KEY_DELETE, SDL_SCANCODE_DELETE);
 SV_PIN(SV_KEY_F11, SDL_SCANCODE_F11); SV_PIN(SV_KEY_F12, SDL_SCANCODE_F12); SV_PIN(SV_KEY_RIGHT, SDL_SCANCODE_RIGHT); SV_PIN(SV_KEY_LEFT, SDL_SCANCODE_LEFT);
 SV_PIN(SV_KEY_DOWN, SDL_SCANCODE_DOWN); SV_PIN(SV_KEY_UP, SDL_SCANCODE_UP); SV_PIN(SV_KEY_RSHIFT, SDL_SCANCODE_RSHIFT); SV_PIN(SV_KEY_F1, SDL_SCANCODE_F1);
@@ -41,6 +42,8 @@ static void save_settings_if_dirty(SvHost *h) {
       SvSettings saved = h->settings, global = h->settings;
       saved.video = h->profile_ws; saved.cpu_speed = h->profile_cpu_speed;
       global.video = h->global_ws; global.cpu_speed = h->global_cpu_speed;
+      memcpy(saved.pad_type, h->profile_pad_type, sizeof saved.pad_type);
+      memcpy(global.pad_type, h->global_pad_type, sizeof global.pad_type);
       if (c->widescreen != p->widescreen || c->widescreen_side_style != p->widescreen_side_style || c->widescreen_width != p->widescreen_width || !sv_options_equal(&h->settings, &saved, h->profile_options)) {
         char dir[1100];
         const char *slash = strrchr(h->profile_path, '/');
@@ -48,7 +51,7 @@ static void save_settings_if_dirty(SvHost *h) {
           snprintf(dir, sizeof dir, "%.*s", (int)(slash - h->profile_path), h->profile_path);
           SDL_CreateDirectory(dir);
         }
-        if (sv_profile_save_options(&h->settings, h->profile_path, h->profile_options) == 0) { h->profile_ws = *c; h->profile_cpu_speed = h->settings.cpu_speed; }
+        if (sv_profile_save_options(&h->settings, h->profile_path, h->profile_options) == 0) { h->profile_ws = *c; h->profile_cpu_speed = h->settings.cpu_speed; memcpy(h->profile_pad_type, h->settings.pad_type, sizeof h->profile_pad_type); }
         else SDL_Log("viewer: could not save the game's widescreen profile");
       }
       out.video.widescreen = h->global_ws.widescreen;
@@ -387,7 +390,7 @@ static void common_event(SvHost *h, const SDL_Event *e) {
         if (h->pads[i].id == e->gaxis.which) {
           if (e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX) h->pads[i].ax = e->gaxis.value;
           else if (e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY) h->pads[i].ay = e->gaxis.value;
-          else if (h->cfg.system == SV_SYSTEM_SATURN && (e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e->gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
+          else if (h->cfg.system != SV_SYSTEM_SMS && (e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e->gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
             const int button = e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ? SV_PAD_LTRIGGER : SV_PAD_RTRIGGER;   /* game buttons here: pressed past half travel, released below a quarter */
             const int held = (int)(h->pads[i].buttons >> (unsigned)button & 1u);
             if (!held && e->gaxis.value > 16000) handle_pad_button(h, e->gaxis.which, button, 1);
@@ -1184,12 +1187,14 @@ SvHost *sv_host_open(const SvHostConfig *cfg) {
   sv_state_set_low_pictures(h->settings.rewind_low);
   h->global_ws = h->settings.video;
   h->global_cpu_speed = h->settings.cpu_speed;
+  memcpy(h->global_pad_type, h->settings.pad_type, sizeof h->global_pad_type);
+  h->auto_pad_six = -1;
   { /* per-game widescreen overlay (only with a trustworthy identity; never a title, a filename or an unvalidated string) */
     const char *id = cfg->profile_id != NULL ? cfg->profile_id : cfg->rom_sha256;
     h->profile_path[0] = '\0';
     if (id != NULL && cfg->platform_id != NULL && h->settings_path[0] != '\0' &&
         sv_profile_path(h->settings_path, cfg->platform_id, id, h->profile_path, sizeof h->profile_path) == 0) {
-      h->profile_options = (cfg->want_gpu ? (unsigned)SV_OPT_RENDERER : 0u) | (cfg->want_canvas ? (unsigned)SV_OPT_CANVAS_ALL : 0u);   /* ADR 0399, ADR 0419 */
+      h->profile_options = (cfg->want_gpu ? (unsigned)SV_OPT_RENDERER : 0u) | (cfg->want_canvas ? (unsigned)SV_OPT_CANVAS_ALL : 0u) | (cfg->system == SV_SYSTEM_GENESIS ? (unsigned)SV_OPT_PADS : 0u);   /* ADR 0399, ADR 0419, ADR 0421 */
       (void)sv_profile_load_options(&h->settings, h->profile_path, h->profile_options);   /* 2: the original game's profile (never written while a patch is active) */
       if (cfg->patch_id != NULL) {
         /* SEG-122: 3: the verified patch's defaults, 4: this variant's own profile. Fail closed: a bad identity or value means no override and the Vanilla behaviour. */
@@ -1214,6 +1219,7 @@ SvHost *sv_host_open(const SvHostConfig *cfg) {
     }
     h->profile_ws = h->settings.video;
     h->profile_cpu_speed = h->settings.cpu_speed;
+    memcpy(h->profile_pad_type, h->settings.pad_type, sizeof h->profile_pad_type);
   }
   h->diag = sv_diag_create();
   if (h->diag == NULL) { free(h); return NULL; }
@@ -1296,6 +1302,7 @@ void sv_host_set_audio(SvHost *h, SDL_AudioStream *stream) {
 }
 
 const SvSettings *sv_host_settings(const SvHost *h) { return &h->settings; }
+void sv_host_set_auto_pad(SvHost *h, int six_button) { h->auto_pad_six = six_button != 0; }
 
 int sv_host_rumble(SvHost *h, int player, uint16_t low, uint16_t high, uint32_t duration_ms) {
   SDL_Gamepad *pad;
@@ -2344,7 +2351,7 @@ static void run_menu(SvHost *h) {
         else if (b == SDL_GAMEPAD_BUTTON_BACK || b == SDL_GAMEPAD_BUTTON_GUIDE) sv_pages_close(h);
         else if (button_to_nav(b) == SV_NAV_BACK) sv_pages_back(h);
         else if (button_to_nav(b) != SV_NAV_NONE) sv_pages_apply(h, sv_menu_navigate(&h->menu, button_to_nav(b)));
-      } else if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && h->listen.kind == SV_LISTEN_PAD && h->cfg.system == SV_SYSTEM_SATURN && e.gaxis.value > 16000 &&
+      } else if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && h->listen.kind == SV_LISTEN_PAD && h->cfg.system != SV_SYSTEM_SMS && e.gaxis.value > 16000 &&
                  (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
         h->last_input_pad = 1;
         sv_pages_listen_pad(h, e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ? SV_PAD_LTRIGGER : SV_PAD_RTRIGGER);
@@ -2521,6 +2528,10 @@ static int pad_is_bound(const SvHost *h, int button) {
   int p, a;
   for (p = 0; p < SV_PLAYERS; ++p) for (a = 0; a < SV_ACT_COUNT; ++a) if (h->settings.bind[h->cfg.system].pad[p][a] == button) return 1;
   return 0;
+}
+/* Whether holding both triggers is play, not the rewind shortcut: always on Saturn (L and R), on the others once the player gave BOTH to the game (ADR 0421: Mode alone keeps it). */
+int sv_host_triggers_are_buttons(const SvHost *h) {
+  return h->cfg.system == SV_SYSTEM_SATURN || (pad_is_bound(h, SV_PAD_LTRIGGER) && pad_is_bound(h, SV_PAD_RTRIGGER));
 }
 
 int sv_host_open_rewind(SvHost *h) {
@@ -2816,7 +2827,7 @@ void sv_host_service(SvHost *h, SvSample *out) {
   }
   if (h->back_since != 0u && SDL_GetTicks() - h->back_since >= SV_BACK_HOLD_MS) { h->back_since = 0u; want_rewind = 1; }   /* its release then means nothing */
   {  /* both analog triggers held for a short, debounced interval (a deliberate chord, never a game input); re-armed when a trigger is released */
-    const int both = h->trigger_l > 16000 && h->trigger_r > 16000 && h->cfg.system != SV_SYSTEM_SATURN;   /* there the triggers are L and R */
+    const int both = h->trigger_l > 16000 && h->trigger_r > 16000 && !sv_host_triggers_are_buttons(h);
     if (!both) { h->trigger_since = 0u; if (h->trigger_l < 8000 || h->trigger_r < 8000) h->trigger_latched = 0; }
     else if (h->trigger_since == 0u) h->trigger_since = SDL_GetTicks();
     else if (!h->trigger_latched && SDL_GetTicks() - h->trigger_since >= 350u) { h->trigger_latched = 1; want_rewind = 1; }

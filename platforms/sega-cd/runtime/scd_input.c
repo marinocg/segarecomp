@@ -8,10 +8,11 @@
  * Script grammar (ASCII; LF or CRLF; `#` starts a comment line; blank lines are ignored):
  *   segarecomp-input-script 1
  *   <tick> <port> <press|release> <BUTTON>[,<BUTTON>...]
- * tick: decimal, 0 .. 2^63-1, non-decreasing in file order. port: 1 or 2 (a standard 3-button pad). BUTTON: UP DOWN LEFT RIGHT A B C
- * START. Between the header and the first event one optional line `ram-cartridge <bytes>` (decimal, a supported capacity) states the machine the script was
+ * tick: decimal, 0 .. 2^63-1, non-decreasing in file order. port: 1 or 2. BUTTON: UP DOWN LEFT RIGHT A B C
+ * START, and X Y Z MODE on a port declared as a six-button pad. Between the header and the first event one optional line `pads <3|6> <3|6>` names the pad in port 1 and port 2 (ADR 0421; without it
+ * both are three-button pads), and one optional line `ram-cartridge <bytes>` (decimal, a supported capacity) states the machine the script was
  * recorded on (SEG-154, ADR 0372): a backup RAM cartridge of that capacity, freshly formatted at power-on. A script without it declares none. A transition must change the button (no press of a held, release of a released button) and one tick may touch a button of
- * a port once. MODE X Y Z are refused as unsupported (6-button protocol not modelled). Anything else malformed is refused before any
+ * a port once. MODE X Y Z are refused as unsupported on a three-button port. Anything else malformed is refused before any
  * guest instruction. */
 #include "scd_runtime.h"
 
@@ -23,12 +24,13 @@
 
 typedef struct ScdInputButton {
   const char *name;
-  uint8_t mask;
+  uint16_t mask;
 } ScdInputButton;
 
 static const ScdInputButton scd_input_buttons[] = {
     {"UP", GENESIS_PAD_UP},   {"DOWN", GENESIS_PAD_DOWN}, {"LEFT", GENESIS_PAD_LEFT}, {"RIGHT", GENESIS_PAD_RIGHT},
     {"A", GENESIS_PAD_A},     {"B", GENESIS_PAD_B},       {"C", GENESIS_PAD_C},       {"START", GENESIS_PAD_START},
+    {"X", GENESIS_PAD_X},     {"Y", GENESIS_PAD_Y},       {"Z", GENESIS_PAD_Z},       {"MODE", GENESIS_PAD_MODE},
 };
 
 /* Parse a decimal tick; 0 on a non-digit, an empty field or a value above 2^63-1 (error class chosen by the caller). */
@@ -56,9 +58,9 @@ static int scd_input_tick(const char *s, size_t n, uint64_t *out, const char **e
 }
 
 /* One comma-separated button list into a mask; refusal classes: bad_button, unsupported_button, duplicate_button. */
-static int scd_input_mask(const char *s, size_t n, uint8_t *mask, const char **error) {
+static int scd_input_mask(const char *s, size_t n, int six_button, uint16_t *mask, const char **error) {
   size_t start = 0U;
-  uint8_t m = 0U;
+  uint16_t m = 0U;
   if (n == 0U) {
     *error = "bad_button";
     return 0;
@@ -66,24 +68,25 @@ static int scd_input_mask(const char *s, size_t n, uint8_t *mask, const char **e
   for (;;) {
     size_t end = start;
     size_t b;
-    uint8_t found = 0U;
+    uint16_t found = 0U;
     while (end < n && s[end] != ',') ++end;
     for (b = 0U; b < sizeof scd_input_buttons / sizeof scd_input_buttons[0]; ++b) {
       const size_t len = strlen(scd_input_buttons[b].name);
       if (len == end - start && memcmp(s + start, scd_input_buttons[b].name, len) == 0) found = scd_input_buttons[b].mask;
     }
     if (found == 0U) {
-      const size_t len = end - start;
-      const int unsupported = (len == 1U && (s[start] == 'X' || s[start] == 'Y' || s[start] == 'Z')) ||
-                              (len == 4U && memcmp(s + start, "MODE", 4U) == 0);
-      *error = unsupported ? "unsupported_button" : "bad_button";
+      *error = "bad_button";
+      return 0;
+    }
+    if ((found & GENESIS_PAD_EXTRA_MASK) != 0U && !six_button) {
+      *error = "unsupported_button";
       return 0;
     }
     if ((m & found) != 0U) {
       *error = "duplicate_button";
       return 0;
     }
-    m = (uint8_t)(m | found);
+    m = (uint16_t)(m | found);
     if (end == n) break;
     start = end + 1U;
     if (start == n) { /* a trailing comma */
@@ -111,9 +114,24 @@ static int scd_input_cartridge(const char *s, size_t n, uint32_t *bytes) {
   return 1;
 }
 
-static int scd_input_parse_machine(const char *text, size_t length, ScdInputEvent *events, size_t *count, uint32_t *ram_cart_bytes, const char **error, unsigned *line) {
-  uint64_t last_touch[2][8];
-  uint8_t held[2] = {0U, 0U};
+/* What a script says about the machine it was made on. */
+typedef struct ScdInputMachine {
+  uint32_t ram_cart_bytes;
+  uint8_t pad_type[2]; /* GenesisPadType */
+  uint8_t have_pads;
+} ScdInputMachine;
+
+#define SCD_INPUT_PADS "pads "
+
+static int scd_input_pad_digit(char c, uint8_t *type) {
+  if (c != '3' && c != '6') return 0;
+  *type = (uint8_t)(c == '6' ? GENESIS_PAD_SIX_BUTTON : GENESIS_PAD_THREE_BUTTON);
+  return 1;
+}
+
+static int scd_input_parse_machine(const char *text, size_t length, ScdInputEvent *events, size_t *count, ScdInputMachine *machine, const char **error, unsigned *line) {
+  uint64_t last_touch[2][12];
+  uint16_t held[2] = {0U, 0U};
   uint64_t last_tick = 0U;
   size_t pos = 0U, n = 0U;
   unsigned number = 0U;
@@ -122,9 +140,9 @@ static int scd_input_parse_machine(const char *text, size_t length, ScdInputEven
   *count = 0U;
   *line = 0U;
   *error = NULL;
-  *ram_cart_bytes = 0U;
+  memset(machine, 0, sizeof *machine);
   for (p = 0U; p < 2U; ++p)
-    for (b = 0U; b < 8U; ++b) last_touch[p][b] = UINT64_MAX;
+    for (b = 0U; b < 12U; ++b) last_touch[p][b] = UINT64_MAX;
   if (text == NULL || length > SCD_INPUT_MAX_SCRIPT_BYTES) {
     *error = "too_large";
     return 1;
@@ -161,10 +179,18 @@ static int scd_input_parse_machine(const char *text, size_t length, ScdInputEven
     }
     if (len >= sizeof SCD_INPUT_CARTRIDGE - 1U && memcmp(l, SCD_INPUT_CARTRIDGE, sizeof SCD_INPUT_CARTRIDGE - 1U) == 0) {
       const size_t prefix = sizeof SCD_INPUT_CARTRIDGE - 1U;
-      if (n != 0U || *ram_cart_bytes != 0U || !scd_input_cartridge(l + prefix, len - prefix, ram_cart_bytes)) { /* once, before every event */
+      if (n != 0U || machine->ram_cart_bytes != 0U || !scd_input_cartridge(l + prefix, len - prefix, &machine->ram_cart_bytes)) { /* once, before every event */
         *error = "bad_cartridge";
         return 1;
       }
+      continue;
+    }
+    if (len >= sizeof SCD_INPUT_PADS - 1U && memcmp(l, SCD_INPUT_PADS, sizeof SCD_INPUT_PADS - 1U) == 0) {
+      if (n != 0U || machine->have_pads || len != 8U || l[6] != ' ' || !scd_input_pad_digit(l[5], &machine->pad_type[0]) || !scd_input_pad_digit(l[7], &machine->pad_type[1])) { /* once, before every event */
+        *error = "bad_pads";
+        return 1;
+      }
+      machine->have_pads = 1U;
       continue;
     }
     /* exactly four single-space-separated, non-empty fields */
@@ -183,7 +209,8 @@ static int scd_input_parse_machine(const char *text, size_t length, ScdInputEven
     }
     {
       uint64_t tick = 0U;
-      uint8_t mask = 0U, port, press;
+      uint16_t mask = 0U;
+      uint8_t port, press;
       if (!scd_input_tick(l + f[0], fl[0], &tick, error)) return 1;
       if (fl[1] != 1U || (l[f[1]] != '1' && l[f[1]] != '2')) {
         *error = "bad_port";
@@ -196,12 +223,12 @@ static int scd_input_parse_machine(const char *text, size_t length, ScdInputEven
         *error = "bad_action";
         return 1;
       }
-      if (!scd_input_mask(l + f[3], fl[3], &mask, error)) return 1;
+      if (!scd_input_mask(l + f[3], fl[3], machine->pad_type[port - 1U] == (uint8_t)GENESIS_PAD_SIX_BUTTON, &mask, error)) return 1;
       if (n > 0U && tick < last_tick) {
         *error = "tick_order";
         return 1;
       }
-      for (b = 0U; b < 8U; ++b) {
+      for (b = 0U; b < 12U; ++b) {
         if (((mask >> b) & 1U) == 0U) continue;
         if (last_touch[port - 1U][b] == tick) {
           *error = "same_tick_conflict";
@@ -213,7 +240,7 @@ static int scd_input_parse_machine(const char *text, size_t length, ScdInputEven
         *error = "redundant_transition";
         return 1;
       }
-      held[port - 1U] = press ? (uint8_t)(held[port - 1U] | mask) : (uint8_t)(held[port - 1U] & ~mask);
+      held[port - 1U] = press ? (uint16_t)(held[port - 1U] | mask) : (uint16_t)(held[port - 1U] & ~mask);
       if (n >= SCD_INPUT_MAX_EVENTS) {
         *error = "too_many_events";
         return 1;
@@ -237,20 +264,21 @@ static int scd_input_parse_machine(const char *text, size_t length, ScdInputEven
 }
 
 int scd_input_parse(const char *text, size_t length, ScdInputEvent *events, size_t *count, const char **error, unsigned *line) {
-  uint32_t ram_cart_bytes = 0U;
-  return scd_input_parse_machine(text, length, events, count, &ram_cart_bytes, error, line);
+  ScdInputMachine machine;
+  return scd_input_parse_machine(text, length, events, count, &machine, error, line);
 }
 
 int scd_input_install(ScdMachine *m, const char *text, size_t length, int log, const char **error, unsigned *line) {
   ScdInput *in;
   ScdInputEvent *events = (ScdInputEvent *)malloc(SCD_INPUT_MAX_EVENTS * sizeof *events);
   size_t count = 0U;
-  uint32_t ram_cart_bytes = 0U;
+  ScdInputMachine machine;
+  uint32_t port;
   if (events == NULL) {
     *error = "memory";
     return 1;
   }
-  if (scd_input_parse_machine(text, length, events, &count, &ram_cart_bytes, error, line) != 0) {
+  if (scd_input_parse_machine(text, length, events, &count, &machine, error, line) != 0) {
     free(events);
     return 1;
   }
@@ -262,7 +290,8 @@ int scd_input_install(ScdMachine *m, const char *text, size_t length, int log, c
   }
   in->events = events;
   in->count = count;
-  in->ram_cart_bytes = ram_cart_bytes;
+  in->ram_cart_bytes = machine.ram_cart_bytes;
+  memcpy(in->pad_type, machine.pad_type, sizeof in->pad_type);
   if (log) {
     in->log = (ScdInputRead *)malloc(SCD_INPUT_LOG_MAX * sizeof *in->log);
     if (in->log == NULL) {
@@ -274,6 +303,7 @@ int scd_input_install(ScdMachine *m, const char *text, size_t length, int log, c
   }
   scd_input_release(m);
   m->input = in;
+  for (port = 0U; port < 2U; ++port) scd_vdp_set_pad_type(m, port + 1U, in->pad_type[port]);
   return 0;
 }
 
@@ -287,9 +317,9 @@ void scd_input_advance(ScdMachine *m, uint64_t until) {
   if (in == NULL) return;
   while (in->next < in->count && in->events[in->next].tick <= until) {
     const ScdInputEvent *e = &in->events[in->next++];
-    uint8_t *pad = &in->pad[e->port - 1U];
-    *pad = e->press ? (uint8_t)(*pad | e->mask) : (uint8_t)(*pad & ~e->mask);
-    scd_vdp_set_pad(m, e->port, m->pad_intercept != NULL ? m->pad_intercept[e->port - 1U] : *pad); /* SEG-148-T005: the physical pad (in->pad) is kept and recorded */
+    uint16_t *pad = &in->pad[e->port - 1U];
+    *pad = e->press ? (uint16_t)(*pad | e->mask) : (uint16_t)(*pad & ~e->mask);
+    scd_vdp_set_pad(m, e->port, m->pad_intercept != NULL ? genesis_mod_pad_word(m->pad_intercept[e->port - 1U], *pad) : *pad); /* SEG-148-T005: the physical pad (in->pad) is kept and recorded */
   }
 }
 
@@ -351,6 +381,7 @@ int scd_input_write_log(const ScdMachine *m, const char *path) {
 /* ---- SEG-078-T001 (ADR 0204): live recording ------------------------------------------------------------------------------ */
 
 #define SCD_INPUT_HEADER "segarecomp-input-script 1\n"
+#define SCD_INPUT_LINE_BYTES 96U
 
 int scd_input_live_begin(ScdMachine *m, int log, int record) {
   const char *error = NULL;
@@ -369,7 +400,25 @@ void scd_input_live_declare_cartridge(ScdMachine *m, uint32_t bytes) {
   m->input->script_bytes += (size_t)snprintf(line, sizeof line, SCD_INPUT_CARTRIDGE "%u\n", (unsigned)bytes);
 }
 
-/* One serialised event line into `out` (at least 64 bytes); returns its length. Buttons in the table's order. */
+void scd_input_live_pads(ScdMachine *m, const uint8_t type[2]) {
+  ScdInput *in = m->input;
+  uint32_t port;
+  if (in == NULL || !in->live || (in->recording && in->pads_fixed)) return;
+  in->pads_fixed = 1U;
+  for (port = 0U; port < 2U; ++port) {
+    in->pad_type[port] = type[port];
+    scd_vdp_set_pad_type(m, port + 1U, type[port]);
+  }
+  if (in->recording && (type[0] | type[1]) != 0U) in->script_bytes += sizeof SCD_INPUT_PADS - 1U + 4U;
+}
+
+int scd_input_game_pad_type(const ScdMachine *m) {
+  uint8_t sector[2048];
+  if (m->disc == NULL || m->disc->track_count == 0U || scd_disc_read_user_data(m->disc, m->disc->tracks[0].first_lba, sector) != SCD_DISC_OK) return GENESIS_PAD_THREE_BUTTON;
+  return genesis_pad_type_from_support_field(sector + 0x190);
+}
+
+/* One serialised event line into `out` (at least SCD_INPUT_LINE_BYTES); returns its length. Buttons in the table's order. */
 static size_t scd_input_format(const ScdInputEvent *e, char *out) {
   size_t n = (size_t)sprintf(out, "%llu %u %s ", (unsigned long long)e->tick, (unsigned)e->port, e->press ? "press" : "release");
   int first = 1;
@@ -384,14 +433,17 @@ static size_t scd_input_format(const ScdInputEvent *e, char *out) {
   return n;
 }
 
-ScdLiveSample scd_input_live_sample(ScdMachine *m, uint64_t tick, uint8_t pad1) {
+ScdLiveSample scd_input_live_sample(ScdMachine *m, uint64_t tick, uint16_t pad1) {
   ScdInput *in = m->input;
   ScdInputEvent pending[2];
   size_t need = 0U, bytes = 0U, i;
-  const uint8_t was = in != NULL ? in->live_pad[0] : 0U;
-  const uint8_t released = (uint8_t)(was & ~pad1), pressed = (uint8_t)(pad1 & ~was);
-  char line[64];
+  const uint16_t was = in != NULL ? in->live_pad[0] : 0U;
+  uint16_t released, pressed;
+  char line[SCD_INPUT_LINE_BYTES];
   if (in == NULL || !in->live) return SCD_LIVE_SAMPLE_NO_INPUT;
+  if (in->pad_type[0] != (uint8_t)GENESIS_PAD_SIX_BUTTON) pad1 &= GENESIS_PAD_THREE_BUTTON_MASK; /* the plugged-in pad has no such buttons */
+  released = (uint16_t)(was & ~pad1);
+  pressed = (uint16_t)(pad1 & ~was);
   if (released == 0U && pressed == 0U) return SCD_LIVE_SAMPLE_OK;  /* nothing changed: the recorder holds no redundant transition */
   if (!in->recording && in->next == in->count) {  /* every event so far was applied and nothing is kept: start over (the counters keep the totals) */
     in->compacted += in->count;
@@ -428,6 +480,7 @@ size_t scd_input_serialize(const ScdMachine *m, char *out, size_t capacity) {
   memcpy(out, SCD_INPUT_HEADER, sizeof SCD_INPUT_HEADER - 1U);
   n = sizeof SCD_INPUT_HEADER - 1U;
   if (in->ram_cart_bytes != 0U && capacity - n >= 40U) n += (size_t)snprintf(out + n, capacity - n, SCD_INPUT_CARTRIDGE "%u\n", (unsigned)in->ram_cart_bytes);
+  if ((in->pad_type[0] | in->pad_type[1]) != 0U && capacity - n >= 40U) n += (size_t)snprintf(out + n, capacity - n, SCD_INPUT_PADS "%c %c\n", in->pad_type[0] != 0U ? '6' : '3', in->pad_type[1] != 0U ? '6' : '3');
   for (i = 0U; i < in->count; ++i) n += scd_input_format(&in->events[i], out + n);
   out[n] = '\0';
   if (n != in->script_bytes || scd_input_parse(out, n, check, &count, &error, &line) != 0 || count != in->count) return 0U;

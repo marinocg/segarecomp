@@ -47,20 +47,21 @@ The viewer hook (`viewer_main_hook.c`) reads, besides the existing `SEGARECOMP_*
 directory there is no persistence and no slot states; rewind (in memory only) still works. `SEGARECOMP_REWIND=0`, `SEGARECOMP_REWIND_BUDGET_MB`, `SEGARECOMP_REWIND_INTERVAL_MS` and `SEGARECOMP_REWIND_TARGET_MS`
 bound or disable rewind. Each state operation prints one `VIEWER_STATE {...}` line and each persistence step one `VIEWER_PERSIST {...}` line to stderr (what happened, never any state content); the launcher reads
 the latter from the run log. Automation: `SEGARECOMP_VIEWER_PAD_SCRIPT` lines may also press `K` (quick save), `M` (quick load), `Y` (open rewind, go back two moments, confirm) and `Z` (browse three
-back, cancel); they feed the real hotkey / key-event paths at the snapshot barrier. The Master System viewer also takes an optional third field of menu keys pressed in order at that barrier
+back, cancel), and hold the six-button pad's buttons with the lower-case letters `x` `y` `z` `m`; they feed the real hotkey / key-event paths at the snapshot barrier. The Master System viewer also takes an optional third field of menu keys pressed in order at that barrier
 (`e` Escape, `u` `d` `l` `r` arrows, `a` Return), so a scripted session can drive the real menu (settings, reset). Only a session ended by the player (`window_closed`) commits the cartridge memory; the generated program's exit status
 cannot tell a clean quit from a budget stop or a typed stop (all exit 0), which is why the viewer decides.
 
 ## Keyboard input (SEG-011-T004, SEG-055)
 
-Fixed maps. Player 1: arrow keys = D-pad, Z = A, X = B, C = C, Return = Start. Player 2: I/K/J/L = Up/Down/Left/Right,
-U = A, O = B, P = C, Right Shift = Start. Escape and window close quit.
+Default maps (Controls changes them). Player 1: arrow keys = D-pad, Z = A, X = B, C = C, Return = Start, A/S/D = X/Y/Z, Q = Mode. Player 2: I/K/J/L = Up/Down/Left/Right,
+U = A, O = B, P = C, Right Shift = Start, Y/G/H = X/Y/Z, T = Mode. Escape and window close quit.
 Each pad mask is polled once per host slice and staged with `genesis_runtime_stage_pad1` / `genesis_runtime_stage_pad2` (SEG-153-T056, ADR 0346): the runtime
 commits the latest staged sample at the next virtual-frame onset, before the next frame's opening phases (a mod `input` phase, a session stamp), and ends the
 slice there so the viewer polls at least once per frame. The guest therefore sees a pad change only at a frame boundary, at the same instruction whatever the
 slice size (`SEGARECOMP_VIEWER_SLICE`) and whether a scheduled mod host is present; a sample taken during frame F is read from frame F + 1 on (at most one
 frame of latency; a game that reads its pad in the VBlank handler sees it at the same point as before). Input held at power-on is read from the first
-instruction. Both ports are independent three-button pads on DATA1/DATA2 and are host input, not part of device checkpoints or divergence digests; a state
+instruction. Both ports are independent pads on DATA1/DATA2, three-button or six-button (ADR 0421: the Controls choice, else the game's header;
+`SEGARECOMP_GENESIS_PADS=auto|3|6`, or one per port as `6,3`, overrides both and is the only choice without a viewer, where the default is three buttons), and are host input, not part of device checkpoints or divergence digests; a state
 restore or rewind keeps the live host input and the next onset commits the host's current sample.
 
 ## Console region (SEG-055)
