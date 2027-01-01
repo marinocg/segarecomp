@@ -170,9 +170,11 @@ void sv_host_set_notice(SvHost *host, const char *text);
 void sv_host_refresh(SvHost *host);
 /* Called about sixty times a second while a menu holds the game (pause menu, rewind, photo mode): the connection must not fall silent. NULL removes it. */
 void sv_host_set_idle(SvHost *host, void (*idle)(void *ctx), void *ctx);
-/* The other player's picture for the NEXT presented one: `w` x `hgt` RGB24 (at most the configured size), small in a corner, or with `beside` != 0 next to the presented one, each with half the window. It is copied, and
- * stays until the next call; NULL = none. */
-void sv_host_set_second(SvHost *host, const uint8_t *rgb24, int w, int hgt, int pitch, int beside);
+/* The other player's picture for the NEXT presented one: `w` x `hgt` RGB24 (at most the configured size), small in a corner, or sharing the window with the presented one. `side` (0 in the corner): widescreen
+ * columns on each side of the `w`, so that `rgb24` has `w + 2 * side`. It is copied, and stays until the next call; NULL = none. */
+void sv_host_set_second(SvHost *host, const uint8_t *rgb24, int w, int hgt, int side, int pitch, SvPlayersParts parts);
+/* The video settings with the aspect a picture needs when two share the window (sv_geom_for_parts, with this program's declaration). */
+SvVideoSettings sv_host_video_for(const SvHost *host, SvPlayersParts parts);
 /* A mod of this program draws a picture for each player: the menu then offers where the other one goes. */
 void sv_host_offer_players(SvHost *host);
 /* Online the two pictures are at two computers (the menu's words). */

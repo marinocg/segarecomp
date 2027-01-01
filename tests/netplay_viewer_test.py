@@ -156,20 +156,23 @@ def main():
         check(count(half(read_bmp(beside[0][2]), True)) > 0 and count(half(read_bmp(beside[0][2]), False)) == 0, "online side by side where chosen")
         check(count(read_bmp(beside[1][2])) > 0 and read_bmp(beside[1][2]) != join, "online with the other's picture hidden")
 
-        # a widescreen picture: whole in the window of its player, its middle beside the other's or without a widescreen setting; the corner has the picture made for it
+        # a widescreen picture: whole in the window of its player, and in its half of a shared one; its middle without a widescreen setting; the corner has the picture made for it
         gold, violet, green = (250, 200, 60), (250, 0, 250), (10, 220, 30)
-        with ThreadPoolExecutor(3) as pool:
+        with ThreadPoolExecutor(4) as pool:
             online = pool.submit(together, wide, wide, "wide", (first, second), widescreen="enhanced_gameplay")
             narrow = pool.submit(together, wide, wide, "wide-original", (first, second))
             halves = pool.submit(h.play, wide, "wide-shared", first, budget=200_000_000, extra=settings("wide-shared", 0, "enhanced_gameplay"))
-            online, narrow, halves = online.result(), narrow.result(), read_bmp(halves.result()[2])
+            sides = pool.submit(h.play, wide, "wide-sides", first, budget=200_000_000, extra=settings("wide-sides", 2, "enhanced_gameplay"))
+            online, narrow, halves, sides = online.result(), narrow.result(), read_bmp(halves.result()[2]), read_bmp(sides.result()[2])
         count = lambda picture, colour: sum(p == colour for row in picture for p in row)
         host, join, join_narrow = read_bmp(online[0][2]), read_bmp(online[1][2]), read_bmp(narrow[1][2])
         row = join[len(join) // 3]
         check(violet in row[:len(row) // 8] and violet in row[-len(row) // 8:] and row[len(row) // 2] == gold and count(join, green) == 0, f"player 2 has a widescreen picture of their own: {count(join, violet)} {count(join, gold)}")
         check(count(host, green) > 0 and count(host, gold) == 0 and count(host, violet) == 0, "player 1 sees the small picture that was made for the corner")
         check(count(join_narrow, gold) > 0 and count(join_narrow, violet) == 0, "without a widescreen setting its middle is the picture")
-        check(count(half(halves, True), gold) > 0 and count(half(halves, False), gold) == 0 and count(halves, violet) == 0 and count(halves, green) == 0, "side by side its middle is the picture")
+        upper, lower = halves[:len(halves) // 2], halves[len(halves) // 2:]
+        check(count(upper, gold) == 0 and count(lower, gold) > 0 and count(lower, violet) > count(lower, gold) and count(halves, green) == 0, f"one above the other each half has its widescreen picture: {count(lower, violet)} {count(lower, gold)}")
+        check(count(half(sides, True), gold) > 0 and count(half(sides, False), gold) == 0 and count(sides, violet) == 0 and count(sides, green) == 0, "side by side in 16:9 each half is 4:3: its middle is the picture")
         check(online[0][3].read_bytes() == online[1][3].read_bytes() and all(run[1]["MOD_SUMMARY"][0]["faulted"] is False for run in online), "both still end with the same work RAM")
 
         # ---- (3) refusals ----

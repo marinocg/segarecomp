@@ -224,6 +224,75 @@ static void memory_report(void) {
   printf("SEG-139 host fixed allocation (any aspect): ext_raw %zu bytes, side buffers %zu bytes\n", (size_t)(320 + 2 * SV_EXT_MAX_SIDE) * 448u * 3u, (size_t)2u * SV_EXT_MAX_SIDE * 448u * 3u);
 }
 
+/* ADR 0420: two widescreen pictures in one window: each has the aspect of its part, is shown whole there, and stays out of the other's. */
+static void parts_tests(void) {
+  static const struct { SvPlayersParts parts; SvDisplayRatio asked, want; } k[] = {
+    {SV_PARTS_WHOLE, {16, 9}, {16, 9}}, {SV_PARTS_STACKED, {16, 9}, {32, 9}}, {SV_PARTS_STACKED, {4, 3}, {8, 3}}, {SV_PARTS_STACKED, {21, 9}, {32, 9}}, {SV_PARTS_STACKED, {0, 0}, {32, 9}},
+    {SV_PARTS_BESIDE, {16, 9}, {4, 3}}, {SV_PARTS_BESIDE, {32, 9}, {16, 9}}, {SV_PARTS_BESIDE, {4096, 1200}, {4096, 2400}}, {SV_PARTS_STACKED, {4096, 3000}, {8192, 3000}}};
+  const int W = 320, H = 224;
+  SvHost *host = open_host(W, H);
+  uint8_t *native = (uint8_t *)malloc((size_t)W * (size_t)H * 3U);
+  SvVideoSettings video;
+  SvGeomDecl decl;
+  size_t i;
+  CHECK(host != NULL && native != NULL, "parts setup");
+  if (host == NULL || native == NULL) { free(native); if (host != NULL) sv_host_close(host); return; }
+  make_native(native, W, H);
+  for (i = 0; i < sizeof k / sizeof k[0]; ++i) {
+    SvDisplayRatio r;
+    set(host, k[i].asked, 100, SV_ASPECT_4_3, SV_SCALE_FIT);
+    video = sv_host_settings(host)->video;
+    r = sv_geom_for_parts(&video, k[i].parts, NULL).widescreen_ratio;
+    CHECK(sv_ratio_valid(r) && (int64_t)r.num * k[i].want.den == (int64_t)k[i].want.num * r.den, "the aspect of a part of the window");
+  }
+  CHECK(sv_geomdecl_parse("min=4:3;max=21:9", &decl) == 0, "declaration");
+  video.widescreen_ratio = sv_ratio_preset(1);
+  CHECK(sv_geom_for_parts(&video, SV_PARTS_STACKED, &decl).widescreen_ratio.num == 21, "never more than the package supports");
+  video.widescreen = SV_WIDESCREEN_ORIGINAL;
+  CHECK(sv_geom_for_parts(&video, SV_PARTS_STACKED, NULL).widescreen_ratio.num == 16, "Original asks for nothing");
+  for (i = 0; i < 2U; ++i) {   /* stacked in a 16:9 window, then side by side in a 32:9 one */
+    const SvPlayersParts parts = i == 0U ? SV_PARTS_STACKED : SV_PARTS_BESIDE;
+    const int side = i == 0U ? 266 : 53, w = W + 2 * side, win_w = i == 0U ? 1280 : 2560, win_h = 720, pw = i == 0U ? win_w : win_w / 2, ph = i == 0U ? win_h / 2 : win_h;
+    const size_t pitch = (size_t)w * 3U;
+    uint8_t *ext = (uint8_t *)malloc(pitch * (size_t)H), *other = (uint8_t *)malloc(pitch * (size_t)H);
+    SvExtendedSurface e;
+    SDL_Surface *a;
+    int x, y, wrong = 0;
+    CHECK(ext != NULL && other != NULL, "parts pictures");
+    if (ext == NULL || other == NULL) { free(ext); free(other); break; }
+    make_ext(ext, W, side, H, (int)pitch);
+    for (y = 0; y < H; ++y) for (x = 0; x < w; ++x) { uint8_t *px = other + (size_t)y * pitch + (size_t)x * 3U; px[0] = 0U; px[1] = (uint8_t)(x < 8 || x >= w - 8 ? 255U : 90U); px[2] = 200U; }
+    SDL_SetWindowSize(host->window, win_w, win_h);
+    set(host, sv_ratio_preset(i == 0U ? 1 : 3), 100, SV_ASPECT_4_3, SV_SCALE_FIT);
+    e = describe(ext, W, side, H, (int)pitch, 900U + i);
+    sv_host_set_second(host, other, W, H, side, (int)pitch, parts);
+    CHECK(sv_host_present_extended(host, native, W, H, W * 3, 900U + i, &e) == 0 && sv_host_visible_side(host) == side, "the first picture is as wide as its part");
+    a = shoot(host);
+    CHECK(a != NULL && a->w == win_w && a->h == win_h, "capture");
+    if (a != NULL) {
+      const int ox = win_w - pw, oy = win_h - ph;
+      Uint8 r, g, b, al;
+      for (y = 4; y < win_h - 4; y += 7)
+        for (x = 4; x < win_w - 4; x += 7) {
+          const int second = x >= ox && y >= oy;
+          SDL_ReadSurfacePixel(a, x, y, &r, &g, &b, &al);
+          wrong += (r == 0 && b == 200 && (g == 255 || g == 90)) != second;
+        }
+      CHECK(wrong == 0, "each picture fills its own part only");
+      SDL_ReadSurfacePixel(a, ox + 6, oy + ph / 2, &r, &g, &b, &al);
+      CHECK(g == 255, "the second picture's left end is at the edge");
+      SDL_ReadSurfacePixel(a, ox + pw - 7, oy + ph / 2, &r, &g, &b, &al);
+      CHECK(g == 255, "and its right end");
+      SDL_DestroySurface(a);
+    }
+    sv_host_set_second(host, NULL, 0, 0, 0, 0, SV_PARTS_WHOLE);
+    CHECK(sv_host_visible_side(host) == (i == 0U ? 53 : side), "alone it has the window's aspect again");
+    free(ext); free(other);
+  }
+  free(native);
+  sv_host_close(host);
+}
+
 int main(void) {
   char dir[512];
   const char *tmp = SDL_getenv("TMPDIR") ? SDL_getenv("TMPDIR") : (SDL_getenv("TEMP") ? SDL_getenv("TEMP") : "/tmp");
@@ -248,6 +317,9 @@ int main(void) {
   remove(g_settings);
   snprintf(g_settings, sizeof g_settings, "%s/m4.cfg", dir);
   legacy_and_rejection_tests();
+  remove(g_settings);
+  snprintf(g_settings, sizeof g_settings, "%s/m5.cfg", dir);
+  parts_tests();
   remove(g_settings);
   memory_report();
   if (failures != 0) { printf("sv_aspect_matrix_test: %d failure(s)\n", failures); return 1; }

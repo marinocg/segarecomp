@@ -52,8 +52,8 @@ Pass `SEGA_MOD_PLAYERS_SECRET` for a picture that only its player may see. It is
 [`segarecomp_mod_view.h`](../../platforms/genesis/sdk/segarecomp_mod_view.h) draws with the console's own tiles, sprites and colours into such a picture, and an arrow towards something outside of it.
 Example: [`players-native`](../../platforms/genesis/sdk/examples/players-native), a second player for a program made for one.
 
-**Widescreen.** Draw `320 + 2 * side` columns, `side` being the frame view's (`SegaGenesisFrameView::side`). They fill the window of a player who sees this picture alone; in the corner and side by side the middle 320
-columns are shown. To keep the picture identical where nobody asked for a second one, draw nothing until the second player has pressed a button.
+**Widescreen.** Draw `320 + 2 * side` columns, `side` being the frame view's (`SegaGenesisFrameView::side`). They fill the player's part of the window: all of it, its upper or lower half, or its left
+or right one. `side` is what that part needs, so it changes with the player's choice (one above the other in a 16:9 window: as for 32:9) and is 0 where the part is 4:3. In the corner the middle 320 columns are shown. To keep the picture identical where nobody asked for a second one, draw nothing until the second player has pressed a button.
 
 **The small picture.** `SEGA_MOD_PLAYERS_SMALL` sets what the corner shows for a player instead, at most 320 wide: without the status display that nobody could read at that size, for example.
 

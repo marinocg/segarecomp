@@ -161,7 +161,8 @@ struct SvHost {
   void *idle_ctx;
   SDL_Texture *second_tex;
   SvCrtState crt_second;
-  int second_w, second_h, second_beside, players_offered, online;   /* second_w == 0: none */
+  int second_w, second_h, second_side, players_offered, online;   /* second_w == 0: none */
+  SvPlayersParts second_parts;
   void (*net_read)(void *ctx, struct SvNetplayInfo *out);   /* ADR 0421: NULL = this program does not play online */
   void *net_ctx;
   /* input */

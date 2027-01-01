@@ -28,7 +28,8 @@ needs. Mods should gain by it too: two players at two computers can see two diff
    at the same frame on both.
 10. **`render.players`** (id 24, ABI 2 minor 10, native, Genesis, experimental) takes a picture for player 1 and for player 2 from the `render` callback: up to 320 x 240 pixels, or wider for
     widescreen, where the middle 320 columns are the picture and the rest lies beside it; optionally one more for the small place in the corner. The host arranges them: online
-    the player's own in the window and the other's small in the corner, on one screen side by side, or as the player chooses. A picture marked *secret* is shown to its player only, never on a shared screen.
+    the player's own in the window and the other's small in the corner. On one screen they share it: one above the other with widescreen on, unless the window is so wide (8:3) that two of its
+    halves side by side are widescreen pictures themselves; side by side otherwise; or as the player chooses. The game is asked for the margins that the part of the window needs, for both players. A picture marked *secret* is shown to its player only, never on a shared screen.
 11. **How often a picture is made is not state.** The two computers present a different number of frames. The scheduler's count of callbacks, which is saved, no longer counts exact-frame renders; the report still does.
 12. **Every datagram is hostile until checked.** Lengths, ranges and the session's random token are checked, a wrong one is dropped without an answer, the state is bounded to 4 MiB, and an optional code keeps strangers out.
 

@@ -187,6 +187,13 @@
      "sha256": "3953a7d2860a0de8bda6131d0ca9539a43a5ba7a5f1afcb38c8d0cc489c441d5",
      "change": "additive",
      "note": "ADR 0420: SegaModPlayersApi::view also takes an even width from 322 to 1664 (a widescreen picture; its middle 320 columns are the picture) and the flag SEGA_MOD_PLAYERS_SMALL (what the small picture in the corner shows instead). SEGA_MOD_PLAYERS_VIEW_MAX_WIDTH is 1664 now; SEGA_MOD_PLAYERS_VIEW_WIDTH is the 320 of before. Calls that were valid stay valid and do the same."
+    },
+    {
+     "revision": 18,
+     "tier": "stable-additive",
+     "sha256": "e8c98e0e391afac6dd8d04256fa93e275ced5fa64691432d28138a32e1b39cb7",
+     "change": "clarification",
+     "note": "ADR 0420: comments of segarecomp_mod_players.h only. On a shared screen the two pictures stand one above the other or side by side, and a widescreen picture fills its part of the window; the margin to draw is still the one the frame view reports, now what that part needs. Nothing to do for a mod that draws by it."
     }
    ]
   },

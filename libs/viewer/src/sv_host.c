@@ -218,6 +218,9 @@ void sv_host_icon_draw(SvHost *h, const char *name, float x, float y, float size
 /* ADR 0315: where the picture and the visible part of the extension lie in the frame texture. `left` is the picture's texture column (ext_side + ext_shift), `vl` / `vr` the visible columns left / right of
  * it. Symmetric surfaces: left == ext_side and vl == vr == the visible side (historical behaviour). An asymmetric one is shown whole or not at all (both 0 = native picture only). */
 typedef struct ExtView { int left, vl, vr, tex_w; } ExtView;
+/* ADR 0420: how the window is shared right now, and the video settings that makes for each picture. */
+static SvPlayersParts window_parts(const SvHost *h) { return h->second_w > 0 && h->rewind == NULL && !h->photo.open ? h->second_parts : SV_PARTS_WHOLE; }
+SvVideoSettings sv_host_video_for(const SvHost *h, SvPlayersParts parts) { return sv_geom_for_parts(&h->settings.video, parts, &h->cov.decl); }
 static void host_view(const SvHost *h, ExtView *v) {
   const int vis = sv_host_visible_side(h);
   v->tex_w = h->last_w + 2 * h->ext_side;
@@ -710,12 +713,16 @@ static void render_original(SvHost *h, int out_w, int out_h) {
 /* ADR 0420: the other player's picture into `area` of the window, through the same filters as the first one's when it is as large. */
 static void render_second(SvHost *h, SvRect area, int filtered) {
   const SvVideoSettings *v = &h->settings.video;
-  const SvRect at = sv_layout_dest(area.w, area.h, h->second_w, h->second_h, v->aspect, filtered ? v->scale : SV_SCALE_FIT);
+  const SvVideoSettings video = sv_host_video_for(h, window_parts(h));
+  const int side = h->second_side > 0 ? sv_geom_resolve_visible(&video, h->second_w, h->second_h, h->second_side) : 0;
+  SvRect at = sv_layout_dest(area.w, area.h, h->second_w, h->second_h, v->aspect, filtered ? v->scale : SV_SCALE_FIT);
+  SvExtendedLayout wide;
   SDL_Texture *const frame = h->frame_tex, *const fine = h->fine_tex;
   const SvVolumeMode volume = h->settings.video.volume;
   SDL_FRect d, src;
+  if (side > 0 && sv_layout_extended_dest(area.w, area.h, h->second_w, h->second_h, side, v->aspect, v->scale, &wide) == 0) at = wide.surface;
   d.x = (float)(area.x + at.x); d.y = (float)(area.y + at.y); d.w = (float)at.w; d.h = (float)at.h;
-  src.x = src.y = 0.0f; src.w = (float)h->second_w; src.h = (float)h->second_h;
+  src.x = (float)(h->second_side - side); src.y = 0.0f; src.w = (float)(h->second_w + 2 * side); src.h = (float)h->second_h;
   if (!filtered) {
     SDL_SetTextureScaleMode(h->second_tex, SDL_SCALEMODE_LINEAR);
     SDL_SetTextureColorMod(h->second_tex, 255, 255, 255);
@@ -730,12 +737,13 @@ static void render_second(SvHost *h, SvRect area, int filtered) {
 }
 
 static void render_game(SvHost *h, int out_w, int out_h) {
-  if (h->second_w > 0 && h->second_beside && h->rewind == NULL && !h->photo.open) {
-    SvRect right;
-    const int half = out_w / 2;
-    right.x = out_w - half; right.y = 0; right.w = half; right.h = out_h;
-    render_original(h, half, out_h);
-    render_second(h, right, 1);
+  const SvPlayersParts parts = window_parts(h);
+  if (parts != SV_PARTS_WHOLE) {
+    const int w = parts == SV_PARTS_BESIDE ? out_w / 2 : out_w, hh = parts == SV_PARTS_STACKED ? out_h / 2 : out_h;
+    SvRect other;
+    other.x = out_w - w; other.y = out_h - hh; other.w = w; other.h = hh;
+    render_original(h, w, hh);
+    render_second(h, other, 1);
     return;
   }
   if (sv_canvas_view_prepare(h, out_w, out_h)) render_original(h, out_w, out_h);   /* ADR 0419 */
@@ -1061,18 +1069,19 @@ void sv_host_refresh(SvHost *h) {
   draw_scene(h, 0);
   SDL_RenderPresent(h->renderer);
 }
-void sv_host_set_second(SvHost *h, const uint8_t *rgb, int w, int hgt, int pitch, int beside) {
+void sv_host_set_second(SvHost *h, const uint8_t *rgb, int w, int hgt, int side, int pitch, SvPlayersParts parts) {
+  const int whole = w + 2 * side;
   void *to = NULL;
   int to_pitch = 0, j;
   if (h == NULL) return;
   h->second_w = 0;
-  if (rgb == NULL || w <= 0 || hgt <= 0 || w > h->cfg.max_w || hgt > h->cfg.max_h || pitch < w * 3) return;
-  if (h->second_tex != NULL && (h->second_tex->w != w || h->second_tex->h != hgt)) { SDL_DestroyTexture(h->second_tex); h->second_tex = NULL; }
-  if (h->second_tex == NULL) h->second_tex = SDL_CreateTexture(h->renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, hgt);
+  if (rgb == NULL || w <= 0 || hgt <= 0 || w > h->cfg.max_w || hgt > h->cfg.max_h || side < 0 || side > SV_EXT_MAX_SIDE || pitch < whole * 3) return;
+  if (h->second_tex != NULL && (h->second_tex->w != whole || h->second_tex->h != hgt)) { SDL_DestroyTexture(h->second_tex); h->second_tex = NULL; }
+  if (h->second_tex == NULL) h->second_tex = SDL_CreateTexture(h->renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, whole, hgt);
   if (h->second_tex == NULL || !SDL_LockTexture(h->second_tex, NULL, &to, &to_pitch)) return;
-  for (j = 0; j < hgt; ++j) tex_row((uint32_t *)(void *)((uint8_t *)to + (size_t)j * (size_t)to_pitch), rgb + (size_t)j * (size_t)pitch, w);
+  for (j = 0; j < hgt; ++j) tex_row((uint32_t *)(void *)((uint8_t *)to + (size_t)j * (size_t)to_pitch), rgb + (size_t)j * (size_t)pitch, whole);
   SDL_UnlockTexture(h->second_tex);
-  h->second_w = w; h->second_h = hgt; h->second_beside = beside != 0;
+  h->second_w = w; h->second_h = hgt; h->second_side = side; h->second_parts = parts;
 }
 static void run_idle(SvHost *h) { if (h->idle != NULL) h->idle(h->idle_ctx); }
 
@@ -1761,7 +1770,8 @@ int sv_host_visible_side(const SvHost *h) {
   if (h == NULL || h->ext_side <= 0 || h->last_w <= 0 || h->side_blocked) return 0;
   /* a retained surface produced above the currently requested level is never shown (stepping down to Level 2 or Original hides the extension at once) */
   if ((int)h->ext_prod_mode > (int)h->settings.video.widescreen) return 0;
-  return sv_geom_resolve_visible(&h->settings.video, h->last_w, h->last_h, h->ext_side); /* SEG-139: legacy width unless an exact ratio is set */
+  const SvVideoSettings video = sv_host_video_for(h, window_parts(h));
+  return sv_geom_resolve_visible(&video, h->last_w, h->last_h, h->ext_side); /* SEG-139: legacy width unless an exact ratio is set */
 }
 void sv_host_visible_columns(const SvHost *h, int *left, int *right) {
   ExtView v;
@@ -1879,7 +1889,10 @@ static void account_frame(SvHost *h) {
 
 /* ADR 0398 */
 int sv_host_plan_side(SvHost *h, int w, int hgt, int most) {
-  h->fine_side = h->settings.video.widescreen == SV_WIDESCREEN_ORIGINAL ? 0 : sv_geom_resolve_visible(&h->settings.video, w, hgt, most);
+  {
+    const SvVideoSettings video = sv_host_video_for(h, window_parts(h));
+    h->fine_side = video.widescreen == SV_WIDESCREEN_ORIGINAL ? 0 : sv_geom_resolve_visible(&video, w, hgt, most);
+  }
   return h->fine_side;
 }
 SDL_GPUDevice *sv_host_gpu(const SvHost *h) { return h != NULL ? h->gpu : NULL; }
@@ -2085,7 +2098,8 @@ int sv_host_present(SvHost *h, const uint8_t *rgb, int w, int hgt, int pitch) { 
 
 /* SEG-139-T004: the aspect the user asked for (4:3 in Original; else the exact ratio when set, else the legacy width as the exact rational (300+width)/225). */
 static SvDisplayRatio requested_ratio(const SvHost *h) {
-  SvDisplayRatio r = h->settings.video.widescreen_ratio;
+  const SvVideoSettings video = sv_host_video_for(h, window_parts(h));
+  SvDisplayRatio r = video.widescreen_ratio;
   if (h->settings.video.widescreen == SV_WIDESCREEN_ORIGINAL) { r.num = 4; r.den = 3; return r; }   /* Original asks for no extension at all: a saved ratio is not a request while it is off */
   if (!sv_ratio_valid(r)) sv_widescreen_width_ratio(h->settings.video.widescreen_width, &r.num, &r.den);
   return r;
@@ -2191,15 +2205,16 @@ static int present_extended(SvHost *h, const uint8_t *rgb, int w, int hgt, int p
   /* SEG-121: a surface produced under a higher level than the one now requested (the user stepped down while a frame was pending) is stale for presentation: the picture shown
    * must never contain Level 3 sprites once Level 2 or Original is selected. */
   const int offered = ext != NULL && ext->status != SV_WS_UNAVAILABLE && ext->sequence == sequence;
+  const SvVideoSettings video = sv_host_video_for(h, window_parts(h));
   {   /* SEG-139: a planner rejection of the exact ratio (for example needing more than the 672-pixel bound) is shown, once per entry, instead of silently showing the native picture */
     SvGeomStatus st = SV_GEOM_OK;
-    if (h->settings.video.widescreen != SV_WIDESCREEN_ORIGINAL && sv_ratio_valid(h->settings.video.widescreen_ratio)) {
+    if (h->settings.video.widescreen != SV_WIDESCREEN_ORIGINAL && sv_ratio_valid(video.widescreen_ratio)) {
       SvGeomPlan plan;
-      st = sv_geom_plan(w, hgt, h->settings.video.aspect, h->settings.video.widescreen_ratio, &plan);
+      st = sv_geom_plan(w, hgt, video.aspect, video.widescreen_ratio, &plan);
     }
     if (st != SV_GEOM_OK && h->geom_status == SV_GEOM_OK) {
       char r[24], text[96];
-      (void)sv_ratio_format(h->settings.video.widescreen_ratio, r, sizeof r);
+      (void)sv_ratio_format(video.widescreen_ratio, r, sizeof r);
       snprintf(text, sizeof text, "Aspect %.12s does not fit this picture: native picture only", r);
       push_toast(h, text, 4000u);
     }
@@ -2251,7 +2266,7 @@ static int present_extended(SvHost *h, const uint8_t *rgb, int w, int hgt, int p
      * (the native picture only under a narrower plan). Scenery needs at least one visible extension column; a sprite drawn in a side column needs that very side to be visible. */
     int vis_l = 0, vis_r = 0;
     if (accepted && ext->side > 0) {
-      const int vis = sv_geom_resolve_visible(&h->settings.video, w, hgt, ext->side);
+      const int vis = sv_geom_resolve_visible(&video, w, hgt, ext->side);
       if (ext->shift == 0) { vis_l = vis_r = vis; }
       else if (vis == ext->side) { vis_l = ext->side + ext->shift; vis_r = ext->side - ext->shift; }
     }

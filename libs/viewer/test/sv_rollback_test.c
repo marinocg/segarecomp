@@ -467,19 +467,26 @@ static void pictures(void) {
   static const SvPlayerPicture none = {0, 0}, drawn = {1, 0}, secret = {1, 1};
   SvPlayerPicture p[2];
   SvPlayersPlan r;
-#define PLAN(a, b, local, choice, m, s, side) do { p[0] = a; p[1] = b; r = sv_players_plan(p, local, choice); CHECK(r.main == (m) && r.second == (s) && r.beside == (side)); } while (0)
-  PLAN(none, none, -1, SV_OTHER_BESIDE, SV_PICTURE_GAME, SV_PICTURE_NONE, 0);   /* nothing drawn: the game as always */
-  PLAN(none, drawn, -1, SV_OTHER_AUTO, SV_PICTURE_GAME, 1, 1);
-  PLAN(none, drawn, 0, SV_OTHER_AUTO, SV_PICTURE_GAME, 1, 0);
-  PLAN(none, drawn, 1, SV_OTHER_AUTO, 1, SV_PICTURE_GAME, 0);
-  PLAN(none, drawn, 1, SV_OTHER_BESIDE, 1, SV_PICTURE_GAME, 1);
-  PLAN(none, drawn, 1, SV_OTHER_OFF, 1, SV_PICTURE_NONE, 0);
-  PLAN(none, drawn, -1, SV_OTHER_SMALL, SV_PICTURE_GAME, 1, 0);
-  PLAN(drawn, drawn, 1, SV_OTHER_AUTO, 1, 0, 0);
-  PLAN(secret, secret, 0, SV_OTHER_AUTO, 0, SV_PICTURE_NONE, 0);   /* a secret one only at its player's computer ... */
-  PLAN(secret, secret, 1, SV_OTHER_BESIDE, 1, SV_PICTURE_NONE, 0);
-  PLAN(secret, secret, -1, SV_OTHER_BESIDE, SV_PICTURE_GAME, SV_PICTURE_NONE, 0);   /* ... and never where both look */
-  PLAN(secret, drawn, 1, SV_OTHER_AUTO, 1, SV_PICTURE_NONE, 0);
+#define PLAN(a, b, local, choice, wide, m, s, part) do { p[0] = a; p[1] = b; r = sv_players_plan(p, local, choice, wide); CHECK(r.main == (m) && r.second == (s) && r.parts == (part)); } while (0)
+  PLAN(none, none, -1, SV_OTHER_BESIDE, 0, SV_PICTURE_GAME, SV_PICTURE_NONE, SV_PARTS_WHOLE);   /* nothing drawn: the game as always */
+  PLAN(none, drawn, -1, SV_OTHER_AUTO, 0, SV_PICTURE_GAME, 1, SV_PARTS_BESIDE);
+  PLAN(none, drawn, 0, SV_OTHER_AUTO, 0, SV_PICTURE_GAME, 1, SV_PARTS_WHOLE);
+  PLAN(none, drawn, 1, SV_OTHER_AUTO, 0, 1, SV_PICTURE_GAME, SV_PARTS_WHOLE);
+  PLAN(none, drawn, 1, SV_OTHER_BESIDE, 0, 1, SV_PICTURE_GAME, SV_PARTS_BESIDE);
+  PLAN(none, drawn, 1, SV_OTHER_OFF, 0, 1, SV_PICTURE_NONE, SV_PARTS_WHOLE);
+  PLAN(none, drawn, -1, SV_OTHER_SMALL, 0, SV_PICTURE_GAME, 1, SV_PARTS_WHOLE);
+  PLAN(drawn, drawn, 1, SV_OTHER_AUTO, 0, 1, 0, SV_PARTS_WHOLE);
+  PLAN(secret, secret, 0, SV_OTHER_AUTO, 0, 0, SV_PICTURE_NONE, SV_PARTS_WHOLE);   /* a secret one only at its player's computer ... */
+  PLAN(secret, secret, 1, SV_OTHER_BESIDE, 0, 1, SV_PICTURE_NONE, SV_PARTS_WHOLE);
+  PLAN(secret, secret, -1, SV_OTHER_BESIDE, 0, SV_PICTURE_GAME, SV_PICTURE_NONE, SV_PARTS_WHOLE);   /* ... and never where both look */
+  PLAN(secret, drawn, 1, SV_OTHER_AUTO, 0, 1, SV_PICTURE_NONE, SV_PARTS_WHOLE);
+  PLAN(none, drawn, -1, SV_OTHER_AUTO, 1, SV_PICTURE_GAME, 1, SV_PARTS_STACKED);   /* widescreen pictures fill the two halves better one above the other ... */
+  PLAN(none, drawn, -1, SV_OTHER_BESIDE, 1, SV_PICTURE_GAME, 1, SV_PARTS_BESIDE);
+  PLAN(none, drawn, 0, SV_OTHER_AUTO, 1, SV_PICTURE_GAME, 1, SV_PARTS_WHOLE);      /* ... and online each has a window */
+  PLAN(none, drawn, 1, SV_OTHER_STACKED, 0, 1, SV_PICTURE_GAME, SV_PARTS_STACKED);
+  PLAN(secret, secret, -1, SV_OTHER_STACKED, 1, SV_PICTURE_GAME, SV_PICTURE_NONE, SV_PARTS_WHOLE);
+  PLAN(none, drawn, -1, SV_OTHER_AUTO, 0, SV_PICTURE_GAME, 1, SV_PARTS_BESIDE);
+  CHECK(sv_players_next(r, SV_OTHER_AUTO, 1) == SV_PARTS_STACKED && sv_players_next(r, SV_OTHER_AUTO, 0) == SV_PARTS_BESIDE && sv_players_next(r, SV_OTHER_BESIDE, 1) == SV_PARTS_BESIDE);
 #undef PLAN
 }
 

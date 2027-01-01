@@ -116,10 +116,10 @@ static void build_hardware(SvHost *h, SvPage *p) {
 }
 /* ADR 0420: a mod that draws a picture for each player. */
 static void build_players_row(SvHost *h, SvPage *p) {
-  static const char *const where[] = {"Automatic", "Small picture", "Side by side", "Hidden"};
+  static const char *const where[] = {"Automatic", "Small picture", "Side by side", "Hidden", "One above the other"};
   if (!h->players_offered) return;
   add_choice(p, I_OTHER_PLAYER, "Other Player", h->settings.video.other_player, SV_OTHER_COUNT, where,
-             h->online ? "Where the other player's picture goes. Automatic: small, in the corner of yours." : "Where player 2's picture goes. Automatic: side by side here, small in the corner online.");
+             h->online ? "Where the other player's picture goes. Automatic: small, in the corner of yours." : "Where player 2's picture goes. Automatic: one above the other in widescreen, else side by side.");
 }
 /* ADR 0421: how much is said about the connection. */
 static void build_net_row(SvHost *h, SvPage *p) {

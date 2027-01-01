@@ -1,7 +1,7 @@
 /* segarecomp_mod_players.h -- a picture for each player (ADR 0420). Capability `render.players`, ABI 2 minor 10; the same for every platform whose feature table has `players`.
  *
  * Two people play on one screen, or each on their own computer. A mod describes, in its `render` callback, the picture of a player who should see something else than the game's own picture; the host puts each one where
- * that player looks: online the player's own is the whole window and the other's is a small one in the corner, on a shared screen the two stand side by side, and the player can choose otherwise.
+ * that player looks: online the player's own is the whole window and the other's is a small one in the corner, on a shared screen the two share it, one above the other or side by side, and the player can choose otherwise.
  *
  * The mod is never told at which computer it runs. Online both computers run the same game with the same mod, and everything that follows from the game must follow alike on both. */
 #ifndef SEGARECOMP_MOD_PLAYERS_H
@@ -27,8 +27,9 @@ typedef struct SegaModPlayersApi {
    * the game's own picture. The last call for a player wins, for the whole picture and for the small one (`flags` SMALL, which goes with no other flag). SEGA_MOD_OK; a wrong player, a size of 0 or above the maximum, an odd width above 320, NULL or unknown flags are a range fault, another phase is a phase
    * fault.
    *
-   * Widescreen: draw 320 + 2 * margin columns, the margin being the one the console's frame view reports for this frame (Genesis: `SegaGenesisFrameView::side`, 0 when nothing is shown beside the picture). They fill the
-   * window of a player who sees this picture alone; the small picture in the corner (without one of its own) and the two side by side show the middle 320 columns. A width that does not fit the player's widescreen setting shows them too. */
+   * Widescreen: draw 320 + 2 * margin columns, the margin being the one the console's frame view reports for this frame (Genesis: `SegaGenesisFrameView::side`, 0 when nothing is shown beside the picture). They fill
+   * the player's part of the window: all of it, or one half where two share it. The margin is the one that this part needs, and 0 where it is no wider than the console's picture. The small picture in the corner (without one of
+   * its own) shows the middle 320 columns, and so does a width that does not fit the player's widescreen setting. */
   int (*view)(uint32_t player, uint32_t width, uint32_t height, const uint8_t *rgba, uint32_t flags);
 } SegaModPlayersApi;
 

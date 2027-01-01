@@ -69,7 +69,11 @@ A correction reaches back up to 8 frames. With the usual delay of 2, a connectio
 
 ## Two pictures
 
-With a mod that draws one for each player, everyone online sees their own, and the other's small in the corner. On one screen the two stand side by side. **Video & Display → Other Player** (`video.other_player`):
-`0` automatic, `1` small picture, `2` side by side, `3` hidden.
+With a mod that draws one for each player, everyone online sees their own, and the other's small in the corner. On one screen the two share the window:
+
+- **One above the other** with widescreen on, so that both are widescreen pictures. In a window of 16:9 each half is as wide as 32:9.
+- **Side by side** in the 4:3 picture, and in a window so wide (8:3 and more) that each half is still a widescreen picture.
+
+**Video & Display → Other Player** (`video.other_player`): `0` automatic, `1` small picture, `2` side by side, `3` hidden, `4` one above the other. A picture is never wider than the mod allows.
 
 For authors: [multiplayer mods](multiplayer-mods.md).
