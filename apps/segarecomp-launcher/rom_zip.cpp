@@ -61,7 +61,7 @@ std::string lower_ext(const std::string &name) {
   return ext;
 }
 
-bool rom_extension(const std::string &ext) { return ext == "md" || ext == "bin" || ext == "gen" || ext == "smd" || ext == "sms"; }
+bool rom_extension(const std::string &ext) { return ext == "md" || ext == "bin" || ext == "gen" || ext == "smd" || ext == "sms" || ext == "32x"; }
 
 struct Entry { std::string name; std::uint32_t flags, method, crc, csize, usize, local; };
 
@@ -112,7 +112,7 @@ ZipRom extract_zip_rom(const fs::path &zip, const fs::path &roms_dir) {
     const bool resource_fork = e.name.rfind("__MACOSX/", 0) == 0 || e.name.find("/._") != std::string::npos || e.name.rfind("._", 0) == 0;
     if (!directory && !resource_fork && rom_extension(lower_ext(e.name))) roms.push_back(e);
   }
-  if (roms.empty()) { out.error = "the archive contains no Genesis / Mega Drive (.md .bin .gen .smd) or Master System (.sms) ROM"; return out; }
+  if (roms.empty()) { out.error = "the archive contains no Genesis / Mega Drive (.md .bin .gen .smd), Master System (.sms) or 32X (.32x) ROM"; return out; }
   if (roms.size() > 1) { out.error = "the archive contains " + std::to_string(roms.size()) + " ROMs; extract the one you want and add it directly"; return out; }
   const Entry &e = roms.front();
   out.inner_name = e.name;

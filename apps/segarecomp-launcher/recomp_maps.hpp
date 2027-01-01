@@ -9,7 +9,7 @@
 // (the official list as last read, which says whether a game has a newer map).
 // Looked for, in order: installed; a `*.map.json` beside the game file; the official catalog.
 //
-// One row per platform in recomp_maps.cpp is all a console needs here: Genesis (optional, for Optimized), Saturn (every build needs one) and Sega CD (optional, for File-first).
+// One row per platform in recomp_maps.cpp is all a console needs here: Genesis (optional, for Optimized), Saturn and 32X (every build needs one) and Sega CD (optional, for File-first).
 
 #include "catalog_client.hpp"
 #include "launcher_core.hpp"

@@ -34,6 +34,7 @@ std::vector<const LibraryEntry *> App::visible_entries() const {
     if (platform_filter_ == 2 && e.platform_id != "master-system") continue;
     if (platform_filter_ == 3 && e.platform_id != "sega-cd") continue;
     if (platform_filter_ == 4 && e.platform_id != "saturn") continue;
+    if (platform_filter_ == 5 && e.platform_id != "32x") continue;
     const StatusInfo &info = status_of(e.id());
     if (status_filter_ == 1 && info.status != GameStatus::ready) continue;
     if (status_filter_ == 2 && info.status == GameStatus::ready) continue;
@@ -941,7 +942,7 @@ void App::draw_library(float w, float h) {
     int sort = 0;
     for (int i = 0; i < 5; ++i) if (settings_.sort == sort_ids[i]) sort = i;
     const float dw = narrow ? std::max(ctx_.u(104.0F), (w - ctx_.u(16.0F)) / 3.0F) : ctx_.u(160.0F);
-    if (dropdown(ctx_, "pf", {"All consoles", "Genesis", "Master System", "Sega CD", "Saturn"}, &platform, dw, narrow ? nullptr : ctx_.icon("controller"))) platform_filter_ = platform;
+    if (dropdown(ctx_, "pf", {"All consoles", "Genesis", "Master System", "Sega CD", "Saturn", "32X"}, &platform, dw, narrow ? nullptr : ctx_.icon("controller"))) platform_filter_ = platform;
     ImGui::SameLine(0.0F, ctx_.u(8.0F));
     if (dropdown(ctx_, "sf", {"Any state", "Ready", "Not installed", "Failed", "Game file missing"}, &status, dw)) status_filter_ = status;
     ImGui::SameLine(0.0F, ctx_.u(8.0F));

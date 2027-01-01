@@ -3112,6 +3112,10 @@ add_test(NAME saturn_native_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/saturn_native_test.py $<TARGET_FILE:sh2_fixture> ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER} $<TARGET_FILE:saturn-aot> $<TARGET_FILE:saturn-sound-aot> $<TARGET_FILE:segarecomp>)
 set_property(TEST saturn_native_test APPEND PROPERTY LABELS full fast)
 
+add_test(NAME s32x_build_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/s32x_build_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER})
+set_property(TEST s32x_build_test APPEND PROPERTY LABELS full fast)
+set_property(TEST s32x_build_test PROPERTY TIMEOUT 900)
+
 # CI sharding (see ci_shards.cmake, which also registers its guard test): must come after the LAST add_test and label assignment so
 # every tier test is partitioned.
 include(${CMAKE_CURRENT_SOURCE_DIR}/ci_shards.cmake)
