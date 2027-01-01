@@ -26,7 +26,7 @@ namespace segarecomp {
 inline constexpr std::uint32_t kIso9660BlockBytes = 2048U;
 inline constexpr std::uint32_t kIso9660FirstDescriptor = 16U;
 inline constexpr std::uint32_t kIso9660MaxDescriptors = 16U;
-inline constexpr std::uint32_t kIso9660MaxDirectoryBytes = 64U * 1024U;
+inline constexpr std::uint32_t kIso9660MaxDirectoryBytes = 256U * 1024U;
 inline constexpr std::uint32_t kIso9660MaxDepth = 8U;
 
 enum class Iso9660Error : std::uint8_t {

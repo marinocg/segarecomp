@@ -108,11 +108,15 @@ sh2_stop sat_array(sat_chip *c, uint32_t a, unsigned w, int write, uint32_t *v) 
       cache->lru[set] = 0;
     } else
       *v = *tag | ((unsigned)cache->lru[set] << 4);
-  } else if (a >> 29 == 4 && !write) {
-    // Area 100 is reserved. A read there reaches the data array like area 110
+  } else if (a >> 29 == 4) {
+    // Area 100 is reserved. An access there reaches the data array like area 110
     // (Mednafen reference, not hardware-qualified). A title indexes a table with
-    // the divider's saturated quotient of a zero vector and discards the value.
-    *v = sat_read_be(cache->bytes + (a & 4095), w);
+    // the divider's saturated quotient of a zero vector and discards the value;
+    // another clears a flag of a table with a left-over pointer as its index.
+    if (write)
+      sat_write_be(cache->bytes + (a & 4095), w, *v);
+    else
+      *v = sat_read_be(cache->bytes + (a & 4095), w);
   } else if (a - 0xc0000000u < 4096) {
     uint8_t *p = cache->bytes + (a & 4095);
     if (write)

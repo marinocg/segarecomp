@@ -74,4 +74,4 @@ targets of all computed jumps, and prove the result: run every part of the game 
 The Saturn maps ([recompilation-map.md](recompilation-map.md), ADR 0384) use the same document envelope, catalog layout (`maps/<platform>/index.json` and
 `maps/<platform>/<map sha256>.json`), reader (`libs/media/src/recomp_map_reader.hpp`), launcher store and lookup (`launcher::maps`), and checker in the patches
 repository (`scripts/recomp_maps.py`). What is Saturn's own is the platform part of the schema (`stages`, `derived`, `sound`, `dsp`, `machine`) and the firmware in
-the identity. A Saturn game cannot be built without its map, so its map has no switch. The newest official map of any game is looked for before every build, and with the daily look for new mods (ADR 0413).
+the identity. A Saturn game is built with its map when there is one, so its map has no switch; without one see [Without a map](recompilation-map.md#without-a-map). The newest official map of any game is looked for before every build, and with the daily look for new mods (ADR 0413).

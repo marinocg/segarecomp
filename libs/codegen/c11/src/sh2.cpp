@@ -556,7 +556,8 @@ class BlockWriter {
     return static_cast<uint16_t>(image.bytes[at] << 8 | image.bytes[at + 1]);
   }
   bool admitted(uint32_t at) const {
-    return std::binary_search(image.offsets.begin(), image.offsets.end(), at) &&
+    const auto &from = image.block_offsets();
+    return std::binary_search(from.begin(), from.end(), at) &&
            std::none_of(image.variants.begin(), image.variants.end(),
                         [&](const auto &v) { return v.first == at; });
   }
@@ -824,7 +825,7 @@ void emit_blocks(std::ostream &out, std::span<const DynamicImage> dynamic, Block
   for (const auto &image : dynamic) {
     auto &starts = all.at.emplace_back();
     uint32_t covered = 0;
-    for (auto head : image.offsets) {
+    for (auto head : image.block_offsets()) {
       if (head < covered)
         continue;
       const auto plan = BlockWriter(image, head, nullptr).write();
@@ -894,7 +895,7 @@ void emit_blocks(std::ostream &out, std::span<const DynamicImage> dynamic, Block
       if (fresh) {
         auto declaration =
             "int sh2_b" + std::to_string(it->second) + "(sh2_state *s,sh2_span *b,unsigned entry)";
-        ShardUnitScope scope(out, "sh2", (uint64_t{2} << 40) + it->second, declaration);
+        ShardUnitScope scope(out, "sh2", (uint64_t{2} << 40) + it->second, declaration, false);
         out << "static " << declaration << "{\n" << it->first << "}\n";
       }
       starts.resize(std::max<size_t>(starts.size(), covered / 2));
@@ -961,11 +962,15 @@ Emission emit(std::ostream &out, const ExecutableImageSet &images,
   if (wide)
     out << "extern int32_t sh2_side;\n";
   shard_end_header(out);
+  // Only the main unit refers to the others. Naming them there, not in the header every unit
+  // includes, leaves the units a new module does not touch as they were.
+  std::vector<std::string> pieces;
   for (const auto &[id, pages] : modules) {
     for (const auto &[page, rows] : pages) {
       auto declaration =
           "sh2_stop sh2_i" + std::to_string(id) + "_p" + std::to_string(page) + "(sh2_state *s)";
-      ShardUnitScope scope(out, "sh2", page << 8, declaration);
+      ShardUnitScope scope(out, "sh2", page << 8, declaration, false);
+      pieces.push_back(declaration);
       out << "static " << declaration << " {switch(s->pc){\n";
       for (const auto &i : rows)
         lower(out, i, images.images[id - 1].verification == ImageVerification::byte_identity);
@@ -1002,10 +1007,14 @@ Emission emit(std::ostream &out, const ExecutableImageSet &images,
     if (!body)
       return {error.empty() ? "shared body failure" : error};
     auto declaration = "sh2_stop sh2_w" + std::to_string(word) + "(sh2_state *s)";
-    ShardUnitScope scope(out, "sh2", (uint64_t{1} << 40) + word, declaration);
+    ShardUnitScope scope(out, "sh2", (uint64_t{1} << 40) + word, declaration, false);
+    pieces.push_back(declaration);
     out << "static " << declaration << "{const uint32_t pc0=s->pc;(void)pc0;{\n" << *body << "}\n";
   }
   result.shared_bodies = words.size();
+  if (sharding_active(out))
+    for (const auto &piece : pieces)
+      out << piece << ";\n";
   // One body table for every image: a dynamic image holds only the instruction
   // word at each admitted offset, and one bit an offset that says it is one.
   if (!dynamic.empty()) {
@@ -1060,6 +1069,9 @@ Emission emit(std::ostream &out, const ExecutableImageSet &images,
   Blocks blocks;
   emit_blocks(out, dynamic, blocks);
   result.blocks = blocks.known.size();
+  if (sharding_active(out))
+    for (size_t k = 0; k < blocks.known.size(); ++k)
+      out << "int sh2_b" << k << "(sh2_state *s,sh2_span *b,unsigned entry);\n";
   out << "static const sh2_block sh2_blocks[]={0,\n";
   for (size_t k = 0; k < blocks.known.size(); ++k)
     out << "sh2_b" << k << ",\n";

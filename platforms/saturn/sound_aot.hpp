@@ -1,5 +1,6 @@
 #pragma once
 // Generates the C program of the sound processor from sound RAM images.
+#include "found_file.hpp"
 #include "map_files.hpp"
 #include "segarecomp/codegen/c11/m68k.hpp"
 #include "segarecomp/cpu/m68k/control_successors.hpp"
@@ -9,6 +10,7 @@
 #include <charconv>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <set>
 #include <sstream>
 #include <string_view>
@@ -69,7 +71,33 @@ struct SoundImage {
   std::vector<uint32_t> targets;
   // Operand words the program rewrites in its own code (ADR 0387).
   std::vector<recomp_map::OperandVariant> variants;
+  // When not 0, every instruction below it is compiled, whatever leads there, and any of them may
+  // have been replaced with no operation (ADR 0424): a driver nobody has read.
+  unsigned everything = 0;
 };
+
+// The step a driver keeps in its own code: MOVE.W #step,Dn / ADDI.W / ANDI.W / MOVE.W Dn,step. Its
+// values repeat, so all of them can be compiled.
+inline void own_steps(SoundImage &image) {
+  const auto word = [&](unsigned at) { return unsigned(image.data[at] << 8 | image.data[at + 1]); };
+  for (unsigned at = 0; at + 18 <= image.everything && image.variants.size() < 16; at += 2) {
+    const unsigned n = word(at) >> 9 & 7;
+    if (word(at) != (0x303c | n << 9) || word(at + 4) != (0x0640 | n) ||
+        word(at + 8) != (0x0240 | n) || word(at + 12) != (0x33c0 | n) || word(at + 14) ||
+        word(at + 16) != at + 2)
+      continue;
+    std::vector<uint32_t> values;
+    unsigned value = word(at + 2);
+    for (int k = 0; k < 256; ++k) {
+      value = (value + word(at + 6)) & word(at + 10);
+      if (std::find(values.begin(), values.end(), value) != values.end())
+        break;
+      values.push_back(value);
+    }
+    std::sort(values.begin(), values.end());
+    image.variants.push_back({at + 2, std::move(values)});
+  }
+}
 
 inline bool reset_entry(SoundImage &image) {
   image.entry = 0;
@@ -104,19 +132,73 @@ inline bool load(int first, int last, char **argv, SoundImage &image) {
   return std::adjacent_find(image.targets.begin(), image.targets.end()) == image.targets.end();
 }
 
+inline constexpr const char *kSoundStart = R"(#include "sound.h"
+#include "segarecomp/cpu/m68k/timing_core.h"
+#include <string.h>
+)";
+// Of a driver compiled whole. The units may stand in one file.
+inline constexpr const char *kSoundHead = R"(#include "sound.h"
+#include "segarecomp/cpu/m68k/timing_core.h"
+#include <string.h>
+#ifndef SAT_AUDIO_WHOLE
+#define SAT_AUDIO_WHOLE
+static inline const void *sat_audio_even(uint32_t a){return a<524288u&&!(a&1u)?"":NULL;}
+static inline int sat_audio_nop(const sat_machine *m,uint32_t a){return m->sound_ram[a]==0x4e&&m->sound_ram[a+1]==0x71;}
+#endif
+)";
+
+// Every offset from which straight flow reaches a transfer without meeting a word that is no
+// MC68000 instruction. A word of zeros is one, but nobody's: it is data.
+inline std::set<unsigned> plausible(const SoundImage &image) {
+  std::set<unsigned> out;
+  for (unsigned pc = image.everything & ~1u; pc > 8;) {
+    pc -= 2;
+    if (!image.data[pc] && !image.data[pc + 1])
+      continue;
+    auto decoded = decode_m68k_instruction(
+        image.data, {CpuVariant::mc68000, {TargetAddressSpace::m68k_program, pc}, {pc}},
+        M68kDecodeProfile::general_startup);
+    const auto *i = std::get_if<M68kDecodedInstruction>(&decoded);
+    if (!i)
+      continue;
+    const auto edges = m68k_control_successors(lift_m68k_instruction(*i));
+    if (edges.always_raises_exception)
+      continue;
+    const unsigned next = pc + i->provenance.length.value;
+    const bool goes_on = edges.stacked == M68kStackedContinuationKind::call_continuation ||
+                         std::any_of(edges.successors.begin(), edges.successors.end(),
+                                     [&](const auto &edge) { return edge.target == next; });
+    if (!goes_on || out.count(next))
+      out.insert(pc);
+  }
+  return out;
+}
+
 // Emits one switch over the image's reachable instructions. A multi-image
 // program marks an unmatched or uncompiled PC through *other instead of
 // stopping, so the dispatcher can offer the PC to the next image. Every case
 // compares its instruction bytes before any side effect.
-inline bool emit(const SoundImage &image, bool multi, std::ostringstream &output) {
+inline bool emit(const SoundImage &image, bool multi, std::ostringstream &output,
+                 std::ostream &before, size_t number, std::vector<std::string> &units) {
   auto data = image.data; // a variant is decoded in place, then restored
   const auto &targets = image.targets;
   const unsigned entry = image.entry;
-  const char *mismatch = multi ? "{ *other=1; return SH2_CHANGED; }" : "return SH2_CHANGED;";
+  const bool all = image.everything != 0;
+  const char *mismatch =
+      all ? (multi ? "{ if(sat_audio_nop(m,pc)){ *cycles=4; s->pc=pc+2; return SH2_OK; } *other=1; "
+                     "return SH2_CHANGED; }"
+                   : "{ if(sat_audio_nop(m,pc)){ *cycles=4; s->pc=pc+2; return SH2_OK; } return "
+                     "SH2_CHANGED; }")
+      : multi ? "{ *other=1; return SH2_CHANGED; }"
+              : "return SH2_CHANGED;";
   SoundEmitter emitter;
   std::set<unsigned> seen, pending{entry};
   pending.insert(targets.begin(), targets.end());
-  output << R"(  sat_audio *s=&m->audio;
+  if (all)
+    pending.merge(plausible(image));
+  std::map<unsigned, std::string> pages; // of an image compiled whole: one function would take a
+                                         // compiler minutes
+  const char *prologue = R"(  sat_audio *s=&m->audio;
   uint32_t *a=s->a, *d=s->d;
   uint8_t m68k_dbcc_took_branch=0,m68k_scc_true=0;
   uint16_t m68k_timing_mul_source=0,m68k_timing_div_divisor=0;
@@ -126,13 +208,16 @@ inline bool emit(const SoundImage &image, bool multi, std::ostringstream &output
   uint32_t pc=s->pc;
   switch (pc) {
 )";
+  if (!all)
+    output << prologue;
   while (!pending.empty()) {
     unsigned pc = *pending.begin();
     pending.erase(pending.begin());
-    if (pc >= data.size() || (pc & 1) || !seen.insert(pc).second)
+    if (pc >= (all ? image.everything : data.size()) || (pc & 1) || !seen.insert(pc).second)
       continue;
     unsigned length = 0;
-    std::ostringstream forms;
+    std::ostringstream forms, one;
+    std::ostringstream &to = all ? one : output;
     // One compiled form of the instruction at `pc` as `data` now holds it.
     auto form = [&](bool alone) {
       auto decoded = decode_m68k_instruction(
@@ -155,7 +240,10 @@ inline bool emit(const SoundImage &image, bool multi, std::ostringstream &output
       c.program_counter = "pc";
       c.ram_array = "m->sound_ram";
       c.linear_memory_end = static_cast<uint32_t>(data.size());
-      c.indirect_candidate_targets = targets;
+      if (all)
+        c.compiled_entry_lookup_symbol = "sat_audio_even";
+      else
+        c.indirect_candidate_targets = targets;
       c.runtime_emitter = &emitter;
       c.runtime_routing = true;
       c.runtime_object = "m";
@@ -204,7 +292,8 @@ inline bool emit(const SoundImage &image, bool multi, std::ostringstream &output
       if (v.address >= pc + 2 && v.address < pc + length)
         rewritten = &v;
     if (!rewritten) {
-      output << "case " << pc << ": { if(" << forms.str();
+      to << "case " << pc << ": { if(" << forms.str();
+      pages[pc >> 9] += one.str();
       continue;
     }
     forms.str("");
@@ -218,29 +307,57 @@ inline bool emit(const SoundImage &image, bool multi, std::ostringstream &output
     }
     data[rewritten->address] = high;
     data[rewritten->address + 1] = low;
-    output << "case " << pc << ": {\n" << forms.str() << mismatch << " }\n";
+    to << "case " << pc << ": {\n" << forms.str() << mismatch << " }\n";
+    pages[pc >> 9] += one.str();
+  }
+  if (all) {
+    const std::string name = "sat_audio_page" + std::to_string(number) + "_";
+    for (const auto &[page, text] : pages) {
+      const std::string head = "sh2_stop " + name + std::to_string(page) +
+                               "(sat_machine *m, unsigned *cycles, int *other)";
+      before << head << ";\n";
+      if (units.empty() || units.back().size() > (size_t{1} << 20))
+        units.push_back(kSoundHead);
+      units.back() += head + ";\n" + head + " {\n  (void)other;\n" + prologue + text +
+                      "default: break; }\n"
+                      // A driver blanks out whole instructions: inside one, too.
+                      "if(sat_audio_nop(m,pc)){ *cycles=4; s->pc=pc+2; return SH2_OK; }\n" +
+                      (multi ? "*other=2; " : "") + "return SH2_MISSING; }\n";
+    }
+    output << "  const uint32_t pc=m->audio.pc;\n"
+           << (multi ? "" : "  int unused = 0, *other = &unused;\n") << "  switch (pc>>9) {\n";
+    for (const auto &[page, text] : pages)
+      output << "case " << page << ": return " << name << page << "(m,cycles,other);\n";
+    output << "default: break; }\n"
+           << (multi ? "  *other=2;\n" : "") << "  return SH2_MISSING;\n}\n";
+    return true;
   }
   output << (multi ? "default: *other=2; return SH2_MISSING; } }\n"
                    : "default: return SH2_MISSING; } }\n");
   return true;
 }
 
-inline bool program(const std::vector<SoundImage> &images, std::ostream &out) {
+// The pages of an image compiled whole go to `units`, each a C file of its own; without it they
+// precede the rest.
+inline bool program(const std::vector<SoundImage> &images, std::ostream &out,
+                    std::vector<std::string> *apart = nullptr) {
   std::ostringstream output;
-  output << R"(#include "sound.h"
-#include "segarecomp/cpu/m68k/timing_core.h"
-#include <string.h>
-)";
+  std::vector<std::string> units;
+  output << kSoundStart;
   if (images.size() == 1) {
-    output << "sh2_stop sat_audio_step(sat_machine *m, unsigned *cycles) {\n";
-    if (!emit(images[0], false, output))
+    std::ostringstream body, before;
+    body << "sh2_stop sat_audio_step(sat_machine *m, unsigned *cycles) {\n";
+    if (!emit(images[0], false, body, before, 0, units))
       return false;
+    output << before.str() << body.str();
   } else {
     for (size_t k = 0; k < images.size(); ++k) {
-      output << "static sh2_stop sat_audio_image" << k
-             << "(sat_machine *m, unsigned *cycles, int *other) {\n";
-      if (!emit(images[k], true, output))
+      std::ostringstream body, before;
+      body << "static sh2_stop sat_audio_image" << k
+           << "(sat_machine *m, unsigned *cycles, int *other) {\n";
+      if (!emit(images[k], true, body, before, k, units))
         return false;
+      output << before.str() << body.str();
     }
     output << "sh2_stop sat_audio_step(sat_machine *m, unsigned *cycles) {\n"
               "  int changed = 0;\n";
@@ -249,12 +366,19 @@ inline bool program(const std::vector<SoundImage> &images, std::ostream &out) {
              << "(m, cycles, &other); if (!other) return r; changed |= other == 1; }\n";
     output << "  return changed ? SH2_CHANGED : SH2_MISSING;\n}\n";
   }
+  if (apart)
+    *apart = std::move(units);
+  else
+    for (const auto &unit : units)
+      out << unit;
   out << output.str();
   return out.good();
 }
 
 // The programs a recompilation map names by source (ADR 0387).
-inline bool mapped_program(LoadedMap &loaded, std::ostream &out, std::ostream &error) {
+inline bool mapped_program(LoadedMap &loaded, std::ostream &out, std::ostream &error,
+                           bool everything = false, std::vector<std::string> *apart = nullptr,
+                           std::span<const FoundSound> found = {}) {
   std::vector<SoundImage> images;
   for (size_t k = 0; k < loaded.map.sound.size(); ++k) {
     SoundImage image;
@@ -267,8 +391,23 @@ inline bool mapped_program(LoadedMap &loaded, std::ostream &out, std::ostream &e
                                    : " has no usable reset vector\n");
       return false;
     }
+    if (everything && image.targets.empty()) { // nobody has read this one
+      const auto &last = loaded.map.sound[k].segments.back();
+      // A driver is small; what follows one in its file is data.
+      image.everything = std::min(last.address + last.length, 0x10000u);
+      own_steps(image);
+    }
     images.push_back(std::move(image));
   }
-  return !images.empty() && program(images, out);
+  for (const auto &driver : found) {
+    SoundImage image;
+    image.data = driver.bytes;
+    if (!reset_entry(image))
+      continue;
+    image.everything = std::min((driver.reach + 0x1000u) & ~0xfffu, 0x40000u);
+    own_steps(image);
+    images.push_back(std::move(image));
+  }
+  return !images.empty() && program(images, out, apart);
 }
 } // namespace segarecomp::saturn::sound

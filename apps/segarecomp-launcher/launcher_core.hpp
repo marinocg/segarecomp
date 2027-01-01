@@ -120,6 +120,9 @@ struct RomView {
   // `firmware_sha256` is what the map requires; `firmware` is empty until the player has chosen that image. `path` is the disc, `sha256` the digest of its data track.
   std::filesystem::path firmware;
   std::string firmware_sha256;
+  bool automatic_map = false;   // ADR 0424: no map is installed, but the build can make one from the disc for this BIOS image; `aot_policy` is then the build mode
+  std::filesystem::path found_folder; // ... and where the game leaves programs it unpacked and the build did not know
+  std::size_t found_programs = 0;     // how many are there
   bool compat_known = false;          // ROM-hash-bound analysis metadata ships with this release
   std::string error;                  // non-empty: unreadable/too large
 };

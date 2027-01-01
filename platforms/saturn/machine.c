@@ -18,12 +18,15 @@ uint8_t *sat_ram(sat_machine *m, uint32_t address, unsigned width) {
   // Work RAM-H repeats every megabyte through the rest of 0x06000000..0x07ffffff.
   if (address - SAT_HIGH < SAT_HIGH_WINDOW)
     return m->high + ((address - SAT_HIGH) & (SAT_SIZE - 1));
+  if (m->expansion && address - SAT_EXPANSION < SAT_EXPANSION_SIZE)
+    return m->expansion + (address - SAT_EXPANSION);
   return NULL;
 }
 
 // The address on the external bus: 27 bits, whether the CPU's area is cached or not. Titles compute
 // table addresses with junk in the two bits above.
-static uint32_t physical(uint32_t a) { return a < 0x40000000u ? a & 0x07ffffffu : a; }
+uint32_t sat_physical(uint32_t a) { return a < 0x40000000u ? a & 0x07ffffffu : a; }
+static uint32_t physical(uint32_t a) { return sat_physical(a); }
 
 const uint8_t *sat_source(sat_machine *m, uint32_t a, unsigned w) {
   if ((w != 1 && w != 2 && w != 4) || (a & (w - 1)))
@@ -324,7 +327,7 @@ sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_
     if (status != SH2_OK)
       return status;
   } else if (address == 0x04ffffff && width == 1 && !write) {
-    *value = 255; // CS1 identification port, no expansion installed.
+    *value = m->expansion ? 0x5c : 255; // CS1 identification port: 4 MiB, or nothing installed.
   } else if (address - SAT_BACKUP < 2 * SAT_BACKUP_SIZE) {
     // The memory answers on the odd bytes, the even ones float.
     uint32_t whole = 0;
@@ -442,10 +445,8 @@ sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_
 }
 
 static int dynamic_code(const sat_machine *m, uint32_t image) {
-  for (unsigned i = 0; i < m->dynamic_count; ++i)
-    if (m->dynamic[i].image == image)
-      return 1;
-  return 0;
+  // The producer numbers them in one run.
+  return m->dynamic_count && image - m->dynamic[0].image < m->dynamic_count;
 }
 
 static int firmware_code(const sat_chip *c, uint32_t image) {
@@ -459,9 +460,11 @@ static int firmware_code(const sat_chip *c, uint32_t image) {
 // (ADR 0385, after ADR 0223): an anchor of live bytes at the PC, every
 // occurrence in a candidate extended both ways while bytes stay equal, at
 // least SAT_MIN_RUN bytes, the PC on an even source offset. The longest run
-// wins; a tie between two bindings is ambiguous (-1), never decided by order.
+// wins. Equal runs hold the same bytes, so any of them runs the same code: the first
+// that is not among the `tried` ones, which did not compile the PC (ADR 0424).
 int sat_identify(const sat_dynamic *dynamic, unsigned count, const uint8_t *low,
-                 const uint8_t *high, uint32_t pc, uint32_t *image, uint32_t *base) {
+                 const uint8_t *high, uint32_t pc, const uint32_t *tried_image,
+                 const uint32_t *tried_base, unsigned tried, uint32_t *image, uint32_t *base) {
   uint32_t a = physical(pc);
   const uint8_t *ram;
   uint32_t at;
@@ -476,7 +479,6 @@ int sat_identify(const sat_dynamic *dynamic, unsigned count, const uint8_t *low,
   }
   uint32_t anchor = at <= SAT_SIZE - SAT_ANCHOR ? at : SAT_SIZE - SAT_ANCHOR;
   uint32_t best = 0, found = 0, found_base = 0;
-  int tie = 0;
   for (unsigned d = 0; d < count; ++d) {
     const sat_dynamic *x = &dynamic[d];
     unsigned occurrences = 0;
@@ -484,7 +486,7 @@ int sat_identify(const sat_dynamic *dynamic, unsigned count, const uint8_t *low,
       if (x->bytes[p] != ram[anchor] || memcmp(x->bytes + p, ram + anchor, SAT_ANCHOR))
         continue;
       if (++occurrences > SAT_MAX_OCCURRENCES)
-        return -1;
+        break;
       // Source offset of the PC under this occurrence.
       if (at - anchor > x->size - p)
         continue;
@@ -503,24 +505,20 @@ int sat_identify(const sat_dynamic *dynamic, unsigned count, const uint8_t *low,
       uint32_t b = pc - offset;
       if (b & 3u) // literal pools were admitted for a word-aligned base
         continue;
-      if (run > best) {
-        best = run, found = x->image, found_base = b, tie = 0;
-      } else if (run == best && (x->image != found || b != found_base)) {
-        tie = 1;
-      }
+      if (run <= best)
+        continue;
+      unsigned k = 0;
+      while (k < tried && (tried_image[k] != x->image || tried_base[k] != b))
+        ++k;
+      if (k == tried)
+        best = run, found = x->image, found_base = b;
     }
   }
-  if (tie)
-    return -1;
   if (!best)
     return 0;
   *image = found;
   *base = found_base;
   return 1;
-}
-
-static int identify(sat_machine *m, uint32_t pc, uint32_t *image, uint32_t *base) {
-  return sat_identify(m->dynamic, m->dynamic_count, m->low, m->high, pc, image, base);
 }
 
 static void remember(sat_chip *c, uint32_t image, uint32_t base) {
@@ -996,11 +994,13 @@ static void inputs(sat_chip *c, uint64_t time) {
     c->cpu.irq_level = level;
     c->cpu.irq_vector = vector;
   }
-  // Optional board convention. Sample external pins after the slot,
-  // leaving the device request latched. CPU-local events stay strict.
-  if (m->defer_slot_irq && c->cpu.pending) {
+  // Optional board convention. Interrupts are sampled after the slot (SH7604 manual 4.6.1), the
+  // on-chip ones too, leaving the request latched. A break stays strict.
+  if (m->defer_slot_irq && c->cpu.pending && !c->io.breakpoint) {
     c->cpu.irq_level = 0;
     c->cpu.irq_vector = 0;
+    c->internal_irq = 0;
+    return;
   }
   level = sat_priority(c, &vector);
   c->internal_irq = level > c->cpu.irq_level || c->io.breakpoint;
@@ -1157,7 +1157,8 @@ static sh2_stop issue(sat_chip *next, uint64_t when) {
   if ((status == SH2_MISSING || status == SH2_CHANGED) && m->dynamic_count && !attempt.accessed &&
       !attempt.video_retry && !attempt.collision && !original.pending && !taking_irq &&
       !resetting && !nmi && !planned) {
-    uint32_t try_image[SAT_BINDINGS + 3], try_base[SAT_BINDINGS + 3];
+    uint32_t try_image[SAT_BINDINGS + 2 + SAT_CANDIDATES],
+        try_base[SAT_BINDINGS + 2 + SAT_CANDIDATES];
     unsigned tries = 0;
     int from_dynamic = dynamic_code(m, image);
     if (from_dynamic && next->stage_image) {
@@ -1177,18 +1178,15 @@ static sh2_stop issue(sat_chip *next, uint64_t when) {
         try_image[tries] = next->bound[i].image;
         try_base[tries++] = next->bound[i].base;
       }
-    int selected = 0, identified = 0;
+    int selected = 0;
+    unsigned identified = 0;
     for (unsigned k = 0; !selected; ++k) {
       if (k == tries) {
         // Identification scans the candidates: only after every cheap choice failed.
         uint32_t found_image = 0, found_base = 0;
-        if (identified || identify(m, pc, &found_image, &found_base) != 1)
-          break;
-        identified = 1;
-        unsigned j = 0;
-        while (j < tries && (try_image[j] != found_image || try_base[j] != found_base))
-          ++j;
-        if (j < tries)
+        if (identified++ == SAT_CANDIDATES ||
+            !sat_identify(m->dynamic, m->dynamic_count, m->low, m->high, pc, try_image, try_base,
+                          tries, &found_image, &found_base))
           break;
         try_image[tries] = found_image;
         try_base[tries++] = found_base;
@@ -1487,6 +1485,8 @@ static inline uint8_t *plain(sat_machine *m, uint32_t address, unsigned width, i
     return m->high + ((a - SAT_HIGH) & (SAT_SIZE - 1));
   if (a - SAT_LOW < SAT_SIZE)
     return m->low + (a - SAT_LOW);
+  if (m->expansion && a - SAT_EXPANSION < SAT_EXPANSION_SIZE)
+    return m->expansion + (a - SAT_EXPANSION);
   if (!write && m->rom && a < SAT_ROM_SIZE)
     return (uint8_t *)(uintptr_t)(m->rom + a);
   return NULL;
@@ -1975,7 +1975,7 @@ static sh2_stop stretch(sat_machine *m) {
       int waited = 0;
       if (mover)
         for (unsigned k = 0; k < 2; ++k)
-          waited |= awaited(m, sat_ram(m, mover->io.channel[k].dst & ~3u, 4));
+          waited |= awaited(m, sat_ram(m, sat_physical(mover->io.channel[k].dst & ~3u), 4));
       else
         waited = awaited(m, sat_ram(m, m->dma.dst & ~3u, 4));
       if (waited) { // bring who waits for that word here first

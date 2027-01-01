@@ -172,7 +172,7 @@ int sat_derive(const uint8_t *rom, const sat_dynamic *dynamic, unsigned count, c
     }
     if ((status == SH2_MISSING || status == SH2_CHANGED) && !s.pending && !x->reason) {
       if (s.pc == SENTINEL) {
-        uint32_t off;
+        uint32_t off = 0;
         int b = bank(output, length, &off);
         memcpy(out, x->ram[b] + off, length);
         result = 0;
@@ -186,7 +186,8 @@ int sat_derive(const uint8_t *rom, const sat_dynamic *dynamic, unsigned count, c
         s.image = stage;
         s.dynamic_base = 0;
         found = 1;
-      } else if (sat_identify(dynamic, count, x->ram[0], x->ram[1], s.pc, &image, &base) == 1) {
+      } else if (sat_identify(dynamic, count, x->ram[0], x->ram[1], s.pc, NULL, NULL, 0, &image,
+                              &base)) {
         s.image = image;
         s.dynamic_base = base;
         found = 1;

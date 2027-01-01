@@ -1,4 +1,5 @@
 #pragma once
+#include "found.hpp"
 #include "headless.h"
 #include "map_files.hpp"
 #include "segarecomp/codegen/c11/sh2.hpp"
@@ -396,6 +397,41 @@ inline bool firmware_dynamic(std::span<const uint8_t> b, std::span<const uint32_
   return true;
 }
 
+// Every offset that could be an instruction (ADR 0424): a legal word from which straight flow
+// reaches a transfer without meeting an illegal one. `offsets` holds the found code and gains
+// the rest; data that reads as code costs size, never correctness.
+inline void broaden(std::span<const uint8_t> b, std::vector<uint32_t> &offsets) {
+  std::vector<bool> code(b.size() / 2);
+  for (auto at : offsets)
+    code[at / 2] = true;
+  bool holds = false;
+  std::optional<sh2::Instruction> slot; // the word behind this one
+  for (size_t k = b.size() / 2; k-- > 0;) {
+    const auto at = static_cast<uint32_t>(2 * k);
+    const auto i = sh2::decode(static_cast<uint16_t>(b[at] << 8 | b[at + 1]), at, at);
+    using F = sh2::Flow;
+    // A called routine may read what stands behind the call, so data can follow one.
+    const bool ends = i.flow == F::branch || i.flow == F::jump || i.flow == F::ret ||
+                      i.flow == F::indirect_call || i.effect == sh2::Effect::exception_return;
+    holds = i.effect != sh2::Effect::reject && (ends || holds);
+    if (i.delayed && !(slot && slot->effect != sh2::Effect::reject && slot->slot_legal))
+      holds = false;
+    if (holds)
+      code[k] = true;
+    if (holds && i.delayed)
+      code[k + 1] = true;
+    slot = i;
+  }
+  offsets.clear();
+  for (size_t k = 0; k < code.size(); ++k)
+    if (code[k])
+      offsets.push_back(static_cast<uint32_t>(2 * k));
+}
+
+// What of a position-independent source is compiled: what its roots reach, or also whatever else
+// could be code. A disc's boot program is small enough to be compiled whole in every mode.
+enum class Breadth { roots, boot, everything };
+
 inline bool firmware_entry(uint32_t pc) {
   return pc < 0x40000000u && !(pc & 1u) &&
          ((pc & 0x1fffffffu) - SAT_HIGH < SAT_SIZE || (pc & 0x1fffffffu) - SAT_LOW < SAT_SIZE);
@@ -409,7 +445,9 @@ inline bool firmware_emit(const std::vector<uint8_t> &rom, std::string_view dige
                           std::span<const recomp_map::Code> dynamic_code = {},
                           const recomp_map::Map *map = nullptr,
                           std::span<const recomp_map::ResolvedDerivation> derived = {},
-                          std::span<const std::optional<uint64_t>> dynamic_track = {}) {
+                          std::span<const std::optional<uint64_t>> dynamic_track = {},
+                          Breadth breadth = Breadth::roots,
+                          std::span<const std::vector<uint32_t>> entered = {}) {
   ExecutableImageSet set;
   set.cpu = CpuVariant::sh2;
   set.platform_selector = true;
@@ -423,6 +461,12 @@ inline bool firmware_emit(const std::vector<uint8_t> &rom, std::string_view dige
       return false;
     }
   std::vector<sh2::DynamicImage> dynamic;
+  std::vector<bool> booting; // which code entries are the boot program
+  for (const auto &code : dynamic_code)
+    booting.push_back(map &&
+                      std::any_of(map->sources.begin(), map->sources.end(), [&](const auto &s) {
+                        return s.id == code.source && s.kind == recomp_map::SourceKind::system_area;
+                      }));
   std::vector<std::optional<uint64_t>> in_track;
   for (size_t k = 0; k < dynamic_sources.size(); ++k) {
     if (dynamic_sources[k].empty())
@@ -431,10 +475,24 @@ inline bool firmware_emit(const std::vector<uint8_t> &rom, std::string_view dige
     image.id = static_cast<uint32_t>(set.images.size() + 1 + dynamic.size());
     image.bytes = dynamic_sources[k];
     const auto &declared = dynamic_code[k];
-    if (!firmware_dynamic(image.bytes, declared.roots, declared.variants, image.offsets, why)) {
+    if (!(declared.roots.empty() && k < entered.size() && !entered[k].empty()) &&
+        !firmware_dynamic(image.bytes, declared.roots, declared.variants, image.offsets, why)) {
       if (why)
         *why << "code entry " << k << " refused\n";
       return false;
+    }
+    if (k < entered.size() && !entered[k].empty()) {
+      for (auto at : entered[k]) {
+        const auto more = runs_from(image.bytes, at);
+        image.offsets.insert(image.offsets.end(), more.begin(), more.end());
+      }
+      std::sort(image.offsets.begin(), image.offsets.end());
+      image.offsets.erase(std::unique(image.offsets.begin(), image.offsets.end()),
+                          image.offsets.end());
+    }
+    if (breadth == Breadth::everything || (breadth == Breadth::boot && booting[k])) {
+      image.found = image.offsets;
+      broaden(image.bytes, image.offsets);
     }
     for (const auto &v : declared.variants)
       for (auto value : v.values)
@@ -518,7 +576,7 @@ inline bool firmware_emit(const std::vector<uint8_t> &rom, std::string_view dige
   const auto machine = map ? map->machine : recomp_map::Machine{};
   out << "0};\nconst unsigned sat_profile[]={" << machine.region << "u," << machine.va2_low_mirror
       << "u," << machine.defer_slot_irq << "u," << machine.analog_pad << "u," << machine.side
-      << "u};\n";
+      << "u," << machine.ram_cartridge << "u};\n";
   return out.good();
 }
 
@@ -557,10 +615,23 @@ inline bool firmware(const char *file, std::string_view digest, std::span<char *
 // image and the disc's data track as 2048-byte blocks. Every image is
 // composed from those inputs and checked against the map before admission.
 inline bool firmware_map(const char *map_file, const char *rom_file, const char *track_file,
-                         std::span<char *> derived_files, std::ostream &out, std::ostream &error) {
+                         std::span<char *> derived_files, std::ostream &out, std::ostream &error,
+                         Breadth breadth = Breadth::roots, const FoundCode &found = {}) {
   LoadedMap loaded;
   if (!load_map(map_file, rom_file, track_file, derived_files, loaded, error))
     return false;
+  // Behind everything the map names, so the rest is generated as without them.
+  std::vector<std::vector<uint32_t>> entered(loaded.map.code.size());
+  for (const auto &place : found.entered)
+    for (size_t k = 0; k < entered.size(); ++k)
+      if (loaded.map.code[k].source == place.source)
+        entered[k].push_back(place.offset);
+  for (const auto &module : found.modules) {
+    loaded.map.code.push_back({"found", module.roots, {}, {}});
+    entered.push_back(module.entered);
+    loaded.resolved.code.push_back(module.bytes);
+    loaded.resolved.code_track.push_back(std::nullopt);
+  }
   const auto &map = loaded.map;
   auto &resolved = loaded.resolved;
   const auto &rom = loaded.rom;
@@ -615,7 +686,7 @@ inline bool firmware_map(const char *map_file, const char *rom_file, const char 
     if (!resolved.derived[k].available)
       error << "saturn-aot: derivation " << map.derived[k].id << " pending\n";
   if (!firmware_emit(rom, map.firmware, stages, starts, map.disc, out, &why, resolved.code,
-                     map.code, &map, resolved.derived, resolved.code_track)) {
+                     map.code, &map, resolved.derived, resolved.code_track, breadth, entered)) {
     error << "saturn-aot: a declared image, root or range was not admitted\n" << why.str();
     return false;
   }

@@ -222,6 +222,36 @@ def main():
             kept = [f.relative_to(q.lib / "maps").as_posix() for f in (q.lib / "maps").rglob("*.json")]   # the official list as last read (ADR 0413) is not a map
             expect(not q.builds() and kept == ["saturn/official.json"], f"{name}: something was built or installed: {kept}")
 
+        # ADR 0424: nobody made a map for this disc, but its area fits a BIOS version Segarecomp has a profile of: it asks for that one and builds without a map.
+        q = Profile(tmp, "automatic", exe, fake_cli, fake_game)
+        american = bytearray(disc)
+        american[0x40:0x4a] = b"U         "
+        write_disc(q.dir / "disc", bytes(american))
+        profiles = pathlib.Path(__file__).resolve().parents[2] / "platforms" / "saturn" / "firmware"
+        known = (pathlib.Path(__file__).resolve().parent / "saturn.cpp").read_text().split("profiled[]")[1].split("};")[0]
+        for profile in profiles.glob("*.json"):
+            expect(json.loads(profile.read_text())["identity"]["firmware"] in known, f"the launcher does not know {profile.name}")
+        qlog = q.dir / "build-args.log"
+        env2 = dict(env, FAKE_BUILD_ARGS_LOG=str(qlog))
+        trace = q.run([f"import_files {q.dir / 'disc' / 'game.chd'}", "wait_import", "frames 6", "review_prepare", "frames 10", "map wait", "frames 10", "expect build_count=0",
+                       "expect modal_title=One more file: your Saturn BIOS", f"saturn_firmware {bios}", "frames 4", "expect modal_has=for US and European consoles", "quit"], env2)
+        check("automatic, wrong BIOS", trace, 3)
+        expect(any(t.startswith("saturn=automatic_map") for t in trace), f"no automatic map: {trace!r}")
+        # The authored image stands in for the real one, whose digest no test can have: the library says where it is.
+        real = next(json.loads(f.read_text())["identity"]["firmware"] for f in profiles.glob("*-u.map.json"))
+        (q.lib / "saturn").mkdir(exist_ok=True)
+        (q.lib / "saturn" / "index.json").write_text(json.dumps({"schema": 1, "firmware": [{"sha256": real, "path": str(bios)}]}))
+        made = set()
+        for mode, label in (("compatibility", "Compatibility"), ("optimized", "Optimized")):
+            qlog.unlink(missing_ok=True)
+            trace = q.run(["frames 10", "focus_card 0", "frames 4", "key Return", "frames 8", "expect page=details", "details_tab settings", *([f"mode {mode}"] if mode == "optimized" else []),
+                           "frames 80", f"expect mode={label}", "build", "frames 10", "map wait", "frames 4", "wait_idle", "frames 40", "expect build_outcome=ok", "quit"], env2)
+            check(f"automatic {mode}", trace, 3)
+            built = qlog.read_text().split() if qlog.exists() else []
+            expect("--map" not in built and "--mode" in built and built[built.index("--mode") + 1] == mode, f"automatic {mode}: the build received {built}")
+            made.update(b.name for b in q.builds())
+        expect(len(made) == 2, "the two modes share a program")
+
         # Another console's or a damaged disc image is refused at the door.
         (p.dir / "plain.iso").write_bytes(bytes(4096))
         (p.dir / "broken.chd").write_bytes((p.dir / "disc" / "game.chd").read_bytes()[:3000])

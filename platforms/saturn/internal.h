@@ -21,6 +21,7 @@ sh2_stop sat_ignore(sat_machine *, uint32_t address, int write, uint32_t *value)
 sh2_stop sat_sound(sat_machine *, uint32_t address, unsigned width, int write, uint32_t *value);
 void sat_undo_fetch(const sat_attempt *);
 uint8_t *sat_ram(sat_machine *, uint32_t, unsigned);
+uint32_t sat_physical(uint32_t); // the 27 address lines of the bus
 const uint8_t *sat_source(sat_machine *, uint32_t, unsigned);
 uint32_t sat_read_be(const uint8_t *, unsigned);
 void sat_write_be(uint8_t *, unsigned, uint32_t);

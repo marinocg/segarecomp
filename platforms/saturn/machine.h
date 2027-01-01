@@ -21,6 +21,8 @@ enum {
   SAT_TO_MASTER = 0x21800000,
   SAT_SCU = 0x05fe0000,
   SAT_ABUS = 0x02000000,
+  SAT_EXPANSION = 0x02400000, // the Extended RAM Cartridge
+  SAT_EXPANSION_SIZE = 0x00400000,
   SAT_DMA = 2,
   SAT_DMA_END = 0x4b,
   SAT_CAPTURE = 0x60,
@@ -46,11 +48,18 @@ typedef struct {
   uint32_t image, size;
   const uint8_t *bytes;
 } sat_dynamic;
-enum { SAT_BINDINGS = 16, SAT_ANCHOR = 32, SAT_MIN_RUN = 64, SAT_MAX_OCCURRENCES = 64 };
+enum {
+  SAT_BINDINGS = 16,
+  SAT_ANCHOR = 32,
+  SAT_MIN_RUN = 64,
+  SAT_MAX_OCCURRENCES = 64,
+  SAT_CANDIDATES = 8
+};
 // Which dynamic image Work RAM at `pc` is an exact copy of: 1 and the image and
-// base, 0 for none, -1 when ambiguous.
+// its base, or 0. The `tried` ones are left out.
 int sat_identify(const sat_dynamic *dynamic, unsigned count, const uint8_t *low,
-                 const uint8_t *high, uint32_t pc, uint32_t *image, uint32_t *base);
+                 const uint8_t *high, uint32_t pc, const uint32_t *tried_image,
+                 const uint32_t *tried_base, unsigned tried, uint32_t *image, uint32_t *base);
 
 // One predeclared external transaction on the next generated boundary.
 // The caller supplies bus occupancy, never the SH-2 instruction cost.
@@ -167,6 +176,7 @@ struct sat_machine {
   // first tick at which one of them does.
   uint64_t sound_timer[3], sound_due, sound_sample;
   uint8_t cartridge[1024];
+  uint8_t *expansion; // SAT_EXPANSION_SIZE bytes of the Extended RAM Cartridge, or NULL without one
   // Indirect SCU DMA tables have no hardware entry limit; this bounds the model.
   struct sat_transfer {
     uint32_t src, dst, remaining, stride, read_step;
@@ -186,10 +196,12 @@ struct sat_machine {
   int unknown_control_delay, unknown_wake_delay;
   // Scripted external ticks. Never include nominal CPU exception entry.
   uint32_t command_ticks, release_ticks, capture_ticks, scu_ticks, wake_ticks;
+  uint32_t intback_ticks; // what INTBACK takes beyond another command
   uint64_t now, command_due, completed;
   unsigned command;
   struct {
-    uint8_t in[7], out[32], settings[4], time[7], sf, status, connected[2];
+    uint8_t in[7], asked[2], out[32], settings[4], time[7], sf, status, connected[2];
+    uint8_t waiting; // a command written while INTBACK was at work, with bit 7 set
     uint16_t buttons[2];
     uint8_t peripheral[2][6][7], tap[2], packet[86], position, length, region, time_set;
     unsigned hz;

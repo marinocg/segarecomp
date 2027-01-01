@@ -41,7 +41,7 @@ struct Platform {
   const char *id;                      // folder and catalog name
   const char *identity_field;          // the member of a catalog index row that names the exact game image
   Checked (*check)(std::string_view text);
-  bool required;                       // nothing can be built without a map: it is looked for again before every build, and there is no switch
+  bool required;                       // a map is always used when there is one (ADR 0424 builds without): it is looked for again before every build, and there is no switch
 };
 [[nodiscard]] const Platform *platform(std::string_view id);   // null: this console has no maps
 [[nodiscard]] std::string catalog_url(const Platform &platform);

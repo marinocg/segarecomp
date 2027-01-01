@@ -17,6 +17,8 @@ static unsigned window(const sat_machine *m, unsigned at) {
     if (at - windows[i].start < windows[i].end - windows[i].start &&
         (!windows[i].video || m->video))
       return windows[i].end;
+  if (m->expansion && at - SAT_EXPANSION < SAT_EXPANSION_SIZE)
+    return SAT_EXPANSION + SAT_EXPANSION_SIZE;
   return 0;
 }
 
@@ -307,15 +309,14 @@ sh2_stop sat_scu(sat_machine *m, unsigned offset, unsigned width, int write, uin
     if (!*x)
       return SH2_OK;
     unsigned signal = 0;
-    if (*x == 0x100 && m->channel[level].factor) {
+    if (*x == 0x100 && !m->channel[level].factor)
+      return SH2_OK; // enabled, and started by the program: the go bit still has to come
+    if (*x == 0x100) {
       signal = m->channel[level].factor;
     } else if (*x != 0x101 || m->channel[level].factor)
       return SH2_UNSUPPORTED;
-    // A masked completion is a latched status bit, not channel ownership.
-    // sat_arbitrate preserves it when installing the next descriptor.
-    unsigned bit = 0x800u >> level;
-    if (!(m->ims & bit) && ((m->completed_dma & bit) || (m->dma.pending && level == m->dma.level)))
-      return SH2_BUS_ERROR;
+    // A completion nobody has taken yet, masked or not, is a latched status bit, not channel
+    // ownership. sat_arbitrate preserves it when installing the next descriptor.
     unsigned add = m->channel[level].add;
     if (!m->channel[level].src && !add && !m->channel[level].indirect)
       return SH2_UNSUPPORTED;

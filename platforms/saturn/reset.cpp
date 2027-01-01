@@ -1,4 +1,5 @@
 #include "backup.hpp"
+#include "found_file.hpp"
 #include "segarecomp/sha256.hpp"
 #include "tracks.hpp"
 #ifdef SATURN_MOD
@@ -25,8 +26,8 @@ extern const char sat_firmware_digest[], sat_disc_digest[];
 extern const unsigned sat_dynamic_count;
 extern const uint32_t sat_dynamic_ids[], sat_dynamic_sizes[], sat_dynamic_track[];
 extern const uint8_t *const sat_dynamic_data[];
-extern const unsigned
-    sat_profile[5]; // the map's region, va2_low_mirror, defer_slot_irq, analog_pad, side
+extern const unsigned sat_profile[6]; // the map's region, va2_low_mirror, defer_slot_irq,
+                                      // analog_pad, side, ram_cartridge
 extern const unsigned sat_wide_edges; // comparisons that `sh2_side` moves
 extern const unsigned sat_derivation_count;
 extern const uint32_t sat_derivation_words[];
@@ -112,6 +113,26 @@ extern "C" {
 #include "states.hpp"
 #endif
 
+// Code without a translation, in memory where a program could be (ADR 0424).
+static bool keep_found(const sat_machine &m, sh2_stop status, const std::string &folder) {
+  using namespace segarecomp::saturn;
+  if (status != SH2_MISSING && status != SH2_MISSING_SLOT && status != SH2_CHANGED)
+    return false;
+  if (std::string_view(m.unit) == "sound")
+    return write_found(folder, true, m.audio.pc & ~1u, 0, m.sound_ram);
+  bool kept = false;
+  for (const auto &chip : m.chip) {
+    const uint32_t pc = chip.cpu.pc & 0x1ffffffeu;
+    if (chip.held)
+      continue; // which of the two stopped does not matter: the build knows the other's code
+    if (pc - SAT_HIGH < SAT_HIGH_WINDOW)
+      kept |= write_found(folder, false, SAT_HIGH + (pc & (SAT_SIZE - 1)), SAT_HIGH, m.high);
+    else if (pc - SAT_LOW < 2 * SAT_SIZE)
+      kept |= write_found(folder, false, SAT_LOW + (pc & (SAT_SIZE - 1)), SAT_LOW, m.low);
+  }
+  return kept;
+}
+
 static sh2_stop observe(void *ctx, uint32_t a, unsigned w, int write, uint32_t *x) {
   auto status = sat_bus(ctx, a, w, write, x);
   const auto *attempt = static_cast<sat_chip *>(ctx)->attempt;
@@ -139,7 +160,7 @@ int main(int argc, char **argv) {
   bool clock_set = false, va2 = false, defer_irq = false, reference = false, lockstep = false;
   unsigned region = 0, fields = 0;
   std::string_view derive;
-  std::string inputs, shots, backup, wave, state_in, state_out;
+  std::string inputs, shots, backup, wave, state_in, state_out, found;
   unsigned state_at = 0;
   unsigned shot_every = 60;
   while (argc > 2) {
@@ -164,6 +185,8 @@ int main(int argc, char **argv) {
       wave = flag.substr(7);
     else if (flag.starts_with("--backup=") && backup.empty() && flag.size() > 9)
       backup = flag.substr(9);
+    else if (flag.starts_with("--found=") && found.empty() && flag.size() > 8)
+      found = flag.substr(8);
     else if (flag.starts_with("--load-state=") && state_in.empty() && flag.size() > 13)
       state_in = flag.substr(13);
     else if (flag.starts_with("--save-state=") && state_out.empty() && flag.size() > 13) {
@@ -290,9 +313,12 @@ int main(int argc, char **argv) {
 #endif
   board.va2_low_mirror = va2 || sat_profile[1];
   board.defer_slot_irq = defer_irq || sat_profile[2];
+  static std::vector<uint8_t> expansion(sat_profile[5] ? SAT_EXPANSION_SIZE : 0);
+  board.expansion = expansion.empty() ? nullptr : expansion.data();
   board.fast = !reference;
   board.lead = reference || lockstep ? 0 : SAT_LEAD;
   board.field_yield = 1;
+  board.intback_ticks = SAT_HZ / 4000; // about a quarter of a millisecond
   board.smpc.time_set = clock_set;
   board.smpc.region = static_cast<uint8_t>(region ? region : sat_profile[0]);
   static sat_cd cd;
@@ -488,6 +514,8 @@ int main(int argc, char **argv) {
   if (!wave.empty() && !write_wave(wave, heard))
     return 2;
   // A stop belongs to one processor or device; the SH-2 PCs alone do not say which.
+  if (!found.empty() && keep_found(board, status, found))
+    std::cerr << "saturn-reset: unknown code was kept for the next build\n";
   if (status != SH2_BUDGET)
     std::cerr << "saturn-reset: stopped by " << board.unit << " sound_pc=" << board.audio.pc
               << " dsp_pc=" << board.dsp.pc << "\n";

@@ -25,7 +25,7 @@ typedef struct {
   uint32_t on, priority, weight, direct;
   uint32_t surface[2], rotates, mosaic; // the block's width, or 0
   uint32_t sx, sy, dx, dy;              // 16.16
-  uint32_t columns, both, spare[2];     // vertical cell scroll: its table + 1
+  uint32_t columns, between, spare[2];  // vertical cell scroll: its table + 1
   sat_scene_window window;
 } sat_scene_layer; // 24 words
 

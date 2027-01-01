@@ -238,12 +238,13 @@ static uint32_t advance(uint32_t a, unsigned mode, unsigned w) {
 // The physical VDP1/VDP2 address for a cache-through or direct DMAC
 // address, or zero when it is not a video address or no video is attached.
 static uint32_t video_address(const sat_machine *m, uint32_t a) {
-  uint32_t p = a >> 29 == 1 ? a & 0x1fffffffu : a;
+  uint32_t p = sat_physical(a);
   return m->video && p >= SAT_V1 && p < SAT_TVMD + 0x120 ? p : 0;
 }
 
-// §9. One complete physical beat per synthetic grant. No CPU aliases or
-// cache snooping. Validate source and destination before consuming a request.
+// §9. One complete physical beat per synthetic grant, on the bus: the cache is
+// not looked at, and a cache-through address is the same place. Validate source and destination
+// before consuming a request.
 static sh2_stop transfer(sat_chip *c, uint64_t now) {
   sat_onchip *r = &c->io;
   unsigned i = (r->dmaor & 8) ? r->last ^ 1 : 0;
@@ -261,8 +262,8 @@ static sh2_stop transfer(sat_chip *c, uint64_t now) {
     return SH2_OK;
   }
   sat_machine *m = c->board;
-  const uint8_t *src = sat_source(m, d->src, w);
-  uint8_t *dst = sat_ram(m, d->dst, w);
+  const uint8_t *src = sat_source(m, sat_physical(d->src), w);
+  uint8_t *dst = sat_ram(m, sat_physical(d->dst), w);
   // VDP1 and VDP2 are external-bus devices. A beat waits for the same VDP2
   // access grant a CPU access waits for, and nothing else is reachable.
   uint32_t ps = video_address(m, d->src), pd = video_address(m, d->dst);
@@ -570,6 +571,8 @@ static sh2_stop watchdog(sat_onchip *r, unsigned off, unsigned w, int write, uin
 }
 
 static sh2_stop bsc(sat_onchip *r, unsigned off, unsigned w, int write, uint32_t *v, uint64_t now) {
+  if (w == 2 && !write && (off & 3) == 2)
+    off -= 2; // the registers are 16 bits wide, in the low half of their longword
   if ((w != 4 && w != 2) || (off & 3))
     return SH2_BUS_ERROR;
   if (write && w == 4 && (*v >> 16) != 0xa55a)

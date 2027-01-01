@@ -45,7 +45,8 @@ static uint32_t get(uint32_t address, unsigned width) {
 static void command(unsigned cmd) {
   assert(put(SAT_COMREG, 1, cmd) == SH2_OK && get(smpc + 99, 1));
   assert(put(SAT_COMREG, 1, cmd) == SH2_BUS_ERROR);
-  assert(put(smpc + 1, 1, 0) == SH2_BUS_ERROR);
+  if (cmd != 0x10) // whose answer the program may prepare for
+    assert(put(smpc + 1, 1, 0) == SH2_BUS_ERROR);
   assert(sat_run(&m, 1) == SH2_BUDGET);
   for (unsigned i = 0; (cmd == 14 || cmd == 15) && get(smpc + 99, 1); ++i) // a tenth of a second
     assert(i < SAT_HZ / 10 && sat_run(&m, 1) == SH2_BUDGET);
@@ -91,6 +92,15 @@ static void input(void) {
   command(16);
   const uint8_t tomorrow[] = {0xc0, 0x20, 0x24, 0x42, 0x29, 0, 0, 0};
   assert(!memcmp(m.smpc.out, tomorrow, 8) && m.smpc.out[12] == 1);
+  // The status with the pads still to come: a title may ask anew instead of continuing.
+  assert(put(smpc + 3, 1, 8) == SH2_OK);
+  for (unsigned i = 0; i < 2; ++i) {
+    command(16);
+    assert(m.smpc.status == 0x60 && m.smpc.out[9] == m.smpc.region);
+    assert(put(smpc + 1, 1, 1) == SH2_OK && !m.command && !get(smpc + 99, 1));
+  }
+  assert(put(smpc + 1, 1, 0x81) == SH2_OK && m.command == 0x110);
+  assert(sat_run(&m, 1) == SH2_BUDGET && m.smpc.status == 0xc0 && m.smpc.out[0] == 0xf0);
 }
 
 static void b_bus(void) {
@@ -103,6 +113,8 @@ static void b_bus(void) {
   assert(put(SAT_SCU, 4, 0x20000000u + SAT_HIGH) == SH2_OK);
   assert(put(SAT_SCU + 4, 4, 0x20000000u + SAT_V1) == SH2_OK);
   assert(put(SAT_SCU + 8, 4, 8) == SH2_OK && put(SAT_SCU + 12, 4, 0x101) == SH2_OK);
+  // Enabling alone starts nothing when the program is what starts a transfer.
+  assert(put(SAT_SCU + 16, 4, 0x100) == SH2_OK && !m.dma.remaining);
   for (unsigned i = 0; i < 2; ++i) {
     assert(put(SAT_SCU + 16, 4, 0x101) == SH2_OK);
     assert(sat_run(&m, 3) == SH2_BUDGET && m.dma.pending);
@@ -110,6 +122,17 @@ static void b_bus(void) {
     assert(get(SAT_V1, 4) == 0x01234567 && get(SAT_V1 + 4, 4) == 0x89abcdef);
   }
   assert(put(SAT_SCU + 0xa4, 4, 0) == SH2_OK && !(get(SAT_SCU + 0xa4, 4) & 0x800));
+  // The same with the interrupt wanted, while the processor holds it off: one status bit.
+  const uint32_t masks = get(SAT_SCU + 0xa0, 4), sr = m.chip[0].cpu.sr;
+  m.chip[0].cpu.sr = 0xf0;
+  assert(put(SAT_SCU + 0xa0, 4, masks & ~0x800u) == SH2_OK);
+  for (unsigned i = 0; i < 3; ++i) {
+    assert(put(SAT_SCU + 16, 4, 0x101) == SH2_OK);
+    assert(sat_run(&m, 3) == SH2_BUDGET && m.dma.pending && (get(SAT_SCU + 0xa4, 4) & 0x800));
+  }
+  assert(put(SAT_SCU + 0xa4, 4, 0) == SH2_OK && !m.dma.pending && !m.completed_dma);
+  assert(put(SAT_SCU + 0xa0, 4, masks) == SH2_OK);
+  m.chip[0].cpu.sr = sr;
 }
 
 static void dma(void) {
@@ -332,9 +355,19 @@ static void display(void) {
   assert(get(SAT_FB, 2) == 0 && get(SAT_FB + 2, 2) == 0xbdef && get(SAT_FB + 6, 2) == 0xbdef);
   assert(get(SAT_FB + 8, 2) == 0);
 
+  // The origin stays for the next list, which does not set it.
+  assert(put(SAT_V1, 2, 6) == SH2_OK && put(SAT_V1 + 6, 2, 0xffff) == SH2_OK);
+  assert(put(SAT_V1 + 4, 2, 0xc0) == SH2_OK && put(SAT_V1 + 32, 2, 0x8000) == SH2_OK);
+  assert(put(SAT_V1 + 12, 4, 5) == SH2_OK && put(SAT_V1 + 16, 4, 5) == SH2_OK);
+  assert(put(SAT_PTMR, 2, 1) == SH2_OK);
+  advance_draw(1);
+  assert(video.list[0].clip.x == 1 && get(SAT_FB + 5 * 1024 + 2, 2) == 0xffff);
+  assert(!get(SAT_FB + 5 * 1024, 2));
+
   // A jump to a never-written command ends the walk without drawing.
+  // The two low bits of the link are ignored.
   sat_video_init(&video, m.now);
-  assert(put(SAT_V1, 2, 0x100a) == SH2_OK && put(SAT_V1 + 2, 2, 0x20) == SH2_OK);
+  assert(put(SAT_V1, 2, 0x100a) == SH2_OK && put(SAT_V1 + 2, 2, 0x23) == SH2_OK);
   assert(put(SAT_PTMR, 2, 1) == SH2_OK);
   advance_draw(1);
   for (unsigned j = 0; j < 8 && !video.drawn; ++j)
@@ -375,7 +408,7 @@ static void textures(void) {
 
 static void resources(void) {
   start();
-  assert(get(0xffffffe0, 4) == 0x3f0);
+  assert(get(0xffffffe0, 4) == 0x3f0 && get(0xffffffe2, 2) == 0x3f0);
   assert(put(0xffffffe0, 4, 0x3f1) == SH2_OK && get(0xffffffe0, 4) == 0x3f0);
   assert(put(0xffffffe0, 4, 0xa55a03f1) == SH2_OK && get(0xffffffe0, 4) == 0x3f1);
   assert(put(0xffff8888, 2, 0) == SH2_BUS_ERROR);
@@ -384,6 +417,46 @@ static void resources(void) {
   sat_slave(&m, 1);
   uint32_t value = 0;
   assert(sat_bus(m.chip + 1, 0xffffffe0, 4, 0, &value) == SH2_OK && value == 0x83f0);
+}
+
+// The Extended RAM Cartridge: its identification, both processors' way to it, and transfers.
+static void expansion_ram(void) {
+  start();
+  assert(get(0x24ffffff, 1) == 255 && get(0x22400000, 4) == 0xffffffff);
+  static uint8_t memory[SAT_EXPANSION_SIZE];
+  m.expansion = memory;
+  assert(get(0x24ffffff, 1) == 0x5c);
+  assert(put(0x22400000, 4, 0x12345678) == SH2_OK && put(0x227ffffe, 2, 0xabcd) == SH2_OK);
+  assert(get(SAT_EXPANSION, 4) == 0x12345678 && memory[SAT_EXPANSION_SIZE - 1] == 0xcd);
+  assert(get(0x22800000, 4) == 0xffffffff); // behind it is nothing
+  assert(put(0xffffff80, 4, 0x22400000) == SH2_OK && put(0xffffff84, 4, SAT_LOW + 64) == SH2_OK);
+  assert(put(0xffffff88, 4, 1) == SH2_OK && put(0xffffff8c, 4, 0x5a01) == SH2_OK);
+  assert(put(0xffffffb0, 4, 1) == SH2_OK);
+  for (unsigned j = 0; j < 64 && get(0xffffff88, 4); ++j)
+    assert(sat_run(&m, 1) == SH2_BUDGET);
+  assert(get(SAT_LOW + 64, 4) == 0x12345678);
+  m.expansion = NULL;
+}
+
+// INTBACK answers later than another command, so a program can note that it asked.
+static void intback_delay(void) {
+  start();
+  m.intback_ticks = 100;
+  assert(put(smpc + 1, 1, 1) == SH2_OK && put(smpc + 3, 1, 0) == SH2_OK);
+  const uint64_t asked = m.now;
+  assert(put(SAT_COMREG, 1, 0x10) == SH2_OK && m.command_due == asked + 101);
+  // Meanwhile the ports answer, and what is written for the next command does not change this one.
+  assert(put(smpc + 0x79, 1, 0) == SH2_OK && put(smpc + 0x7d, 1, 0) == SH2_OK &&
+         put(smpc + 1, 1, 0) == SH2_OK);
+  assert(put(SAT_COMREG, 1, 0x10) == SH2_BUS_ERROR);
+  assert(sat_run(&m, 1) == SH2_BUDGET && m.now == asked + 101 && !m.command && m.smpc.pending);
+  assert(get(smpc + 0x61, 1) == 0x40 && !m.smpc.in[0]);
+  // A command that needs nothing but its turn waits for it.
+  assert(put(smpc + 1, 1, 1) == SH2_OK && put(SAT_COMREG, 1, 0x10) == SH2_OK);
+  assert(put(smpc + 0x63, 1, 1) == SH2_OK && put(SAT_COMREG, 1, 0x1a) == SH2_OK);
+  assert(sat_run(&m, 1) == SH2_BUDGET && m.command == 0x1a && get(smpc + 0x63, 1) == 1);
+  assert(sat_run(&m, 1) == SH2_BUDGET && !m.command && m.smpc.reset_disabled &&
+         get(smpc + 0x5f, 1) == 0x1a && !get(smpc + 0x63, 1));
 }
 
 // SH7604 9.2.4: TS=11 copies 16-byte units while TCR counts longwords.
@@ -399,6 +472,16 @@ static void dmac_units(void) {
   assert((get(0xffffff8c, 4) & 2) && get(0xffffff80, 4) == SAT_HIGH + 32 &&
          get(0xffffff84, 4) == SAT_LOW + 64);
   assert(!memcmp(m.low + 32, m.high, 32) && !m.low[64] && !m.low[31]);
+  // A cache-through address is the same place on the bus, on either side.
+  memset(m.low + 32, 0, 32);
+  assert(put(0xffffff8c, 4, 0) == SH2_OK && put(0xffffff80, 4, 0x20000000u + SAT_HIGH) == SH2_OK);
+  assert(put(0xffffff84, 4, 0x20000000u + SAT_LOW + 32) == SH2_OK &&
+         put(0xffffff88, 4, 8) == SH2_OK);
+  assert(put(0xffffff8c, 4, 0x5a01) == SH2_OK);
+  for (unsigned j = 0; j < 64 && get(0xffffff88, 4); ++j)
+    assert(sat_run(&m, 1) == SH2_BUDGET);
+  assert(!memcmp(m.low + 32, m.high, 32) && !m.low[64] && !m.low[31]);
+  assert((get(0xffffff8c, 4) & 2) && get(0xffffff84, 4) == 0x20000000u + SAT_LOW + 64);
   // Fixed or falling addresses and a requested transfer are refused.
   const uint32_t refused[] = {0x1e01, 0x4e01, 0x9e01, 0x6e01, 0x5c01};
   for (unsigned i = 0; i < 5; ++i)
@@ -1115,7 +1198,33 @@ static void fields(void) {
   assert(shown(&video, 0, 0) == 1023);
 }
 
+// Vertical cell scroll takes a table entry for every access the cycle pattern has: with two a
+// column the second holds, and the next column has the third and fourth.
+static void cell_scroll(void) {
+  start();
+  sat_video_init(&video, 0);
+  m.video = &video;
+  reg16(0, 0x8000);
+  reg16(0x20, 1);
+  reg16(0x28, 0x12); // a bitmap of 256 colours, 512 dots wide
+  reg16(0xf8, 1);
+  reg16(0x9a, 1);
+  reg16(0x9e, 0x8000);
+  for (unsigned i = 1; i < 6; ++i) {
+    assert(put(SAT_CRAM + 2 * i, 2, i) == SH2_OK);
+    for (unsigned x = 0; x < 16; ++x)
+      video.v2[512 * i + x] = (uint8_t)i;
+    assert(put(SAT_V2 + 0x10000 + 4 * (i - 1), 4, i << 16) == SH2_OK);
+  }
+  row();
+  assert(shown(&video, 0, 0) == 1 && shown(&video, 0, 8) == 2);
+  reg16(0x10, 0x4cc4);
+  row();
+  assert(shown(&video, 0, 0) == 2 && shown(&video, 0, 7) == 2 && shown(&video, 0, 8) == 4);
+}
+
 int main(void) {
+  cell_scroll();
   rotated_frame();
   fields();
   clocks();
@@ -1137,6 +1246,8 @@ int main(void) {
   resources();
   startup_registers();
   local_video_dma();
+  intback_delay();
+  expansion_ram();
   dmac_units();
   slot_monitor();
   sound_timers();
