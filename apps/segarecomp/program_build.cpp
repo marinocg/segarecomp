@@ -214,9 +214,9 @@ BuildResult ProgramBuilder::compile(const std::vector<fs::path> &units, std::vec
       command.insert(command.end(), driver.begin(), driver.end());
       command.insert(command.end(), {cxx ? "-std=c++20" : "-std=c11", "-w", "-O" + o_.optimize});
       if (!cxx) {
-          command.insert(command.end(), {"-fno-stack-protector", "-fno-asynchronous-unwind-tables"});
-          command.insert(command.end(), spec_.c_flags.begin(), spec_.c_flags.end());
-        }
+        command.insert(command.end(), {"-fno-stack-protector", "-fno-asynchronous-unwind-tables"});
+        command.insert(command.end(), spec_.c_flags.begin(), spec_.c_flags.end());
+      }
       for (const char *dir : spec_.includes) command.push_back("-I" + (o_.runtime_dir / dir).string());
       for (const std::string &flag : unit_flags(unit.filename())) command.push_back(flag);
       if (host) {
