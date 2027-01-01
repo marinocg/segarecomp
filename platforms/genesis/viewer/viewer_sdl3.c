@@ -415,6 +415,7 @@ static int present_players(GenesisSdl3Viewer *v, const uint8_t *game, int w, int
   PlayersView at;
   const SvVideoSettings *video = &sv_host_settings(v->host)->video;
   const SvOtherPlayer choice = (SvOtherPlayer)video->other_player;
+  const SvPlayersParts made_for = v->asked;
   int i, stack = 0, columns = 0;
   v->asked = SV_PARTS_WHOLE;
   if (store == NULL) return PLAYERS_OWN;
@@ -426,6 +427,7 @@ static int present_players(GenesisSdl3Viewer *v, const uint8_t *game, int w, int
   }
   plan = sv_players_plan(has, v->local, choice, stack && has[1].drawn && store->picture[1].w > SV_PLAYERS_WIDTH);
   v->asked = sv_players_next(plan, choice, stack);
+  if (v->ext_attached && video->widescreen != SV_WIDESCREEN_ORIGINAL) plan = sv_players_settle(plan, made_for, v->asked);
   columns = 0;
   first = plan.main == SV_PICTURE_GAME ? own : store->picture[plan.main];
   if (plan.second == SV_PICTURE_NONE) sv_host_set_second(v->host, NULL, 0, 0, 0, 0, SV_PARTS_WHOLE);

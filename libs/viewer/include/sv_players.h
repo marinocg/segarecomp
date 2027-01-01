@@ -44,6 +44,13 @@ static inline SvPlayersParts sv_players_next(SvPlayersPlan shown, SvOtherPlayer 
   return shown.parts == SV_PARTS_BESIDE && choice == SV_OTHER_AUTO && stack ? SV_PARTS_STACKED : shown.parts;
 }
 
+/* The first frame on which two share the window was still made for the whole of it, too narrow for their halves: it shows the first picture alone, and the next one has both. `made_for`, `next`: what this frame was
+ * asked for, and what the next one is. Only for widescreen; a 4:3 picture fits every part. */
+static inline SvPlayersPlan sv_players_settle(SvPlayersPlan plan, SvPlayersParts made_for, SvPlayersParts next) {
+  if (made_for == SV_PARTS_WHOLE && next != SV_PARTS_WHOLE) { plan.second = SV_PICTURE_NONE; plan.parts = SV_PARTS_WHOLE; }
+  return plan;
+}
+
 #ifdef __cplusplus
 }
 #endif

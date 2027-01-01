@@ -487,6 +487,9 @@ static void pictures(void) {
   PLAN(secret, secret, -1, SV_OTHER_STACKED, 1, SV_PICTURE_GAME, SV_PICTURE_NONE, SV_PARTS_WHOLE);
   PLAN(none, drawn, -1, SV_OTHER_AUTO, 0, SV_PICTURE_GAME, 1, SV_PARTS_BESIDE);
   CHECK(sv_players_next(r, SV_OTHER_AUTO, 1) == SV_PARTS_STACKED && sv_players_next(r, SV_OTHER_AUTO, 0) == SV_PARTS_BESIDE && sv_players_next(r, SV_OTHER_BESIDE, 1) == SV_PARTS_BESIDE);
+  CHECK(sv_players_settle(r, SV_PARTS_STACKED, SV_PARTS_STACKED).second == 1 && sv_players_settle(r, SV_PARTS_BESIDE, SV_PARTS_STACKED).parts == SV_PARTS_BESIDE);
+  r = sv_players_settle(r, SV_PARTS_WHOLE, SV_PARTS_STACKED);
+  CHECK(r.main == SV_PICTURE_GAME && r.second == SV_PICTURE_NONE && r.parts == SV_PARTS_WHOLE);
 #undef PLAN
 }
 
