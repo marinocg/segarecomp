@@ -73,11 +73,32 @@ These are games that were actually run through segarecomp. The **kind of evidenc
 | Saturn | Panzer Dragoon (Japan) | gameplay reached; all seven episodes with their bosses, the options and the ending, entered with the game's own codes (not claimed playable or completed) | automated routes with player input; pictures of every episode compared with an emulator reference; see the [ledger](docs/product/compatibility-ledger.json) |
 | Saturn | Sonic 3D Blast (USA) | gameplay reached; Act 1 from the title screen, every other act, the special stage and the ending only when started directly (not claimed playable or completed) | automated routes with player input and inspected pictures; not compared with an emulator reference; see the [ledger](docs/product/compatibility-ledger.json) |
 | 32X | After Burner Complete, Knuckles' Chaotix, Pitfall: The Mayan Adventure (USA), Star Wars Arcade (USA) | gameplay reached; first stages only (not claimed playable or completed) | automated runs with random input and inspected pictures; sound not listened to, nothing compared with an emulator reference; see the [ledger](docs/product/compatibility-ledger.json) |
-| Dreamcast | Ikaruga (Japan), Namco Museum (USA) | gameplay reached; the first stage of Ikaruga and one game of the museum only (not claimed playable or completed) | automated runs with scripted input and inspected pictures; nothing compared with an emulator reference |
+| Dreamcast | Ikaruga (Japan), Namco Museum (USA) | gameplay reached; the first stage of Ikaruga and one game of the museum only (not claimed playable or completed) | automated runs with scripted input and inspected pictures; nothing compared with an emulator reference; see [below](#dreamcast-experimental) |
 
 Many more Genesis titles reach gameplay; they are not claimed here. These examples do not imply universal compatibility across games, revisions or regions. See the
 [platform documentation](platforms/README.md), the [ledger](docs/product/compatibility-ledger.md) for what is unknown or untested, and
 [Sega CD play](docs/product/sega-cd-play.md).
+
+### Dreamcast **(experimental)**
+
+Not in a release yet: it needs a launcher built from `main`. Two games have a [recompilation map](docs/product/dreamcast-recompilation-map.md); any other disc is recognised, but the launcher says that it cannot be installed yet.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/assets/showcase/ikaruga-stage-1-original.png" alt="Ikaruga, opening stage: the white ship fires at a formation of white enemies above a railway bridge and clouds"><br><sub><b>Ikaruga</b> (Japan): original picture, the opening stage. The black sides are the game's own.</sub></td>
+<td width="50%"><img src="docs/assets/showcase/namco-museum-galaga-original.png" alt="Galaga in Namco Museum: two lines of enemies fly in above the player's ship, with a green and red border at each side"><br><sub><b>Namco Museum</b> (USA): original picture, Galaga.</sub></td>
+</tr>
+</table>
+
+| Game | Reached | Not checked |
+| --- | --- | --- |
+| Ikaruga (Japan, T-38706M) | title, menus, the opening and the start of chapter 1, with music and effects | the later stages, two players |
+| Namco Museum (USA, T-1403N) | title, menu, and play of Galaga, with sound | the other games of the collection |
+
+* **Needed:** your own disc as a CHD. No BIOS. GDI and CDI images are not read.
+* **Works:** picture and sound from the games' own code, two pads with the analog stick and L/R, the pause menu and its picture filters, and an optional **hardware renderer** (**Video & Display > Renderer**, or F2) with internal resolution, anti-aliasing, smooth textures and Smooth Motion.
+* **Missing:** the memory card, so a game forgets its settings and scores; save states and rewind; CD audio; widescreen and mods. Some effects of the graphics chip are not drawn (fog, bump maps, shadow volumes). L and R are on or off, not gradual.
+* **Not tried yet:** a graphics card (the hardware renderer ran only on a software Vulkan), a person playing, and a comparison with a console or an emulator.
 
 ## Native widescreen and game patches
 
@@ -88,13 +109,13 @@ These features first shipped in v0.8.0; widescreen beyond 16:9 arrived in v0.9.x
   Support is reported honestly, often as **Partial**. On Master System the extra columns only repeat scenery already on screen, and Level 3 does not make a game create objects outside its original window.
 * **Game patches (`.segapatch`, Genesis).** *Schema 1* is a verified data-only BPS delta. *Schema 2* adds a **trusted native C11 provider** written against a small public SDK, which can reconstruct scenery from the
   game's own level data and redraw its original HUD at the widened picture's edge. A patch creates a separate **Patched** variant beside **Vanilla**, bound to one exact game image and to the exact package you approved.
-* **Game-specific work stays out of the engine.** Packages for Sonic 1, Sonic 2, Sonic 3 & Knuckles and Streets of Rage 2 are maintained in the separate [segarecomp-patches](https://github.com/marinocg/segarecomp-patches) repository, the destination for their source, documentation and `.segapatch` releases; they are **not shipped with segarecomp releases**. The maintainer states their extended scenery and
+* **Game-specific work stays out of the engine.** Packages for more than thirty Genesis games and three Sega CD games are published in the separate [segarecomp-patches](https://github.com/marinocg/segarecomp-patches) repository with their source and documentation; they are **not shipped with segarecomp releases**. For Sonic 1, Sonic 2, Sonic 3 & Knuckles and Streets of Rage 2 the maintainer states that extended scenery and
   widescreen were validated in all levels (see the [ledger](docs/product/compatibility-ledger.json)); gameplay-affecting packages say so. Capabilities depend on the exact game, revision and package.
 * **Security.** A schema 2 patch is **executable code and is not sandboxed**. A hash proves the file is unchanged, not who wrote it or that it is safe. Install native patches only from sources you trust.
 
 <table>
 <tr>
-<td width="50%"><img src="docs/assets/showcase/sonic-1-green-hill-patched-16x9.png" alt="Sonic the Hedgehog, Green Hill Zone 1, in generated-native 16:9 with reconstructed scenery on both sides and the original score, time and rings HUD moved to the left edge"><br><sub><b>Sonic the Hedgehog</b>: authored scenery and relocated HUD (private patch package).</sub></td>
+<td width="50%"><img src="docs/assets/showcase/sonic-1-green-hill-patched-16x9.png" alt="Sonic the Hedgehog, Green Hill Zone 1, in generated-native 16:9 with reconstructed scenery on both sides and the original score, time and rings HUD moved to the left edge"><br><sub><b>Sonic the Hedgehog</b>: authored scenery and relocated HUD.</sub></td>
 <td width="50%"><img src="docs/assets/showcase/sonic-2-emerald-hill-patched-16x9.png" alt="Sonic the Hedgehog 2, Emerald Hill Zone 1, in 16:9 with extended scenery, the relocated HUD and a Buzzer enemy drawn in the extended right margin"><br><sub><b>Sonic the Hedgehog 2</b>: scenery, relocated HUD and an actor in the extended margin (gameplay-affecting patch).</sub></td>
 </tr>
 <tr>
@@ -102,8 +123,8 @@ These features first shipped in v0.8.0; widescreen beyond 16:9 arrived in v0.9.x
 <td width="50%"><img src="docs/assets/showcase/streets-of-rage-2-stage-1-patched-16x9.png" alt="Streets of Rage 2, stage 1, in 16:9 with enemies drawn beside the native picture"><br><sub><b>Streets of Rage 2</b>: extra sprites beside the picture from a data-only patch plus generic Level 3; no authored scenery or HUD.</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/assets/showcase/sonic-cd-palmtree-panic-4x3.png" alt="Sonic CD, Palmtree Panic Zone 1, in the original 4:3 picture with Sonic leaping above the rocky landscape"><br><sub><b>Sonic CD</b> (Sega CD, from your own BIOS and disc): original 4:3. No widescreen patch exists yet.</sub></td>
-<td width="50%"><img src="docs/assets/showcase/earthworm-jim-special-edition-new-junk-city-4x3.png" alt="Earthworm Jim Special Edition, New Junk City, in the original 4:3 picture with Jim swinging on a chain below a crashed bus"><br><sub><b>Earthworm Jim Special Edition</b> (Sega CD): original 4:3. No widescreen patch exists yet.</sub></td>
+<td width="50%"><img src="docs/assets/showcase/sonic-cd-palmtree-panic-4x3.png" alt="Sonic CD, Palmtree Panic Zone 1, in the original 4:3 picture with Sonic leaping above the rocky landscape"><br><sub><b>Sonic CD</b> (Sega CD, from your own BIOS and disc): original 4:3, without the [widescreen patch](https://github.com/marinocg/segarecomp-patches) that exists since.</sub></td>
+<td width="50%"><img src="docs/assets/showcase/earthworm-jim-special-edition-new-junk-city-4x3.png" alt="Earthworm Jim Special Edition, New Junk City, in the original 4:3 picture with Jim swinging on a chain below a crashed bus"><br><sub><b>Earthworm Jim Special Edition</b> (Sega CD): original 4:3, without the widescreen patch that exists since.</sub></td>
 </tr>
 <tr>
 <td width="50%"><img src="docs/assets/showcase/cotton-2-stage-1-original.png" alt="Magical Night Dreams: Cotton 2, stage 1, in the original picture with Cotton on her broom before a castle and a full moon while three green creatures approach"><br><sub><b>Magical Night Dreams: Cotton 2</b> (Saturn, from your own BIOS and disc): original picture, stage 1. No widescreen patch exists yet.</sub></td>
@@ -111,12 +132,12 @@ These features first shipped in v0.8.0; widescreen beyond 16:9 arrived in v0.9.x
 </tr>
 </table>
 
-The four Genesis frames are real frames from generated-native programs (Enhanced Widescreen, 16:9, Raw Extension, first scenes shown); the two Sega CD frames are the original 4:3 picture (generic Sega CD widescreen is always Partial and no game-specific patch exists), and the Saturn frame is the original picture at three times its size. Details and attribution in the [showcase notes](docs/assets/showcase/README.md). The patch packages are
+The four Genesis frames are real frames from generated-native programs (Enhanced Widescreen, 16:9, Raw Extension, first scenes shown); the two Sega CD frames are the original 4:3 picture (generic Sega CD widescreen is always Partial; game-specific patches came later), and the Saturn frame is the original picture at three times its size. Details and attribution in the [showcase notes](docs/assets/showcase/README.md). The patch packages are
 not bundled with any release, results depend on the exact game, revision and package, and native-code patches must come from trusted sources. Game artwork belongs to its owners.
 
 More: [widescreen and patches overview](docs/product/widescreen-and-patches.md), [patch packages](docs/product/patch-packages.md), [native ABI migration guide](docs/product/native-abi-migration.md) (ABI 1 is deprecated; new providers use ABI 2), [canvas mods](docs/product/canvas-mods.md) (a game drawn anew on the graphics processor; experimental), [ABI 1 native patch SDK](docs/product/native-patch-sdk.md).
 
-## Save states and rewind **(Genesis, Master System, Sega CD, Saturn)**
+## Save states and rewind **(Genesis, Master System, Sega CD, Saturn, 32X)**
 
 ![The rewind screen over Sonic the Hedgehog (Green Hill Zone) with a patched widescreen build: a preview of the selected moment, a timeline of real pictures from the last 42 seconds, NOW at the right](docs/assets/showcase/sonic-1-rewind-screen-16x9.png)
 
@@ -127,7 +148,7 @@ More: [widescreen and patches overview](docs/product/widescreen-and-patches.md),
   continues exactly where you left off. A failed save never damages the old state and a failed load never changes the running game.
 * **Rewind (F7).** The game keeps a moment every half second (every second on Saturn) for the last minute, in memory only, so you can undo a mistake. Open the rewind screen, browse the pictures on the timeline with the arrow keys, the D-pad or the mouse, pick one and play on from there;
   cancelling changes nothing. The pause menu's *Rewind* row and holding both gamepad triggers open it too; on Saturn, whose games use the triggers, hold Back (a tap opens the menu). A hint says how when a game starts. The pictures are the game's own resolution; a low-resolution choice is in the settings.
-* The same states and rewind work on **Master System** (cartridge RAM is in every state but not saved between sessions) and **Sega CD** (a state is bound to the disc, the BIOS and the program's image set; loading one changes only the backup RAM in memory) and **Saturn** (a state is also bound to the build). Since v0.13.0 the full minute fits on every console; v0.12.0 keeps about 43 seconds on Sega CD. Everything, including where the files live, what is guaranteed and measured costs, is in [docs/product/save-states.md](docs/product/save-states.md).
+* The same states and rewind work on **Master System** (cartridge RAM is in every state but not saved between sessions) and **Sega CD** (a state is bound to the disc, the BIOS and the program's image set; loading one changes only the backup RAM in memory) and, with a state also bound to the build, **Saturn** and **32X** (32X on `main` only). Since v0.13.0 the full minute fits on every console; v0.12.0 keeps about 43 seconds on Sega CD. Everything, including where the files live, what is guaranteed and measured costs, is in [docs/product/save-states.md](docs/product/save-states.md).
 
 ## Download and try segarecomp
 
@@ -141,10 +162,10 @@ Check the downloaded archive against `SHA256SUMS.txt`.
 ### From a game image you own to playing
 
 1. Run the installer or AppImage, or extract the archive, and open **Segarecomp** (`Segarecomp.exe`, `Segarecomp.app` or `./Segarecomp`, depending on your platform).
-2. Choose **Add game**: drop your game files into the window or select **Choose files...** (Genesis `.md/.bin/.gen/.smd` and Master System `.sms`, or a `.zip` holding exactly one; a Sega CD disc is added from its `.cue` file, and the review asks for your own BIOS image or, for a US disc, offers the experimental Segarecomp firmware, which needs no BIOS; a Saturn disc as `.chd`, `.cue` or `.iso`, whose recompilation map is found by itself and whose BIOS you are asked for once). Segarecomp inspects every file first and shows a **review** (valid, needs a choice, already in your library, cannot be added); nothing is added until you decide.
+2. Choose **Add game**: drop your game files into the window or select **Choose files...** (Genesis `.md/.bin/.gen/.smd` and Master System `.sms`, or a `.zip` holding exactly one; a Sega CD disc as `.cue` or `.chd`, where the review asks for your own BIOS image or, for a US disc, offers the experimental Segarecomp firmware, which needs no BIOS; a Saturn disc as `.chd`, `.cue` or `.iso`, whose recompilation map is found by itself and whose BIOS you are asked for once; on `main`, also a 32X cartridge as `.32x` and a Dreamcast disc as `.chd`, which need a recompilation map and no BIOS). Segarecomp inspects every file first and shows a **review** (valid, needs a choice, already in your library, cannot be added); nothing is added until you decide.
 3. Choose **Add & install** (or **Add only** and install later from the game's page). Installing builds the native program on this computer, one game at a time, and can be cancelled; the first build can take several minutes (a Sega CD disc, much longer) and an unchanged game starts immediately. Then **Play** (or **Install & play** on a game that is not installed yet). Per-game choices (build mode, region, Master System mapper, mods) are on the game's page under **Game settings** and **Mods**.
 4. Play. **Esc** (or the gamepad's Back button) opens the pause menu: Save State, Load State, Rewind, Quick Settings, Video & Display, Controls, Audio, System. Closing the window returns to the launcher.
-   On Genesis your game's own saves (SRAM / EEPROM) are kept automatically when you quit; on Genesis, Master System, Sega CD and Saturn you can save and load whole-machine states (**F5** / **F8** for the quick slot, five numbered slots in the menu) and
+   On Genesis your game's own saves (SRAM / EEPROM) are kept automatically when you quit; on every console but Dreamcast you can save and load whole-machine states (**F5** / **F8** for the quick slot, five numbered slots in the menu) and
    **rewind** (**F7**) through the last minute of play: see [docs/product/save-states.md](docs/product/save-states.md).
    Master System games need their cartridge mapper declared on the game's page (**Game settings**).
 
@@ -176,7 +197,7 @@ recommendations for what to try first, not guarantees for every game.
 The packages include the compiler (a pinned Zig toolchain, used to compile generated
 C) and SDL3. **No ROMs, BIOS files or disc images are included**; use only software you are legally entitled
 to analyze. These are experimental builds: the launcher recognizes Genesis/Mega
-Drive and Master System images, plus Sega CD from your own BIOS and CUE and Saturn from your own BIOS and disc. Several games already work well (see
+Drive and Master System images, plus Sega CD and Saturn from your own disc and BIOS (a US Sega CD disc also without one), and on `main` 32X and Dreamcast. Several games already work well (see
 [Known working games](#known-working-games)), while others may reach gameplay,
 stop at unsupported behavior or fail to build.
 An image without compatibility metadata may be labelled **Compatibility unknown**;
@@ -184,10 +205,10 @@ An image without compatibility metadata may be labelled **Compatibility unknown*
 
 ### Launcher controls and useful options
 
-- **Controls:** by default arrow keys, Z/X/C for A/B/C and Return for Start (Genesis and Saturn; Saturn adds A/S/D for X/Y/Z and Q/W for L/R); Master System uses Z/X for buttons 1/2 and P for the console Pause. **Keys and gamepad buttons can be remapped** on the pause
+- **Controls:** by default arrow keys, Z/X/C for A/B/C and Return for Start (Genesis and Saturn; Saturn adds A/S/D for X/Y/Z and Q/W for L/R; Dreamcast has Z/X for A/B, A/S for X/Y and Q/W for L/R); Master System uses Z/X for buttons 1/2 and P for the console Pause. **Keys and gamepad buttons can be remapped** on the pause
   menu's **Controls** page (Player 1 and Player 2, fresh-press capture, duplicate-owner warning, restore defaults), and the menu key is rebindable (Esc always works). Genesis and Sega CD games can have a
   **six-button** pad: A/S/D for X/Y/Z and Q for Mode, and **Controller type** on the same page (Automatic follows the game's header). Other in-game keys: **F11** fullscreen, **F12** saves a PNG of the picture **as you see it** (widescreen and effects, without the menu) to `Pictures/Segarecomp` and **Shift+F12** the console's own picture,
-  **F5** / **F8** quick save / quick load and **F7** rewind (Genesis, Master System, Sega CD, Saturn; the Sega CD frame step is **F9**), **F3** cycles the performance overlay. With a mod that draws its own picture, **F2** switches between it and the original, **F4** changes its camera and **F6** opens the photo mode ([canvas mods](docs/product/canvas-mods.md)). Audio volume and mute are on the Audio page; the output device follows the OS. Controller trouble: Settings > Input Diagnostics.
+  **F5** / **F8** quick save / quick load and **F7** rewind (every console but Dreamcast; the Sega CD frame step is **F9**), **F3** cycles the performance overlay. On Saturn and Dreamcast, **F2** switches between the software and the hardware renderer. With a mod that draws its own picture, **F2** switches between it and the original, **F4** changes its camera and **F6** opens the photo mode ([canvas mods](docs/product/canvas-mods.md)). Audio volume and mute are on the Audio page; the output device follows the OS. Controller trouble: Settings > Input Diagnostics.
 - **Recording and replay:** Sega CD sessions can be recorded and replayed exactly from the game's page; the Master System viewer records with `--viewer-record`. The Genesis viewer has no input recording.
 - **Sega CD saves:** the internal backup RAM, and an optional backup RAM cartridge (Game > Advanced, off by default), persist between sessions as protected user data that cleanup, rebuilds and removing the game never delete.
 - **Genesis region:** USA NTSC, Japan NTSC or Europe PAL. This currently changes
@@ -245,8 +266,8 @@ To build the launcher and distribution archives from source, see
 
 | Path | Contents |
 | --- | --- |
-| `libs/` | reusable libraries: core, MC68000, Z80 and SH-2 CPU semantics, recompiler, C11 code generation, devices and media |
-| `platforms/` | machine/runtime/viewer composition for Genesis, Master System, Sega CD (synthetic and authentic-BIOS) and Saturn; other targets have roadmap documentation |
+| `libs/` | reusable libraries: core, MC68000, Z80, SH-2, SH-4 and ARM7 CPU semantics, recompiler, C11 code generation, devices and media |
+| `platforms/` | machine/runtime/viewer composition for Genesis, Master System, Sega CD (synthetic and authentic-BIOS), Saturn, 32X and Dreamcast; other targets have roadmap documentation |
 | `apps/segarecomp` | the CLI (including `build`, the native ROM-to-executable route) |
 | `apps/segarecomp-launcher` | opt-in consumer GUI launcher (SDL3 + Dear ImGui) |
 | `packaging/` | release staging, package smoke test, pinned third-party inputs |

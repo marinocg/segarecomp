@@ -9,7 +9,7 @@ segarecomp dreamcast build --disc DISC.chd --map MAP.json --output OUT --runtime
 OUT/program DISC.chd --fields 600 --instruction-budget 3000000000 --picture 500:PICTURE.ppm --sound SOUND.wav
 ```
 
-With `--viewer 1 --sdl3-include DIR --sdl3-lib DIR` the build also makes `OUT/program-viewer`, the same program in a window. It is played until the window is closed if the budget is 0. `SEGARECOMP_VIEWER_GPU=any` also lets a software
+With `--viewer 1 --sdl3-include DIR --sdl3-lib DIR` the build makes `OUT/program-viewer` instead, the same program in a window. It is played until the window is closed if the budget is 0. `SEGARECOMP_VIEWER_GPU=any` also lets a software
 Vulkan run the hardware renderer, for tests.
 
 What a map holds and how `tools/dreamcast_map.py` completes one: [Dreamcast recompilation map](../../docs/product/dreamcast-recompilation-map.md). The disc, the generated C, pictures and sound hold the game's data: keep them out of the repository.
