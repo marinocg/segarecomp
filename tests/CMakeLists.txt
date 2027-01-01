@@ -3142,3 +3142,19 @@ endif()
 # CI sharding (see ci_shards.cmake, which also registers its guard test): must come after the LAST add_test and label assignment so
 # every tier test is partitioned.
 include(${CMAKE_CURRENT_SOURCE_DIR}/ci_shards.cmake)
+
+# The SH-4 translation against QEMU's answers (tools/sh4_oracle.py makes both).
+add_executable(sh4_fixture sh4_fixture.cpp)
+target_link_libraries(sh4_fixture PRIVATE segarecomp::codegen_c11_sh4)
+segarecomp_enable_warnings(sh4_fixture)
+add_custom_command(OUTPUT sh4_oracle_generated.c COMMAND sh4_fixture sh4_oracle_generated.c DEPENDS sh4_fixture)
+add_executable(sh4_differential_test sh4_differential_test.c ${CMAKE_CURRENT_BINARY_DIR}/sh4_oracle_generated.c ${PROJECT_SOURCE_DIR}/platforms/dreamcast/cpu.c)
+set_target_properties(sh4_differential_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+target_include_directories(sh4_differential_test PRIVATE ${PROJECT_SOURCE_DIR}/libs/codegen/c11/include)
+if(NOT MSVC)
+  target_compile_options(sh4_differential_test PRIVATE -ffp-contract=off)
+  target_link_libraries(sh4_differential_test PRIVATE m)
+endif()
+segarecomp_enable_warnings(sh4_differential_test)
+add_test(NAME sh4_differential_test COMMAND sh4_differential_test)
+set_property(TEST sh4_differential_test APPEND PROPERTY LABELS full fast)

@@ -1,0 +1,5 @@
+add_library(segarecomp_cpu_sh4 src/decode.cpp)
+add_library(segarecomp::cpu_sh4 ALIAS segarecomp_cpu_sh4)
+target_link_libraries(segarecomp_cpu_sh4 PUBLIC segarecomp::cpu_sh2)
+target_include_directories(segarecomp_cpu_sh4 PUBLIC include)
+segarecomp_enable_warnings(segarecomp_cpu_sh4)

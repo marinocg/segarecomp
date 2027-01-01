@@ -1,6 +1,6 @@
 #pragma once
 
-// The data track of a CHD CD image (ADR 0388). Reads version 5 files with stored, zlib (cdzl), LZMA (cdlz)
+// The data track of a CHD CD image (ADR 0388), and the tracks and sectors of a GD-ROM image. Reads version 5 files with stored, zlib (cdzl), LZMA (cdlz)
 // and FLAC (cdfl) hunks; a compressor chooses per hunk, so a data track uses all of them. Zstandard hunks and parent
 // (delta) images are refused by name. The input is untrusted: every offset, length and code is bounded and every hunk is checked
 // against the CRC-16 of the file's own map. Nothing is written or modified.
@@ -21,11 +21,13 @@ struct ChdTrack {
   std::uint32_t first{};    // first stored frame in the image
   std::uint32_t pregap{};   // frames before the track's start
   bool pregap_stored{};     // whether `frames` counts them
+  std::uint32_t pad{};      // GD-ROM only: frames at the end of `frames` that the disc does not hold
 };
 
 struct ChdResult {
   std::vector<ChdTrack> tracks;
   std::string error;  // empty on success
+  bool gd{};          // a GD-ROM. Its data track is not track 1, so read_chd_data_track and unpack_chd refuse it
 };
 
 // Lists the tracks without reading any sector.

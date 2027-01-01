@@ -1,0 +1,132 @@
+// The window-less program around generated Dreamcast code.
+//   PROGRAM DISC.chd --instruction-budget N [--fields N] [--pad FIELD:BUTTONS]... [--picture FIELD:FILE.ppm]... [--memory FILE] [--profile FIELD] [--sparse 1]
+// --sparse draws only what a --picture needs. --profile lists where the processor was most from that field on. --memory writes the main memory as it is at the end. BUTTONS: letters of A B X Y S(tart) U D L R, or - for none; held until the next --pad.
+
+#include <charconv>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <map>
+
+#include "disc.hpp"
+#include "machine.h"
+
+namespace {
+
+int fail(const std::string &text) {
+  std::fprintf(stderr, "%s\n", text.c_str());
+  return 1;
+}
+
+std::uint32_t buttons(std::string_view text) {
+  std::uint32_t b = 0;
+  for (const char c : text) {
+    switch (c) {
+      case 'A': b |= DC_A; break;
+      case 'B': b |= DC_B; break;
+      case 'X': b |= DC_X; break;
+      case 'Y': b |= DC_Y; break;
+      case 'S': b |= DC_START; break;
+      case 'U': b |= DC_UP; break;
+      case 'D': b |= DC_DOWN; break;
+      case 'L': b |= DC_LEFT; break;
+      case 'R': b |= DC_RIGHT; break;
+      default: break;
+    }
+  }
+  return b;
+}
+
+void save_picture(const std::string &path) {
+  static std::uint32_t pixels[1280 * 1024];
+  unsigned w = 0, h = 0;
+  if (!dc_picture(pixels, sizeof pixels / 4, &w, &h)) {
+    std::printf("%s: the display is off\n", path.c_str());
+    return;
+  }
+  std::ofstream out(path, std::ios::binary);
+  out << "P6\n" << w << " " << h << "\n255\n";
+  for (std::size_t k = 0; k < std::size_t{w} * h; ++k) out.put(static_cast<char>(pixels[k] >> 16)).put(static_cast<char>(pixels[k] >> 8)).put(static_cast<char>(pixels[k]));
+}
+
+}  // namespace
+
+int main(int argc, char **argv) {
+  if (argc < 4) return fail("usage: PROGRAM DISC.chd --instruction-budget N [--fields N] [--pad FIELD:BUTTONS]... [--picture FIELD:FILE.ppm]...");
+  std::uint64_t budget = 0, fields = ~std::uint64_t{0}, profile_from = ~std::uint64_t{0};
+  std::vector<std::uint32_t> profile;
+  bool sparse = false;
+  std::string memory;
+  std::map<std::uint64_t, std::uint32_t> pad;
+  std::multimap<std::uint64_t, std::string> pictures;
+  for (int i = 2; i + 1 < argc; i += 2) {
+    const std::string option = argv[i], value = argv[i + 1];
+    const std::uint64_t n = std::strtoull(value.c_str(), nullptr, 10);
+    const std::string rest = value.find(':') == std::string::npos ? "" : value.substr(value.find(':') + 1);
+    if (option == "--instruction-budget") budget = n;
+    else if (option == "--fields") fields = n;
+    else if (option == "--pad") pad[n] = buttons(rest);
+    else if (option == "--picture") pictures.emplace(n, rest);
+    else if (option == "--profile") profile_from = n;
+    else if (option == "--sparse") sparse = n != 0;
+    else if (option == "--memory") memory = value;
+    else return fail("an unknown option: " + option);
+  }
+  if (!budget) return fail("--instruction-budget is needed");
+
+  static segarecomp::dreamcast::Disc disc(argv[1]);
+  if (!disc.error.empty()) return fail(disc.error);
+  const auto boot = disc.boot();
+  if (!boot.error.empty()) return fail(boot.error);
+  if (segarecomp::sha256_hex(boot.program) != sh4_image.sha256) return fail("this program was made from another disc");
+
+  dc_disc calls{};
+  calls.read = [](void *, std::uint32_t frame, std::uint32_t count, std::uint8_t *out) { return frame >= 150 && disc.read(frame - 150, count, out) ? 1 : 0; };
+  for (unsigned area = 0; area < 2; ++area) {
+    std::uint32_t *toc = calls.toc[area];
+    std::fill_n(toc, 102, 0xffffffffU);
+    const std::size_t from = area ? 2 : 0, to = area ? disc.tracks.size() : 2;
+    for (std::size_t k = from; k < to; ++k) toc[disc.tracks[k].number - 1] = (disc.tracks[k].data ? 0x41000000U : 0x01000000U) | (disc.tracks[k].start + 150);
+    toc[99] = (disc.tracks[from].data ? 0x41000000U : 0x01000000U) | disc.tracks[from].number << 16U;
+    toc[100] = (disc.tracks[to - 1].data ? 0x41000000U : 0x01000000U) | disc.tracks[to - 1].number << 16U;
+    toc[101] = (disc.tracks[to - 1].data ? 0x41000000U : 0x01000000U) | (disc.tracks[to - 1].end + 150);
+  }
+  if (!dc_start(boot.program.data(), boot.program.size(), boot.header.data(), &calls)) return fail("the program does not fit its image");
+
+  dc_stop stop{};
+  for (std::uint64_t field = 0; field < fields && dc_statistics.cycles < budget; ++field) {
+    if (const auto p = pad.find(field); p != pad.end()) dc_buttons = p->second;
+    if (field == profile_from) profile.resize(SH4_RAM_BYTES / 2), dc_profile = profile.data();
+    if (sparse) {
+      const auto next = pictures.lower_bound(field);
+      dc_skip_drawing = next == pictures.end() || next->first > field + 8;
+    }
+    stop = dc_run_field();
+    for (auto [at, end] = pictures.equal_range(field); at != end; ++at) save_picture(at->second);
+    if (stop.why != SH4_OK) break;
+  }
+  if (!memory.empty()) std::ofstream(memory, std::ios::binary).write(reinterpret_cast<const char *>(sh4_ram), sizeof sh4_ram);
+  const dc_counts &n = dc_statistics;
+  std::printf("fields %u, cycles %llu, dispatches %llu, renders %u, polygons %u, textures %u, cpu %.3f s, render %.3f s\n", n.fields, static_cast<unsigned long long>(n.cycles),
+              static_cast<unsigned long long>(n.dispatches), n.renders, n.polygons, n.textures, n.cpu_seconds, n.render_seconds);
+  std::multimap<std::uint32_t, std::size_t, std::greater<>> busiest;
+  for (std::size_t k = 0; k < profile.size(); ++k) if (profile[k]) busiest.emplace(profile[k], k);
+  unsigned shown = 0;
+  for (const auto &[count, k] : busiest) if (shown++ < 40) std::printf("%u x 0x8c%06zx\n", count, 2 * k);
+  if (stop.why == SH4_OK) return 0;
+  static constexpr const char *kNames[] = {"ok", "missing code", "illegal instruction", "bus error", "changed code", "unsupported device use", "deadline"};
+  std::printf("stop: %s 0x%08x at 0x%08x, called from 0x%08x\ntrail:", kNames[stop.why], stop.detail, stop.pc, stop.pr);
+  for (const std::uint32_t pc : stop.trail) std::printf(" %08x", pc);
+  std::printf("\n");
+  if (const std::uint32_t at = stop.detail & 0xfffffcU; stop.why == SH4_MISSING && (at < (sh4_image.base & 0xffffffU) || at >= (sh4_image.base & 0xffffffU) + sh4_image.size)) {
+    // Perhaps a piece of the program that it copied there: the longest equal one.
+    std::size_t best = 0, from = 0;
+    for (std::size_t k = 0; k + 4 <= boot.program.size(); k += 4) {
+      std::size_t n = 0;
+      while (k + n < boot.program.size() && at + n < sizeof sh4_ram && n < 0x10000 && sh4_ram[at + n] == boot.program[k + n]) ++n;
+      if (n > best) best = n, from = k;
+    }
+    if (best >= 16) std::printf("copy 0x%08x 0x%08x 0x%zx\n", 0x8c000000U | at, static_cast<unsigned>(sh4_image.base + from), best & ~std::size_t{3});
+  }
+  return stop.why == SH4_MISSING ? 3 : 4;
+}
