@@ -3,7 +3,7 @@ add_library(segarecomp_runtime_dreamcast STATIC arm7.c cpu.c firmware.c machine.
 add_library(segarecomp::runtime_dreamcast ALIAS segarecomp_runtime_dreamcast)
 set_target_properties(segarecomp_runtime_dreamcast PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
 target_include_directories(segarecomp_runtime_dreamcast PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/libs/codegen/c11/include)
-if(NOT MSVC)
+if(NOT WIN32)
   target_link_libraries(segarecomp_runtime_dreamcast PUBLIC m)
 endif()
 segarecomp_enable_warnings(segarecomp_runtime_dreamcast)

@@ -3163,6 +3163,8 @@ set_target_properties(sh4_differential_test PROPERTIES C_STANDARD 11 C_STANDARD_
 target_include_directories(sh4_differential_test PRIVATE ${PROJECT_SOURCE_DIR}/libs/codegen/c11/include)
 if(NOT MSVC)
   target_compile_options(sh4_differential_test PRIVATE -ffp-contract=off)
+endif()
+if(NOT WIN32)
   target_link_libraries(sh4_differential_test PRIVATE m)
 endif()
 segarecomp_enable_warnings(sh4_differential_test)
