@@ -129,5 +129,13 @@ public:
       SDL_DelayPrecise(next - now);
   }
 
+  SvHost *viewer() const { return host; }
+  // Another moment goes on from here: what is queued and timed belongs to the one left.
+  void jumped() {
+    if (audio)
+      SDL_ClearAudioStream(audio);
+    next = 0;
+  }
+
   void stopped(const char *why) { sv_host_stop_screen(host, "The game stopped", why); }
 };

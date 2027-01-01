@@ -118,13 +118,14 @@
         "launcher and command-line build of a game from its cartridge image and a byte-free recompilation map; no 32X boot ROM is needed",
         "Genesis picture and sound beside the 32X frame buffer (packed pixel, direct colour and run length), priority and PWM sound",
         "battery-backed cartridge memory",
+        "save states (quick and five slots), resume and rewind; a state belongs to one build of a game",
         "two three-button pads in the shared viewer"
       ],
       "limitations": [
         "a game needs a recompilation map made for it; maps exist for four games",
         "code the map does not name stops with a typed stop",
         "device behavior follows public documentation; neither picture nor sound was compared with hardware or an emulator, and bus contention between the processors is not modelled",
-        "NTSC only; no save states, widescreen, mods, input recording or Sega CD 32X"
+        "NTSC only; no widescreen, mods, input recording or Sega CD 32X"
       ],
       "evidence": [
         "platforms/32x/README.md",

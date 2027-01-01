@@ -2,8 +2,12 @@
 #include "machine.h"
 #include "segarecomp/sha256.hpp"
 #include "sound.h"
+#include "state.h"
+#include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -16,6 +20,7 @@
 #include <vector>
 #ifdef S32X_DISPLAY
 #include "display.hpp"
+#include "states.hpp"
 #endif
 
 namespace {
@@ -68,9 +73,13 @@ bool write_wave(const std::string &path, const std::vector<int16_t> &samples) {
   return out.good();
 }
 
-// The battery-backed memory, written beside the old file first so that a failure keeps that one.
+// The battery-backed memory, written beside the old file first so that a failure keeps that one. The
+// old one stays as `.prev`: after an earlier state was loaded it may be the newer save.
 void keep(const std::string &path, const s32x_machine &m) {
   if (path.empty() || !m.save.storage_bytes)
+    return;
+  const std::vector<uint8_t> old = read(path);
+  if (old.size() == m.save.storage_bytes && std::equal(old.begin(), old.end(), m.save_bytes))
     return;
   const std::string part = path + ".part";
   {
@@ -82,6 +91,8 @@ void keep(const std::string &path, const s32x_machine &m) {
     }
   }
   std::error_code ec;
+  if (!old.empty())
+    std::filesystem::copy_file(path, path + ".prev", std::filesystem::copy_options::overwrite_existing, ec);
   std::filesystem::rename(part, path, ec);
   if (ec)
     std::cerr << "32x: the save file cannot be written\n";
@@ -116,10 +127,43 @@ struct Console {
   }
 };
 
+// What tells this program from another: a state names code by its number in it.
+std::array<uint8_t, 32> program_identity() {
+  std::string text = s32x_compiled.sha256;
+  for (unsigned i = 0; i < s32x_compiled.code_count; ++i) {
+    const s32x_code &c = s32x_compiled.code[i];
+    text += '/' + std::to_string(c.id) + ',' + std::to_string(c.size) + ',' + std::to_string(c.rom);
+  }
+  for (unsigned i = 0; i < s32x_compiled.space_count; ++i) {
+    const s32x_space &s = s32x_compiled.spaces[i];
+    text += '+' + std::to_string(s.address) + ',' + std::to_string(s.size) + ',' + std::to_string(s.rom);
+  }
+  const std::string hex = segarecomp::sha256_hex(std::vector<uint8_t>(text.begin(), text.end()));
+  std::array<uint8_t, 32> out{};
+  for (size_t i = 0; i < out.size(); ++i)
+    std::from_chars(hex.data() + 2 * i, hex.data() + 2 * i + 2, out[i], 16);
+  return out;
+}
+
+bool write_state(const std::string &path, s32x_sound &sound, const std::array<uint8_t, 32> &program) {
+  uint8_t *data = nullptr;
+  uint32_t size = 0;
+  if (const char *why = s32x_state_save(&sound, program.data(), 0, 0, nullptr, &data, &size)) {
+    std::cerr << "32x: the state was not saved: " << why << '\n';
+    return false;
+  }
+  std::ofstream out(path, std::ios::binary);
+  out.write(reinterpret_cast<const char *>(data), size);
+  std::free(data);
+  return static_cast<bool>(out.flush());
+}
+
 int usage() {
   std::cerr << "usage: program CARTRIDGE --instruction-budget N [--frames N] [--pads FILE] [--picture FILE.ppm]\n"
                "       [--picture-every N] [--sound FILE.wav] [--save FILE]\n"
-               "The budget counts instructions of the 68000; 0 is none, for playing.\n";
+               "       [--save-state FRAME:FILE] [--load-state FILE]\n"
+               "The budget counts instructions of the 68000; 0 is none, for playing.\n"
+               "After a loaded state frames are counted, and pads read, from where it was made.\n";
   return 2;
 }
 } // namespace
@@ -127,9 +171,9 @@ int usage() {
 int main(int argc, char **argv) {
   if (argc < 2 || argc % 2)
     return usage();
-  uint64_t budget = 0, frames = 0, every = 0;
+  uint64_t budget = 0, frames = 0, every = 0, state_at = 0;
   bool bounded = false;
-  std::string picture, wave, save;
+  std::string picture, wave, save, state_out, state_in;
   std::map<uint64_t, uint8_t> script;
   for (int i = 2; i + 1 < argc; i += 2) {
     const std::string_view key = argv[i], value = argv[i + 1];
@@ -149,7 +193,14 @@ int main(int argc, char **argv) {
       wave = value;
     else if (key == "--save")
       save = value;
-    else if (key == "--pads" && pads(std::string(value), script))
+    else if (key == "--load-state")
+      state_in = value;
+    else if (const size_t colon = value.find(':'); key == "--save-state" && colon != value.npos) {
+      const auto r = std::from_chars(value.data(), value.data() + colon, state_at);
+      if (r.ec != std::errc{} || r.ptr != value.data() + colon || !state_at || colon + 1 == value.size())
+        return usage();
+      state_out = value.substr(colon + 1);
+    } else if (key == "--pads" && pads(std::string(value), script))
       ;
     else
       return usage();
@@ -173,16 +224,30 @@ int main(int argc, char **argv) {
   s32x_machine &m = *console.machine;
   if (!save.empty())
     console.restore(read(save));
+  const std::array<uint8_t, 32> program = program_identity();
+  uint64_t frame = 0;
+  if (!state_in.empty()) {
+    const std::vector<uint8_t> bytes = read(state_in);
+    if (const char *why = s32x_state_load(console.sound.get(), program.data(), bytes.data(), bytes.size(), 1)) {
+      std::cerr << "32x: the state was refused: " << why << '\n';
+      return 2;
+    }
+    frame = m.frames;
+    if (const auto after = script.lower_bound(frame); after != script.begin()) // what is held since before
+      genesis_runtime_set_pad1(m.genesis, std::prev(after)->second);
+  }
 #ifdef S32X_DISPLAY
   Display display;
   if (!display.start(s32x_compiled.sha256)) {
     std::cerr << SDL_GetError() << '\n';
     return 1;
   }
+  States states;
+  states.start(*console.sound, program, display, save, !script.empty());
 #endif
   std::vector<int16_t> heard, samples(2 * S32X_AUDIO_RING);
   bool left = false;
-  for (uint64_t frame = 0; !left && (!frames || frame < frames); ++frame) {
+  for (; !left && (!frames || frame < frames); ++frame) {
     if (const auto at = script.find(frame); at != script.end())
       genesis_runtime_set_pad1(m.genesis, at->second);
     const s32x_end end = s32x_run_frame(&m);
@@ -191,8 +256,11 @@ int main(int argc, char **argv) {
       heard.insert(heard.end(), samples.begin(), samples.begin() + 2 * count);
     if (end)
       break;
+    if (!state_out.empty() && m.frames == state_at && !write_state(state_out, *console.sound, program))
+      return 1;
 #ifdef S32X_DISPLAY
     display.sound(samples.data(), count);
+    states.frame(); // before the pause menu, which may load one
     left = !display.frame(m, !script.empty());
     if (display.reset()) { // the console switched off and on; the battery stays
       const std::vector<uint8_t> kept(m.save_bytes, m.save_bytes + m.save.storage_bytes);

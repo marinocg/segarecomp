@@ -236,15 +236,20 @@ static sh2_stop frame(void *ctx, const sh2_frame *f, uint32_t *handler) {
   return bus(ctx, f->vector_address, 4, 0, handler);
 }
 
+void s32x_cpu_connect(s32x_cpu *c, s32x_machine *m) {
+  c->m = m, c->span = 0;
+  c->cpu.ctx = c;
+  c->cpu.bus = bus, c->cpu.matches = matches, c->cpu.update_byte = update;
+  c->cpu.read_pair = pair, c->cpu.frame = frame;
+}
+
 void s32x_cpu_reset(s32x_cpu *c) {
   s32x_machine *m = c->m;
   const int id = c->id;
   const uint64_t waited = s32x_time(c);
   memset(c, 0, sizeof *c);
-  c->m = m, c->id = id, c->waited = waited;
-  c->cpu.ctx = c;
-  c->cpu.bus = bus, c->cpu.matches = matches, c->cpu.update_byte = update;
-  c->cpu.read_pair = pair, c->cpu.frame = frame;
+  s32x_cpu_connect(c, m);
+  c->id = id, c->waited = waited;
   c->cpu.sr = 0xf0;
   c->tier = 1, c->tocr = 0xe0, c->ocra = c->ocrb = 0xffff;
   c->frt_at = c->wdt_at = waited;

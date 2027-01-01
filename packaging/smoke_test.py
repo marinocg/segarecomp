@@ -330,7 +330,8 @@ def smoke_32x_runtime(package_root, compiler, env, tmp):
                                                "libs/core/include", "libs/media/include"))]
     host = [viewer / "include", viewer / "src", package_root / "sdl3" / "include"]
     genesis = [runtime / "platforms/genesis/runtime" / name for name in ("runtime.c", "vdp_render.c", "frame_export.c", "z80_machine.c", "genesis_audio.c", "genesis_mixer.c")]
-    units = [(unit, own, []) for unit in [*sorted(s32x.glob("*.c")), *genesis, runtime / "libs/device/sega/psg/src/sn76489.c", ym / "src/ym2612.cpp",
+    units = [(runtime / "platforms/genesis/runtime/genesis_snapshot.c", own, ["-DSEGARECOMP_GENESIS_SOUND"])]
+    units += [(unit, own, []) for unit in [*sorted(s32x.glob("*.c")), *genesis, runtime / "libs/device/sega/psg/src/sn76489.c", ym / "src/ym2612.cpp",
                                           *(ym / "third_party/ymfm" / name for name in ("ymfm_opn.cpp", "ymfm_adpcm.cpp", "ymfm_ssg.cpp")), runtime / "libs/media/src/sha256.cpp"]]
     units += [(s32x / "runner.cpp", own, []), (s32x / "runner.cpp", own + host, ["-DS32X_DISPLAY"])]
     for unit, includes, defines in units:

@@ -33,9 +33,9 @@ constexpr const char *kCacheVersion = "segarecomp.32x_build.objects.v1";
 constexpr const char *kViewerFoundation[] = {"sv_settings.c", "sv_layout.c", "sv_menu.c", "sv_rewind.c", "sv_state_store.c", "sv_state_service.c", "sv_input_state.c", "sv_input_diag.c", "sv_font.c", "sv_font_data.c", "sv_ui.c", "sv_host.c", "sv_pages.c", "sv_draw.c", "sv_canvas.c", "sv_canvas_view.c"};
 constexpr const char *kIncludes[] = {"platforms/32x", "platforms/genesis/runtime", "libs/cpu/m68k/include", "libs/codegen/c11/include", "libs/device/sega/genesis/include", "libs/device/sega/psg/include", "libs/device/sega/ym2612/include", "libs/device/sega/ym2612/third_party/ymfm", "libs/core/include", "libs/media/include"};
 constexpr const char *kRuntime[] = {
-    "platforms/32x/adapter.c", "platforms/32x/chip.c", "platforms/32x/cpu.c", "platforms/32x/machine.c", "platforms/32x/pwm.c", "platforms/32x/sound.c", "platforms/32x/video.c", "platforms/32x/runner.cpp",
+    "platforms/32x/adapter.c", "platforms/32x/chip.c", "platforms/32x/cpu.c", "platforms/32x/machine.c", "platforms/32x/pwm.c", "platforms/32x/sound.c", "platforms/32x/state.c", "platforms/32x/video.c", "platforms/32x/runner.cpp",
     "platforms/genesis/runtime/runtime.c", "platforms/genesis/runtime/vdp_render.c", "platforms/genesis/runtime/frame_export.c", "platforms/genesis/runtime/z80_machine.c",
-    "platforms/genesis/runtime/genesis_audio.c", "platforms/genesis/runtime/genesis_mixer.c", "libs/device/sega/psg/src/sn76489.c",
+    "platforms/genesis/runtime/genesis_audio.c", "platforms/genesis/runtime/genesis_mixer.c", "platforms/genesis/runtime/genesis_snapshot.c", "libs/device/sega/psg/src/sn76489.c",
     "libs/device/sega/ym2612/src/ym2612.cpp", "libs/device/sega/ym2612/third_party/ymfm/ymfm_opn.cpp",
     "libs/device/sega/ym2612/third_party/ymfm/ymfm_adpcm.cpp", "libs/device/sega/ym2612/third_party/ymfm/ymfm_ssg.cpp", "libs/media/src/sha256.cpp"};
 
@@ -257,6 +257,7 @@ class Builder {
         command.insert(command.end(), {cxx ? "-std=c++20" : "-std=c11", "-w", "-O" + o_.optimize});
         if (!cxx) command.insert(command.end(), {"-fno-stack-protector", "-fno-asynchronous-unwind-tables"});
         for (const char *dir : kIncludes) command.push_back("-I" + (o_.runtime_dir / dir).string());
+        if (unit.filename() == "genesis_snapshot.c") command.push_back("-DSEGARECOMP_GENESIS_SOUND");
         if (host) {
           material += "\n" + viewer_key_ + (cxx ? "-DS32X_DISPLAY" : "");
           for (const char *dir : {"libs/viewer/include", "libs/viewer/src"}) command.push_back("-I" + (o_.runtime_dir / dir).string());

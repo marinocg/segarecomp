@@ -6,6 +6,7 @@ usage: s32x_build_test.py SEGARECOMP CC
 import hashlib
 import json
 import pathlib
+import struct
 import subprocess
 import sys
 import tempfile
@@ -76,7 +77,10 @@ def cartridge():
         0c39 00a5 00a1 512b  ; cmpi.b #$a5,$a1512b
         66fe                 ; bne *                silence: the picture stays as it was
         33fc 83e0 00a1 5202  ; move.w #$83e0,$a15202  green: everything answered
+        33fc 8164 00c0 0004  ; picture chip: on, with its interrupt
+        46fc 2000            ; move #$2000,sr
         60fe                 ; bra *"""))
+    put(0x2ae, code("4e73"))   # rte: where the adapter's vector for it leads
     put(SOUND, code("3ea5 320010 18fe"))   # ld a,$a5; ld ($1000),a; jr *
     put(SUB, code("""
         d110 e080 2100       ; r1=$20004000, the picture is the SH-2's
@@ -100,7 +104,7 @@ def cartridge():
         0009
         e000                 ; becomes mov #$5a,r0
         d202 2201            ; r2=$20004028; mov.w r0,@r2
-        affe 0009            ; bra *
+        affd 0009            ; bra -2               and again, for ever
         0009 0009"""))
     put(SUB + 0x94, bytes.fromhex("0600008b 20004028"))
     put(SIZE - 2, b"\x4e\xf9")   # half a jump
@@ -126,13 +130,28 @@ def fix(rom):
     return bytes(rom)
 
 
+def sealed(state):
+    """The state with the checksum of its bytes (platforms/32x/state.c)."""
+    def mix(data):
+        mask, k = (1 << 64) - 1, 0xff51afd7ed558ccd
+        h = 0x9e3779b97f4a7c15 ^ len(data)
+        whole = len(data) // 8 * 8
+        for (word,) in struct.iter_unpack("<Q", data[:whole]):
+            h = (h ^ word) * k & mask
+            h ^= h >> 32
+        for byte in data[whole:]:
+            h = (h ^ byte) * k & mask
+        return h ^ h >> 29
+    return state[:88] + struct.pack("<Q", mix(state[:88]) ^ mix(state[96:])) + state[96:]
+
+
 def document(rom):
     sha = hashlib.sha256(rom).hexdigest()
     return {"format": "segarecomp-recompilation-map", "schema": 1, "platform": "32x", "identity": {"cartridge": sha},
             "provenance": {"tool": "test", "tool_version": "1", "human_reviewed": True, "evidence": "static-proven"},
             "sources": [{"id": "rom", "kind": "cartridge", "size": hex(len(rom)), "sha256": sha}],
             "main": [{"address": "0x0", "offset": "0x0", "length": hex(len(rom)), "roots": ["0x400"]},
-                     {"address": "0x880000", "offset": "0x0", "length": hex(len(rom)), "roots": ["0x880500"]},
+                     {"address": "0x880000", "offset": "0x0", "length": hex(len(rom)), "roots": ["0x8802ae", "0x880500"]},
                      {"address": "0xff0000", "offset": "0x480", "length": "0x10", "roots": ["0xff0000"]}],
             "jumps": [], "sub": [{"offset": hex(SUB), "length": "0x94", "ranges": ["0x0", "0x3c", "0x80", "0x14"], "patched": ["0x8a"]}],
             "sound": [{"parts": [{"address": "0x0", "length": "0x7", "offset": hex(SOUND)}]}]}
@@ -193,6 +212,7 @@ def main():
         # Green only when the 68000, both SH-2 and the sound processor have all done their part.
         assert pixels == b"\x00\xff\x00" * (320 * 224), pixels[:3].hex()
         assert wave.stat().st_size == 44 + 4 * (wave.stat().st_size // 4 - 11) and wave.read_bytes()[:4] == b"RIFF"
+        status0 = status
         assert play("whole", *full) == (status, first), "a run is not reproducible"
         status, short = play("whole", "--instruction-budget", "1000")
         assert status == 0 and short["end"] == "budget" and 1000 <= short["instructions"] < 1100, short
@@ -200,11 +220,43 @@ def main():
         (tmp / "other.32x").write_bytes(rom[:-1] + b"\x01")
         assert play("whole", "--instruction-budget", "1000", cartridge="other.32x")[0] == 2
 
+        # A state: going on from it ends as if nothing had happened, in the picture, the processors and the sound.
+        state, again, rest = tmp / "a.state", tmp / "b.state", tmp / "rest.wav"
+        assert play("whole", *full, "--save-state", f"3:{state}") == (status0, first), "saving a state changed the run"
+        play("whole", *full[:4], "--save-state", f"3:{again}")
+        assert state.read_bytes() == again.read_bytes(), "a state is not reproducible"
+        assert play("whole", *full[:6], "--sound", rest, "--load-state", state) == (status0, first)
+        tail = rest.read_bytes()[44:]
+        assert len(tail) > 8 * 735 * 4 and wave.read_bytes().endswith(tail), "the sound does not go on"
+        assert play("whole", *full[:4], "--load-state", state, "--save-state", f"7:{again}") == (status0, first)
+
+        # A damaged one, or one of another program, is refused; one with a right checksum and wrong contents does no harm.
+        good_state = state.read_bytes()
+        bad = tmp / "bad.state"
+
+        def refused(data, why):
+            bad.write_bytes(data)
+            code, said = play("whole", *full[:4], "--load-state", bad)
+            assert code == 2 and why in said, (code, said)
+
+        refused(b"", "not a 32X save state")
+        refused(good_state[:-1], "damaged")
+        refused(good_state[:200] + bytes([good_state[200] ^ 1]) + good_state[201:], "damaged")
+        refused(good_state[:8] + b"\x09" + good_state[9:], "another version")
+        refused(sealed(good_state[:40] + b"\x00\x01" + good_state[42:]), "another build")
+        refused(sealed(good_state[:12] + b"\xff\xff\xff\xff" + good_state[16:]), "damaged")
+        refused(sealed(good_state + b"\x00"), "damaged")
+        for i in range(24):
+            at = 96 + (len(good_state) - 96) * i // 24
+            bad.write_bytes(sealed(good_state[:at] + bytes([good_state[at] ^ (1 << i % 8)]) + good_state[at + 1:]))
+            assert play("whole", *full[:4], "--load-state", bad)[0] in (0, 2, 3), at
+
         # Code the map leaves out is a stop with its name, on each side.
         less = json.loads(json.dumps(good))
         less["main"].pop(1)
         status, said, log = build(less, "main")
         assert status == 0, log
+        assert play("main", *full[:4], "--load-state", state)[0] == 2, "a state of another program was taken"
         status, end = play("main", *full[:4])
         assert status == 3 and end["end"] == "main_missing" and end["pc"] == "0x880500", end
         less = json.loads(json.dumps(good))

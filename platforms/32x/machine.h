@@ -229,6 +229,7 @@ void s32x_stop(s32x_machine *, s32x_end, unsigned cpu, uint32_t pc, uint32_t add
 void s32x_ignore(s32x_machine *, uint32_t address);
 
 // cpu.c
+void s32x_cpu_connect(s32x_cpu *, s32x_machine *); // its links to the machine, which a state does not hold
 void s32x_cpu_reset(s32x_cpu *);
 void s32x_cpu_start(s32x_cpu *, uint32_t pc, uint32_t sp, uint32_t vbr);
 void s32x_cpu_run(s32x_cpu *, uint64_t until);
