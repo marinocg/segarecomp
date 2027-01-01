@@ -644,7 +644,7 @@ static int hint_controller(const SvHost *h, HintPart *out) {
     return 4;
   }
   back = type == SDL_GAMEPAD_TYPE_PS5 ? "Create" : type == SDL_GAMEPAD_TYPE_PS4 ? "Share" : sony ? "Select" : nintendo ? "-" : type == SDL_GAMEPAD_TYPE_XBOXONE ? "View" : "Back";
-  if (h->cfg.system == SV_SYSTEM_SATURN) { out[0] = (HintPart){"Hold", 0}; out[1] = (HintPart){back, 1}; return 2; }
+  if (sv_system_has_triggers(h->cfg.system)) { out[0] = (HintPart){"Hold", 0}; out[1] = (HintPart){back, 1}; return 2; }
   out[0] = (HintPart){back, 1};
   out[1] = (HintPart){"menu", 0};
   return 2;

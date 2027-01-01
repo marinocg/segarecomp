@@ -36,7 +36,8 @@ int dc_sound_start(const uint8_t *driver) {
   memset(arm7_ram, 0, sizeof arm7_ram);
   memset(dc_sound_registers, 0, sizeof dc_sound_registers);
   REG(ARM_RESET) = 1;  // held
-  arm7_altered = 0, sample = 0, touched = 0, touched_end = size, dc_audio_count = 0;
+  memset(&arm, 0, sizeof arm);
+  arm7_altered = 0, sample = 0, from_arm = 0, touched = 0, touched_end = size, dc_audio_count = 0;
   dc_synth_start();
   return 1;
 }

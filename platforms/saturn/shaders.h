@@ -1,7 +1,7 @@
-// Made by tools/saturn_shaders.py from shaders/. Do not edit.
+// Made by tools/gpu_shaders.py from shaders/. Do not edit.
 #pragma once
 #include <cstdint>
-// sources ca1245188e7b556d7070e02dd7f921eafb9db8ccac38dd510d7654978080506a
+// sources 4b523aa54b48d44338480c1be0b0f2ec976b0c362f3c18c04a50541d2d1840a2
 namespace shaders {
 inline constexpr uint32_t full_vert_spv[] = {
 0x7230203,0x10000,0x8000b,0x22,0x0,0x20011,0x1,0x6000b,0x1,0x4c534c47,0x6474732e,0x3035342e,

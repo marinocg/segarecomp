@@ -36,4 +36,4 @@ The experiment took its roots from a text file and had no sound: for one driver,
 - **Not compared with a console or a recording.** The speed of the filter's envelope, its resonance, and the output's 18-bit mode are the least certain.
 - Not there: the chip's own DMA (a typed stop), MIDI, CD audio tracks.
 - A driver that loads further code from another file is not covered by schema 1, which has one driver.
-- Still no window, launcher entry, memory card or saved state.
+- Still no window or launcher entry (both since ADR 0429), memory card or saved state.

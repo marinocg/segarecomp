@@ -11,9 +11,8 @@ uint8_t arm7_ram[ARM7_RAM_BYTES];
 uint32_t dc_pvr[0x800];
 dc_counts dc_statistics;
 uint32_t *dc_profile;
-int dc_skip_drawing;
-uint32_t dc_buttons;
-uint8_t dc_stick[2] = {128, 128};
+void (*dc_between)(void);
+dc_pad dc_pads[4] = {{0, 128, 128, 0, 0, 1}, {0, 128, 128, 0, 0, 0}, {0, 128, 128, 0, 0, 0}, {0, 128, 128, 0, 0, 0}};
 
 static struct { sh4_function run; unsigned label; } dispatch[SH4_RAM_BYTES / 2];
 static uint8_t *pristine;
@@ -112,7 +111,8 @@ static uint8_t *memory(uint32_t a, uint32_t bytes) {  // plain memory, or null
 }
 void dc_copy_in(uint32_t to, const void *from, uint32_t bytes) {
   uint8_t *p = memory(to, bytes);
-  if (p) {
+  if (p && bytes) {
+    if (p >= dc_vram && p < dc_vram + DC_VRAM_BYTES) dc_video_touched((uint32_t)(p - dc_vram), bytes);
     memcpy(p, from, bytes);
     if (p >= dc_sound_ram && p < dc_sound_ram + DC_SOUND_RAM_BYTES) dc_sound_touched((uint32_t)(p - dc_sound_ram), bytes);
     return;
@@ -125,7 +125,11 @@ void dc_copy_in(uint32_t to, const void *from, uint32_t bytes) {
 }
 void dc_read_out(uint32_t from, void *to, uint32_t bytes) {
   const uint8_t *p = memory(from, bytes);
-  if (p) { memcpy(to, p, bytes); return; }
+  if (p && bytes) {
+    if (p >= dc_vram && p < dc_vram + DC_VRAM_BYTES) dc_video_needed((uint32_t)(p - dc_vram), bytes);
+    memcpy(to, p, bytes);
+    return;
+  }
   for (uint32_t k = 0; k + 4 <= bytes; k += 4) {
     const uint32_t v = sh4_bus_read((from + k) & 0x1fffffffu, 4);
     memcpy((uint8_t *)to + k, &v, 4);
@@ -138,8 +142,9 @@ static void accelerator(uint32_t to, const uint8_t *data, uint32_t bytes) {
   if (to & 0x1000000u) {  // textures; SB_LMMODE0 chooses the path
     const int path32 = SB(0x5f6884u) & 1u;
     for (uint32_t k = 0; k < bytes; k += 4) {
-      const uint32_t a = (to + k) & 0x7ffffcu;
-      memcpy(dc_vram + (path32 ? dc_vram32(a) : a), data + k, 4);
+      const uint32_t a = (to + k) & 0x7ffffcu, at = path32 ? dc_vram32(a) : a;
+      if (path32 || !k) dc_video_touched(at, path32 ? 4 : bytes);
+      memcpy(dc_vram + at, data + k, 4);
     }
   } else if (to & 0x800000u) dc_yuv_write(data, bytes);
   else dc_ta_write(data, bytes);
@@ -289,12 +294,11 @@ static void device_write(uint32_t a, uint32_t v) {
     const uint32_t offset = a & 0x1ffcu;
     if (offset == 0x00 || offset == 0x04 || offset == 0x10c) return;
     PVR(offset) = v;
+    if (offset >= 0x1000) dc_colours_touched((offset - 0x1000) / 4);
     if (offset == 0x08 && (v & 1u)) dc_ta_reset();
     else if (offset == 0x14) {
       const double start = dc_seconds();
-      sh4_host_rounding(0);
-      if (!dc_skip_drawing) dc_render();
-      sh4_host_rounding(dc_cpu.fpscr);
+      dc_render();
       dc_statistics.render_seconds += dc_seconds() - start;
       ++dc_statistics.renders;
       dc_raise_later(DC_RENDER_VIDEO, 600000);
@@ -354,7 +358,9 @@ uint32_t sh4_bus_read(uint32_t a, unsigned width) {
   if (p >= 0x1f000000u) return onchip_read(p | 0xe0000000u);
   if ((p & 0x1c000000u) == 0x0c000000u) { memcpy(&v, sh4_ram + (p & 0xffffffu), width); return v; }
   if ((p & 0x1c000000u) == 0x04000000u) {
-    memcpy(&v, dc_vram + (p & 0x1000000u ? dc_vram32(p & 0x7fffffu) : p & 0x7fffffu), width);
+    const uint32_t at = p & 0x1000000u ? dc_vram32(p & 0x7fffffu) : p & 0x7fffffu;
+    dc_video_needed(at, width);
+    memcpy(&v, dc_vram + at, width);
     return v;
   }
   if (p < 0x240000u) return 0;  // the firmware and its settings, which we do not have
@@ -382,7 +388,11 @@ void sh4_bus_write(uint32_t a, uint32_t v, unsigned width) {
   const uint32_t p = a & 0x1fffffffu;
   if (p >= 0x1f000000u) { onchip_write(p | 0xe0000000u, v); return; }
   if ((p & 0x1c000000u) == 0x0c000000u) memcpy(sh4_ram + (p & 0xffffffu), &v, width);
-  else if ((p & 0x1c000000u) == 0x04000000u) memcpy(dc_vram + (p & 0x1000000u ? dc_vram32(p & 0x7fffffu) : p & 0x7fffffu), &v, width);
+  else if ((p & 0x1c000000u) == 0x04000000u) {
+    const uint32_t at = p & 0x1000000u ? dc_vram32(p & 0x7fffffu) : p & 0x7fffffu;
+    dc_video_touched(at, width);
+    memcpy(dc_vram + at, &v, width);
+  }
   else if (p >= 0x10000000u && p < 0x14000000u && width == 4) accelerator(p, (const uint8_t *)&v, 4);
   else if (p >= 0x5f6000u && p < 0x5fa000u) device_write(p & ~3u, v);
   else if (p >= 0x700000u && p < 0x708000u) dc_sound_write(p & 0x7fffu, v, width), SB(0x5f6904u) = (SB(0x5f6904u) & ~2u) | (dc_sound_interrupt() ? 2u : 0);
@@ -417,6 +427,11 @@ void sh4_prefetch(uint32_t a) {  // a store queue goes out
 int dc_start(const uint8_t *image, size_t size, const uint8_t *header, const uint8_t *driver, const dc_disc *disc) {
   const uint32_t base = sh4_image.base & 0xffffffu;
   if (size != sh4_image.size || base + size > SH4_RAM_BYTES || !dc_sound_start(driver)) return 0;
+  dc_video_start();
+  memset(sh4_ram, 0, sizeof sh4_ram), memset(dc_vram, 0, sizeof dc_vram), memset(dc_pvr, 0, sizeof dc_pvr);
+  memset(system_bus, 0, sizeof system_bus), memset(queue, 0, sizeof queue), memset(onchip_ram, 0, sizeof onchip_ram);
+  memset(ccn, 0, sizeof ccn), memset(bsc, 0, sizeof bsc), memset(dmac, 0, sizeof dmac), memset(intc, 0, sizeof intc), memset(cpg, 0, sizeof cpg);
+  memset(timer, 0, sizeof timer), memset(due, 0, sizeof due), timer_start = 0;
   memcpy(sh4_ram + 0x8000, header, 0x8000);
   memcpy(sh4_ram + base, image, size);
   free(pristine);
@@ -445,7 +460,6 @@ int dc_start(const uint8_t *image, size_t size, const uint8_t *header, const uin
   line = 0;
   slice_end = DC_LINE_CYCLES;
   dc_cpu.left = DC_LINE_CYCLES;
-  dc_ta_reset();
   dc_firmware_start(disc);
   return 1;
 }
@@ -494,6 +508,11 @@ dc_stop dc_run_field(void) {
           check_code(NULL);
         }
         deliver();
+        if (dc_between && !(line & 31u)) {
+          sh4_host_rounding(0);
+          dc_between();
+          sh4_host_rounding(c->fpscr);
+        }
         continue;
       }
       deliver();

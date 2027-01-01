@@ -61,7 +61,7 @@ def main():
     a.work.mkdir(parents=True, exist_ok=True)
 
     def play(k):
-        command = [next(f for f in a.work.iterdir() if f.stem == "program"), a.disc, "--instruction-budget", str(10 ** 13), "--sparse", "1", *runs[k]]
+        command = [next(f for f in a.work.iterdir() if f.stem == "program"), a.disc, "--instruction-budget", str(10 ** 13), *runs[k]]
         ran = subprocess.run(command, capture_output=True, text=True, timeout=a.timeout)
         (a.work / f"run-{k}.txt").write_text(ran.stdout + ran.stderr)
         return ran.returncode, ran.stdout + ran.stderr

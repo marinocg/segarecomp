@@ -6,11 +6,12 @@
 
 #define SV_SETTINGS_MAX_TEXT 32768u
 
-static const char *const system_keys[SV_SYSTEM_COUNT] = {"genesis", "sms", "saturn"};
+static const char *const system_keys[SV_SYSTEM_COUNT] = {"genesis", "sms", "saturn", "dreamcast"};
 static const char *const action_keys[SV_ACT_COUNT] = {"up", "down", "left", "right", "b1", "b2", "b3", "start", "pause", "b4", "b5", "b6", "l", "r", "mode"};
 static const char *const preset_names[SV_CRT_COUNT] = {"Pixel Perfect", "CRT Soft", "CRT Classic", "CRT Arcade", "Custom"};
 
-const char *sv_system_name(SvSystem system) { return system == SV_SYSTEM_SMS ? "Master System" : system == SV_SYSTEM_SATURN ? "Saturn" : "Genesis"; }
+const char *sv_system_name(SvSystem system) { return system == SV_SYSTEM_SMS ? "Master System" : system == SV_SYSTEM_SATURN ? "Saturn" : system == SV_SYSTEM_DREAMCAST ? "Dreamcast" : "Genesis"; }
+int sv_system_has_triggers(SvSystem system) { return system == SV_SYSTEM_SATURN || system == SV_SYSTEM_DREAMCAST; }
 const char *sv_system_key(SvSystem system) { return system_keys[(unsigned)system < SV_SYSTEM_COUNT ? (unsigned)system : 0u]; }
 const char *sv_crt_preset_name(SvCrtPreset preset) { return (unsigned)preset < SV_CRT_COUNT ? preset_names[preset] : preset_names[0]; }
 
@@ -18,17 +19,18 @@ const char *sv_action_label(SvSystem system, SvAction action) {
   static const char *const genesis[SV_ACT_COUNT] = {"Up", "Down", "Left", "Right", "A", "B", "C", "Start", "-", "X", "Y", "Z", "-", "-", "Mode"};
   static const char *const sms[SV_ACT_COUNT] = {"Up", "Down", "Left", "Right", "Button 1", "Button 2", "-", "-", "Pause", "-", "-", "-", "-", "-", "-"};
   static const char *const saturn[SV_ACT_COUNT] = {"Up", "Down", "Left", "Right", "A", "B", "C", "Start", "-", "X", "Y", "Z", "L", "R", "-"};
+  static const char *const dreamcast[SV_ACT_COUNT] = {"Up", "Down", "Left", "Right", "A", "B", "-", "Start", "-", "X", "Y", "-", "L", "R", "-"};
   if ((unsigned)action >= SV_ACT_COUNT) return "-";
-  return system == SV_SYSTEM_SMS ? sms[action] : system == SV_SYSTEM_SATURN ? saturn[action] : genesis[action];
+  return system == SV_SYSTEM_SMS ? sms[action] : system == SV_SYSTEM_SATURN ? saturn[action] : system == SV_SYSTEM_DREAMCAST ? dreamcast[action] : genesis[action];
 }
 
 int sv_action_available(SvSystem system, int player, SvAction action) {
   if (player < 0 || player >= SV_PLAYERS || (unsigned)action >= SV_ACT_COUNT) return 0;
   switch (action) {
     case SV_ACT_UP: case SV_ACT_DOWN: case SV_ACT_LEFT: case SV_ACT_RIGHT: case SV_ACT_BUTTON1: case SV_ACT_BUTTON2: return 1;
-    case SV_ACT_BUTTON3: case SV_ACT_START: return system != SV_SYSTEM_SMS;
-    case SV_ACT_BUTTON4: case SV_ACT_BUTTON5: case SV_ACT_BUTTON6: return system != SV_SYSTEM_SMS;
-    case SV_ACT_SHOULDER_L: case SV_ACT_SHOULDER_R: return system == SV_SYSTEM_SATURN;
+    case SV_ACT_BUTTON3: case SV_ACT_BUTTON6: return system != SV_SYSTEM_SMS && system != SV_SYSTEM_DREAMCAST;
+    case SV_ACT_START: case SV_ACT_BUTTON4: case SV_ACT_BUTTON5: return system != SV_SYSTEM_SMS;
+    case SV_ACT_SHOULDER_L: case SV_ACT_SHOULDER_R: return sv_system_has_triggers(system);
     case SV_ACT_MODE: return system == SV_SYSTEM_GENESIS;
     case SV_ACT_PAUSE: return system == SV_SYSTEM_SMS && player == 0; /* the Pause button is a console button, wired to Player 1's slot only */
     default: return 0;
@@ -88,10 +90,12 @@ void sv_bindings_defaults(SvSettings *s, SvSystem system) {
     b->key[1][SV_ACT_BUTTON4] = SV_KEY_Y; b->key[1][SV_ACT_BUTTON5] = SV_KEY_G; b->key[1][SV_ACT_BUTTON6] = SV_KEY_H;
   }
   if (system == SV_SYSTEM_GENESIS) { b->key[0][SV_ACT_MODE] = SV_KEY_Q; b->key[1][SV_ACT_MODE] = SV_KEY_T; }   /* ADR 0426 */
-  if (system == SV_SYSTEM_SATURN) {   /* Q and W as L and R; Player 2: B N */
+  if (sv_system_has_triggers(system)) {   /* Q and W as L and R; Player 2: B N */
     b->key[0][SV_ACT_SHOULDER_L] = SV_KEY_Q; b->key[0][SV_ACT_SHOULDER_R] = SV_KEY_W;
     b->key[1][SV_ACT_SHOULDER_L] = SV_KEY_B; b->key[1][SV_ACT_SHOULDER_R] = SV_KEY_N;
   }
+  if (system == SV_SYSTEM_DREAMCAST)   /* A B below X Y; no third column */
+    for (p = 0; p < SV_PLAYERS; ++p) b->key[p][SV_ACT_BUTTON3] = b->key[p][SV_ACT_BUTTON6] = 0;
   /* Gamepads: the same layout for both players (each player uses the pad assigned to its slot). */
   for (p = 0; p < SV_PLAYERS; ++p) {
     b->pad[p][SV_ACT_UP] = SV_PAD_DPAD_UP; b->pad[p][SV_ACT_DOWN] = SV_PAD_DPAD_DOWN; b->pad[p][SV_ACT_LEFT] = SV_PAD_DPAD_LEFT;
@@ -104,6 +108,10 @@ void sv_bindings_defaults(SvSettings *s, SvSystem system) {
     if (system == SV_SYSTEM_SATURN) {
       b->pad[p][SV_ACT_BUTTON3] = SV_PAD_RSHOULDER; b->pad[p][SV_ACT_START] = SV_PAD_START;
       b->pad[p][SV_ACT_BUTTON4] = SV_PAD_WEST; b->pad[p][SV_ACT_BUTTON5] = SV_PAD_NORTH; b->pad[p][SV_ACT_BUTTON6] = SV_PAD_LSHOULDER;
+      b->pad[p][SV_ACT_SHOULDER_L] = SV_PAD_LTRIGGER; b->pad[p][SV_ACT_SHOULDER_R] = SV_PAD_RTRIGGER;
+    }
+    if (system == SV_SYSTEM_DREAMCAST) {   /* where they are on its own pad */
+      b->pad[p][SV_ACT_START] = SV_PAD_START; b->pad[p][SV_ACT_BUTTON4] = SV_PAD_WEST; b->pad[p][SV_ACT_BUTTON5] = SV_PAD_NORTH;
       b->pad[p][SV_ACT_SHOULDER_L] = SV_PAD_LTRIGGER; b->pad[p][SV_ACT_SHOULDER_R] = SV_PAD_RTRIGGER;
     }
   }
@@ -120,6 +128,7 @@ void sv_settings_defaults(SvSettings *s) {
   sv_bindings_defaults(s, SV_SYSTEM_GENESIS);
   sv_bindings_defaults(s, SV_SYSTEM_SMS);
   sv_bindings_defaults(s, SV_SYSTEM_SATURN);
+  sv_bindings_defaults(s, SV_SYSTEM_DREAMCAST);
 }
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }

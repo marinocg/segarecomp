@@ -14,6 +14,10 @@ Releases are published on the [Releases](../../releases) page. This file records
   [recompilation map](docs/product/32x-recompilation-map.md); segarecomp-patches has maps for After Burner Complete, Knuckles' Chaotix, Pitfall: The Mayan Adventure and Star Wars Arcade. They were tested with automatic input only.
   Save states, Resume and rewind work as on the other consoles; a state belongs to one build of the game (ADR 0425).
   A library with a 32X game is opened read-only by older releases.
+* **Dreamcast (experimental, ADR 0427 to 0429).** A Dreamcast disc as a CHD can be added to the launcher, or built with `segarecomp dreamcast build`. The SH-4 program and the game's own sound driver run as compiled code; no BIOS is
+  needed. A game needs a [recompilation map](docs/product/dreamcast-recompilation-map.md); segarecomp-patches has maps for Ikaruga (Japan) and Namco Museum (USA). They were tested with automatic input only. The analog stick and the triggers
+  work. **Video & Display > Renderer** offers the hardware renderer with the options Saturn has: internal resolution, antialiasing, smooth textures and Smooth Motion. Only a software Vulkan was tested so far. There is no memory card
+  yet, so games forget their progress, and there are no save states. A library with a Dreamcast game is opened read-only by older releases.
 * **Mods can draw a game anew on the graphics processor (experimental, Genesis).** A native mod with the new capability `render.canvas` describes a scene of models, cameras and light, and the viewer draws it at
   the window's resolution in place of the game's picture (ADR 0419). **F2** switches between the two at any time, **Shift+F2** shows them side by side, **F4** changes the camera and **F6** opens a photo
   mode. **Video & Display > Mod Picture Options** has the mod's own options, presets, resolution, anti-aliasing, shadows, reflections, detail, glow, field of view and colours, saved for each game. Smooth

@@ -507,7 +507,7 @@ def check_consistency(ledger, texts):
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
         if line.startswith("|") and len(cells) >= 3:
             rows[re.sub(r"[\[\]]|\(.*?\)", "", cells[0]).strip().lower()] = cells[1].lower()
-    names = {"genesis": "genesis / mega drive", "master_system": "master system", "sega_cd": "sega cd", "game_gear": "game gear", "sega_32x": "32x", "saturn": "saturn"}
+    names = {"genesis": "genesis / mega drive", "master_system": "master system", "sega_cd": "sega cd", "game_gear": "game gear", "sega_32x": "32x", "saturn": "saturn", "dreamcast": "dreamcast"}
     for platform in ledger.get("platforms", []):
         key = names.get(platform.get("id"))
         if key is None or key not in rows:

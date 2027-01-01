@@ -152,7 +152,7 @@ uint32_t dc_maple(uint32_t list) {
     const uint32_t to = (get(list + 4) & 0x1fffffffu) | 0x80000000u, frame = get(list + 8), command = frame & 0xffu, device = frame >> 8 & 0xffu, from = frame >> 16 & 0xffu;
     const unsigned port = head >> 16 & 3u;
     uint32_t answer[30] = {0}, count = 0, code = 0;
-    if (port == 0 && (device & 0x3fu) == 0x20u) {
+    if (dc_pads[port].connected && (device & 0x3fu) == 0x20u) {
       answer[0] = 0x01000000u;  // a controller, high byte first
       if (command == 1 || command == 2) {
         code = 5, count = 28;
@@ -165,8 +165,9 @@ uint32_t dc_maple(uint32_t list) {
         answer[27] = 0x01f401aeu;
       } else if (command == 9) {
         code = 8, count = 3;
-        answer[1] = ~dc_buttons & 0xffffu;
-        answer[2] = (uint32_t)dc_stick[0] | (uint32_t)dc_stick[1] << 8 | 0x80800000u;
+        const dc_pad *pad = dc_pads + port;
+        answer[1] = (~(uint32_t)pad->buttons & 0xffffu) | (uint32_t)pad->right << 16 | (uint32_t)pad->left << 24;
+        answer[2] = (uint32_t)pad->x | (uint32_t)pad->y << 8 | 0x80800000u;
       } else if (command == 3 || command == 4) code = 7;
       else code = 0xfe;  // not understood
     }

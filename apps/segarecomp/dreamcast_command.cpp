@@ -19,13 +19,13 @@ namespace {
 
 constexpr const char *kRuntime[] = {
     "platforms/dreamcast/arm7.c",      "platforms/dreamcast/cpu.c",     "platforms/dreamcast/firmware.c", "platforms/dreamcast/machine.c", "platforms/dreamcast/sound.c",
-    "platforms/dreamcast/synth.c",     "platforms/dreamcast/video.c",   "platforms/dreamcast/runner.cpp", "libs/media/src/chd.cpp",        "libs/media/src/disc.cpp",
+    "platforms/dreamcast/synth.c",     "platforms/dreamcast/raster.c",  "platforms/dreamcast/video.c",   "platforms/dreamcast/runner.cpp", "libs/media/src/chd.cpp",        "libs/media/src/disc.cpp",
     "libs/media/src/iso9660.cpp",      "libs/media/src/patch_archive.cpp", "libs/media/src/patch_bps.cpp", "libs/media/src/sha256.cpp"};
 constexpr const char *kIncludes[] = {"platforms/dreamcast", "libs/codegen/c11/include", "libs/media/include"};
 constexpr const char *kHeaders[] = {"platforms/dreamcast", "libs/codegen/c11/include", "libs/media/include", "libs/media/src"};
 // The program sets its own rounding, and its results must not depend on the compiler's taste.
 constexpr const char *kFlags[] = {"-ffp-contract=off", "-frounding-math"};
-constexpr RuntimeSpec kSpec{"dreamcast", "segarecomp.dreamcast_build.objects.v1", kRuntime, kIncludes, kHeaders, nullptr, kFlags};
+constexpr RuntimeSpec kSpec{"dreamcast", "segarecomp.dreamcast_build.objects.v1", kRuntime, kIncludes, kHeaders, "DREAMCAST_DISPLAY", kFlags};
 
 constexpr std::uint32_t kDriverHeader = 0x20;  // of the usual sound driver's file; the rest goes to the start of sound memory
 

@@ -67,6 +67,8 @@ typedef struct SvHostConfig {
   int want_gpu;                /* ADR 0398: open the window on SDL's GPU interface if a graphics processor supports it, so that the adapter can draw on it (sv_host_gpu) */
   void (*repaint)(void *ctx);  /* ADR 0399: an option of the hardware renderer changed in the pause menu: draw the shown moment again and hand it to sv_host_show_fine. Optional */
   void *repaint_ctx;
+  void (*picture)(void *ctx);  /* ADR 0429: somebody wants the picture behind the one of sv_host_show_fine now (a screenshot): hand it over with sv_host_keep_picture. For an adapter that only draws it then. Optional */
+  void *picture_ctx;
 } SvHostConfig;
 
 /* Opens SDL video (+ gamepad when available), the window and the renderer, and loads the persistent settings. NULL on failure. */

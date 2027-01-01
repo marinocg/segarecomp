@@ -7,7 +7,7 @@ is moved before it runs. A **recompilation map** names those for one exact disc.
 A map holds paths, offsets, lengths, addresses and SHA-256 digests and **no bytes of the game**. It is data without authority: the program is compared with the code it was compiled from while it runs. A wrong or incomplete map ends in a typed stop, never in other
 behavior.
 
-Dreamcast support is an experiment: the built program has no window and is not in the launcher.
+Dreamcast support is an experiment. The [launcher](launcher-library.md) finds the map of a game, builds it and plays it; the commands below do the same by hand ([ADR 0429](../decisions/0429-dreamcast-window-and-hardware-renderer.md)).
 
 ## Use
 

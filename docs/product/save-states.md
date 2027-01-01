@@ -28,6 +28,7 @@ choice. **A state is never loaded when a game starts.**
   game's recompilation map a state may be refused, while the game's own backup RAM is kept. Rewind keeps one moment a second.
 * **32X** (experimental): game saves, five numbered states plus a quick slot and rewind ([ADR 0425](../decisions/0425-32x-save-states.md)). A state is bound to the exact cartridge and build, as on Saturn; the
   game's own save is kept. The battery memory is part of a state, as on Genesis.
+* **Dreamcast** (experimental): none yet, and no memory card either.
 * Cartridge memory is supported for the cartridges Segarecomp already emulates: header-declared byte-wide SRAM and the Sega-board X24C01 serial EEPROM (Genesis). No new chip is guessed from a title.
 * **Not offered, with the reason shown in the menu:** a session that records input or replays a script (a restore would rewrite the history the recording describes), a session with no save folder
   (a program started outside the launcher), and a Sega CD program built with the main-side Z80 but without its sound devices, or a diagnostic/build session.

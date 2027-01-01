@@ -66,9 +66,9 @@ C_UNITS = [("platforms/genesis/runtime/mod_scheduler.c", []), ("platforms/genesi
 
 # `segarecomp saturn build` compiles every C file of the folder and reset.cpp, with and without the viewer, and with these include directories only (ADR 0389).
 SATURN_INCLUDES = ["platforms/saturn", "libs/codegen/c11/include", "libs/cpu/m68k/include", "libs/media/include"]
-# `segarecomp dreamcast build` (ADR 0428): every C file of the folder, the runner, and what reads the disc.
+# `segarecomp dreamcast build` (ADR 0428, 0429): every C file of the folder, the runner with and without the viewer, and what reads the disc.
 DREAMCAST_INCLUDES = ["platforms/dreamcast", "libs/codegen/c11/include", "libs/media/include"]
-DREAMCAST_CXX = [("platforms/dreamcast/runner.cpp", []), *((f"libs/media/src/{name}.cpp", []) for name in ("chd", "disc", "iso9660", "patch_archive", "patch_bps", "sha256"))]
+DREAMCAST_CXX = [("platforms/dreamcast/runner.cpp", []), ("platforms/dreamcast/runner.cpp", ["-DDREAMCAST_DISPLAY"]), *((f"libs/media/src/{name}.cpp", []) for name in ("chd", "disc", "iso9660", "patch_archive", "patch_bps", "sha256"))]
 VIEWER_INCLUDES = ["libs/viewer/include", "libs/viewer/src"]
 
 
@@ -88,7 +88,7 @@ def main():
         viewer_c = [(p.relative_to(root).as_posix(), []) for p in sorted((root / "libs" / "viewer" / "src").glob("*.c"))]
         groups = ((cxx, "-std=c++20", CXX_UNITS, CXX_INCLUDES), (cc, "-std=c11", C_UNITS, C_INCLUDES), (cxx, "-std=c++20", saturn_cxx, SATURN_INCLUDES + VIEWER_INCLUDES),
                   (cc, "-std=c11", saturn_c, SATURN_INCLUDES), (cc, "-std=c11", viewer_c, VIEWER_INCLUDES),
-                  (cc, "-std=c11", dreamcast_c, DREAMCAST_INCLUDES), (cxx, "-std=c++20", DREAMCAST_CXX, DREAMCAST_INCLUDES))
+                  (cc, "-std=c11", dreamcast_c, DREAMCAST_INCLUDES), (cxx, "-std=c++20", DREAMCAST_CXX, DREAMCAST_INCLUDES + VIEWER_INCLUDES))
         for compiler, std, units, includes in groups:
             for rel, defs in units:
                 if not covered(rel, dirs, files):

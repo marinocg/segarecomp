@@ -14,6 +14,7 @@
 #include "segarecomp/machine/sega_cd/boot_contract.hpp"
 #include "segarecomp/mod_disc.hpp"
 #include "segarecomp/saturn_disc.hpp"
+#include "dreamcast/disc.hpp"
 #include "segarecomp/sha256.hpp"
 
 #include <algorithm>
@@ -367,6 +368,12 @@ bool saturn_container(const fs::path &path) {
   std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   return ext == ".chd" || ext == ".iso" || (ext == ".cue" && segarecomp::looks_like_saturn_disc(path));
 }
+// A GD-ROM is a Dreamcast disc, and no other console has one.
+bool dreamcast_container(const fs::path &path) {
+  std::string ext = utf8(path.extension());
+  std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return ext == ".chd" && segarecomp::read_chd_tracks(path).gd;
+}
 // What its header says, and that there is room for the SH-2 part of the header.
 bool is_32x_cartridge(std::span<const std::uint8_t> bytes) {
   static constexpr std::string_view name = "SEGA 32X";
@@ -374,9 +381,22 @@ bool is_32x_cartridge(std::span<const std::uint8_t> bytes) {
 }
 }  // namespace
 
+bool one_file_disc(const fs::path &path) { return dreamcast_container(path) || segarecomp::looks_like_saturn_disc(path); }
+
 RomView inspect_rom_file(const fs::path &path, const Layout &layout) {
   RomView view;
   view.path = path;
+  if (dreamcast_container(path)) {   // ADR 0429: a disc is identified by its boot header and boot program, as its map is
+    view.title = clean_title(utf8(path.stem()));
+    const segarecomp::dreamcast::Disc disc(path);
+    const auto boot = disc.error.empty() ? disc.boot() : segarecomp::dreamcast::Disc::Boot{{}, {}, {}, disc.error, {}};
+    view.supported_platform = boot.error.empty();
+    view.platform_id = view.supported_platform ? "dreamcast" : "";
+    view.platform = view.supported_platform ? "Dreamcast" : "Unrecognized disc";
+    view.sha256 = boot.identity;
+    view.error = boot.error;
+    return view;
+  }
   if (saturn_container(path)) {   // ADR 0390: a disc is identified by its data track, whatever holds it
     const segarecomp::SaturnDisc disc = segarecomp::identify_saturn_disc(path);
     view.supported_platform = disc.error.empty();
@@ -465,7 +485,7 @@ std::string native_audio_identity(const Layout &layout) {
 // manifest's content digest), so a different declaration or manifest always selects a fresh cache entry.
 std::string platform_key(const RomView &rom, const Layout *layout_for_key) {
   // ADR 0390: another map or BIOS image makes another program.
-  if (rom.platform_id == "32x") return "32x:map=" + rom.recomp_map_sha256;
+  if (rom.platform_id == "32x" || rom.platform_id == "dreamcast") return rom.platform_id + ":map=" + rom.recomp_map_sha256;
   if (rom.platform_id == "saturn") return "saturn:map=" + rom.recomp_map_sha256 + ":firmware=" + rom.firmware_sha256;
   // Compatibility keeps the historical Genesis key; Optimized adds the policy, so the two never share a cache entry (ADR 0096).
   if (rom.platform_id != "master-system") {
@@ -519,7 +539,7 @@ fs::path entry_dir(const RomView &rom, const Layout &layout) {
   if (rom.luau_mod() && !rom.luau_native && !rom.luau_data) variant += "|luau=" + rom.luau_identity + ":" + rom.luau_effective_sha256 + ":luau-" + rom.luau_pin;
   // SEG-143-T008: a native ABI 2 mod: package identity (which names every payload digest, the capabilities and the ABI), the effective image and the ABI; the host compiler is part of the product build identity below.
   if (rom.luau_mod() && rom.luau_native) variant += "|natmod=" + rom.luau_identity + ":" + rom.luau_effective_sha256 + ":" + rom.luau_pin;
-  if (rom.platform_id != "master-system" && rom.platform_id != "saturn" && rom.platform_id != "32x") variant += "|audio=" + native_audio_identity(layout);
+  if (rom.platform_id != "master-system" && rom.platform_id != "saturn" && rom.platform_id != "32x" && rom.platform_id != "dreamcast") variant += "|audio=" + native_audio_identity(layout);
   const std::string key = rom.sha256 + variant + "|cli-" + std::to_string(static_cast<unsigned long long>(cli_size)) + "-" + std::to_string(static_cast<long long>(cli_time)) + "|" SEGARECOMP_LAUNCHER_VERSION "|" + platform_key(rom, &layout) + "|" + host_arch() + "|" +
                           SDL_GetPlatform() + "|zig-" SEGARECOMP_ZIG_VERSION "|O2|" + install_identity(layout.root, SDL_getenv("APPIMAGE"), SDL_getenv("APPDIR"));
   const std::string digest = segarecomp::sha256_hex({reinterpret_cast<const std::uint8_t *>(key.data()), key.size()});
@@ -893,6 +913,12 @@ RestartDecision decide_after_stop(const RomView &rom, int exit_code, const fs::p
 
 std::string missing_code_stop(const RomView &rom, int exit_code, const fs::path &run_log) {
   if (classify_game_exit(rom, exit_code) == RunVerdict::unadmitted_pc) return "unadmitted_pc";
+  if (rom.platform_id == "dreamcast") {
+    const std::string report = read_tail(run_log, 65536);
+    for (const auto &[line, name] : {std::pair{"stop: missing code", "main_missing"}, std::pair{"stop: sound processor: missing code", "sound_missing"}})
+      if (report.find(line) != std::string::npos) return name;
+    return {};
+  }
   if (rom.platform_id == "32x") {
     const std::string report = read_tail(run_log, 65536);
     for (const char *name : {"main_missing", "sub_missing"})
@@ -1691,6 +1717,10 @@ void BuildJob::run() {
             "--cc", utf8(layout_.cc), "--cc-arg", "cc", "--cc-arg", "-target", "--cc-arg", zig_target(), "--runtime-dir", utf8(layout_.runtime_root), "--viewer", "1",
             "--cache-dir", utf8(cache_root() / "saturn-objects"), "--sdl3-include", utf8(layout_.sdl_include), "--sdl3-lib", utf8(layout_.sdl_lib)};
   }
+  if (rom_.platform_id == "dreamcast")   // ADR 0429: the disc and the map; no BIOS image
+    args = {utf8(layout_.cli), "dreamcast", "build", "--disc", utf8(rom_.path), "--map", utf8(rom_.recomp_map), "--output", utf8(partial),
+            "--cc", utf8(layout_.cc), "--cc-arg", "cc", "--cc-arg", "-target", "--cc-arg", zig_target(), "--runtime-dir", utf8(layout_.runtime_root), "--viewer", "1",
+            "--cache-dir", utf8(cache_root() / "dreamcast-objects"), "--sdl3-include", utf8(layout_.sdl_include), "--sdl3-lib", utf8(layout_.sdl_lib)};
   if (rom_.platform_id == "32x")   // ADR 0421: the cartridge and the map
     args = {utf8(layout_.cli), "32x", "build", "--rom", utf8(rom_.path), "--map", utf8(rom_.recomp_map), "--output", utf8(partial),
             "--cc", utf8(layout_.cc), "--cc-arg", "cc", "--cc-arg", "-target", "--cc-arg", zig_target(), "--runtime-dir", utf8(layout_.runtime_root), "--viewer", "1",
@@ -1779,7 +1809,7 @@ void BuildJob::run() {
   SDL_WaitProcess(process, true, &exit_code);
   tree_.release();
   SDL_DestroyProcess(process);
-  if ((rom_.platform_id == "saturn" || rom_.platform_id == "32x") && exit_code == 0) fs::rename(partial / (std::string("program-viewer") + exe_suffix), entry_executable(partial), ec);   // the name every playable entry has
+  if ((rom_.platform_id == "saturn" || rom_.platform_id == "32x" || rom_.platform_id == "dreamcast") && exit_code == 0) fs::rename(partial / (std::string("program-viewer") + exe_suffix), entry_executable(partial), ec);   // the name every playable entry has
 
   // The decision point. After it the build is published and a cancel request is refused; before it a request wins and nothing is published.
   bool publish = false;
@@ -1796,7 +1826,7 @@ void BuildJob::run() {
     std::ostringstream meta;   // written through a non-inheritable handle below: the partial directory is renamed into place (SEG-153-T071)
     meta << "{\"rom_sha256\":\"" << rom_.sha256 << "\",\"title\":\"" << json_safe(rom_.title)
          << "\",\"segarecomp_version\":\"" SEGARECOMP_LAUNCHER_VERSION "\",\"platform\":\""
-         << (sms ? "master-system" : rom_.platform_id == "saturn" ? "saturn" : rom_.platform_id == "32x" ? "32x" : "genesis") << "\",";
+         << (sms ? "master-system" : rom_.platform_id == "saturn" || rom_.platform_id == "32x" || rom_.platform_id == "dreamcast" ? rom_.platform_id : std::string("genesis")) << "\",";
     if (sms)
       meta << "\"profile\":\"" << sms_profile << "\",\"mapper\":\"" << json_safe(rom_.mapper) << "\",\"mapper_declaration\":\""
            << (rom_.mapper.empty() ? "manifest" : "option") << "\",\"mapper_manifest_sha256\":\"" << (rom_.mapper.empty() ? rom_.mapper_manifest_sha256 : std::string()) << "\",";

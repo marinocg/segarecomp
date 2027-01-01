@@ -46,14 +46,14 @@ extern unsigned dc_audio_count;
 extern uint32_t dc_pvr[0x800];          // 0x5f8000 and up
 extern dc_counts dc_statistics;
 extern uint32_t *dc_profile;            // if set, SH4_RAM_BYTES / 2 counts of entered addresses
-extern int dc_skip_drawing;              // renders end on time but leave the picture as it is
-extern uint32_t dc_buttons;
-extern uint8_t dc_stick[2];             // x, y: 128 is the middle
+typedef struct { uint16_t buttons; uint8_t x, y, left, right, connected; } dc_pad;  // the stick, 128 is the middle, and how far the triggers are pulled
+extern dc_pad dc_pads[4];
 
-// `driver`: the bytes arm7_image names, or null if it is empty. 0 if an image is not the one compiled.
+// Switches the machine on, again if it ran before. `driver`: the bytes arm7_image names, or null if it is empty. 0 if an image is not the one compiled.
 int dc_start(const uint8_t *image, size_t size, const uint8_t *header, const uint8_t *driver, const dc_disc *disc);
 typedef struct { sh4_stop why; int sound; uint32_t detail, pc, pr; uint32_t trail[16]; } dc_stop;  // sound: it was the ARM's code
 dc_stop dc_run_field(void);             // to the start of the next vertical blank
+extern void (*dc_between)(void);        // if set, called some times a field, for what the host has to do on time
 
 // The displayed picture as 0xffRRGGBB. Returns 0 while the display is off.
 int dc_picture(uint32_t *out, size_t capacity, unsigned *width, unsigned *height);
@@ -71,6 +71,10 @@ void dc_ta_write(const uint8_t *data, uint32_t bytes);
 void dc_yuv_write(const uint8_t *data, uint32_t bytes);
 void dc_yuv_reset(void);
 void dc_render(void);                   // STARTRENDER
+void dc_video_start(void);
+void dc_video_needed(uint32_t at, uint32_t bytes);   // before this part of dc_vram is read: a picture there may not be drawn yet
+void dc_video_touched(uint32_t at, uint32_t bytes);  // before this part of dc_vram is written
+void dc_colours_touched(uint32_t entry);             // a palette entry changes
 uint32_t dc_maple(uint32_t list);       // returns the words moved
 void dc_call(unsigned vector);          // a call of the firmware
 void dc_firmware_start(const dc_disc *disc);

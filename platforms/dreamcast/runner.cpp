@@ -1,6 +1,6 @@
-// The window-less program around generated Dreamcast code.
-//   PROGRAM DISC.chd --instruction-budget N [--fields N] [--pad FIELD:BUTTONS]... [--picture FIELD:FILE.ppm]... [--sound FILE.wav] [--memory FILE] [--profile FIELD] [--sparse 1] [--measure FIELD]
-// --measure gives the processor time of the fields from that one on. --sparse draws only what a --picture needs. --profile lists where the processor was most from that field on. --memory writes main and sound memory as it is at the end. BUTTONS: letters of A B X Y S(tart) U D L R, or - for none; held until the next --pad.
+// The program around generated Dreamcast code. With DREAMCAST_DISPLAY it is played in a window, until that is closed if the budget is 0.
+//   PROGRAM DISC.chd --instruction-budget N [--fields N] [--pad FIELD:BUTTONS]... [--picture FIELD:FILE.ppm]... [--sound FILE.wav] [--memory FILE] [--profile FIELD] [--measure FIELD]
+// --measure gives the processor time of the fields from that one on. A picture is drawn only if it is looked at: for --picture, or by the program. --profile lists where the processor was most from that field on. --memory writes main and sound memory as it is at the end. BUTTONS: letters of A B X Y S(tart) U D L R, or - for none; held until the next --pad.
 
 #include <algorithm>
 #include <charconv>
@@ -12,6 +12,9 @@
 
 #include "disc.hpp"
 #include "machine.h"
+#ifdef DREAMCAST_DISPLAY
+#include "display.hpp"
+#endif
 
 namespace {
 
@@ -79,11 +82,10 @@ class Wave {
 }  // namespace
 
 int main(int argc, char **argv) {
-  if (argc < 4) return fail("usage: PROGRAM DISC.chd --instruction-budget N [--fields N] [--pad FIELD:BUTTONS]... [--picture FIELD:FILE.ppm]...");
+  if (argc < 2 || argc % 2 != 0) return fail("usage: PROGRAM DISC.chd --instruction-budget N [--fields N] [--pad FIELD:BUTTONS]... [--picture FIELD:FILE.ppm]...");
   std::uint64_t budget = 0, fields = ~std::uint64_t{0}, profile_from = ~std::uint64_t{0}, measure_from = ~std::uint64_t{0};
   std::vector<double> times;
   std::vector<std::uint32_t> profile;
-  bool sparse = false;
   std::string memory, sound;
   std::map<std::uint64_t, std::uint32_t> pad;
   std::multimap<std::uint64_t, std::string> pictures;
@@ -97,12 +99,15 @@ int main(int argc, char **argv) {
     else if (option == "--picture") pictures.emplace(n, rest);
     else if (option == "--profile") profile_from = n;
     else if (option == "--measure") measure_from = n;
-    else if (option == "--sparse") sparse = n != 0;
     else if (option == "--memory") memory = value;
     else if (option == "--sound") sound = value;
     else return fail("an unknown option: " + option);
   }
-  if (!budget) return fail("--instruction-budget is needed");
+#ifdef DREAMCAST_DISPLAY
+  if (!budget) budget = ~std::uint64_t{0};
+#else
+  if (!budget) return fail("--instruction-budget is needed");  // without a window nobody could end it
+#endif
 
   static segarecomp::dreamcast::Disc disc(argv[1]);
   if (!disc.error.empty()) return fail(disc.error);
@@ -128,23 +133,43 @@ int main(int argc, char **argv) {
     toc[100] = (disc.tracks[to - 1].data ? 0x41000000U : 0x01000000U) | disc.tracks[to - 1].number << 16U;
     toc[101] = (disc.tracks[to - 1].data ? 0x41000000U : 0x01000000U) | (disc.tracks[to - 1].end + 150);
   }
-  if (!dc_start(boot.program.data(), boot.program.size(), boot.header.data(), driver.data(), &calls)) return fail("the program does not fit its image");
+  const auto power = [&] { return dc_start(boot.program.data(), boot.program.size(), boot.header.data(), driver.data(), &calls) != 0; };
+  if (!power()) return fail("the program does not fit its image");
+#ifdef DREAMCAST_DISPLAY
+  static std::optional<Display> display;
+  display.emplace();
+  if (!display->start(sh4_image.sha256)) return fail(std::string("no window: ") + SDL_GetError());
+  dc_between = [] { display->tick(); };
+  std::uint64_t begun = dc_statistics.cycles;
+#endif
 
   std::optional<Wave> wave;
   if (!sound.empty()) wave.emplace(sound);
   dc_stop stop{};
   for (std::uint64_t field = 0; field < fields && dc_statistics.cycles < budget; ++field) {
-    if (const auto p = pad.find(field); p != pad.end()) dc_buttons = p->second;
+    if (const auto p = pad.find(field); p != pad.end()) dc_pads[0].buttons = static_cast<std::uint16_t>(p->second);
     if (field == profile_from) profile.resize(SH4_RAM_BYTES / 2), dc_profile = profile.data();
-    if (sparse) {
-      const auto next = pictures.lower_bound(field);
-      dc_skip_drawing = next == pictures.end() || next->first > field + 8;
+#ifdef DREAMCAST_DISPLAY
+    if (!display->poll(!pad.empty())) break;  // a script is played without the player's own pad
+    if (display->reset()) {
+      if (!power()) return fail("the program does not fit its image");
+      display->restarted();
+      begun = 0;
     }
+#endif
     const double before = dc_statistics.cpu_seconds;
     dc_audio_count = 0;
     stop = dc_run_field();
     if (wave) wave->take();
     if (field >= measure_from) times.push_back((dc_statistics.cpu_seconds - before) * 1000);
+#ifdef DREAMCAST_DISPLAY
+    if (stop.why == SH4_OK) {
+      display->sound(dc_audio, dc_audio_count);
+      if (!display->present()) return fail(std::string("the picture cannot be shown: ") + SDL_GetError());
+      display->pace(dc_statistics.cycles - begun);
+      begun = dc_statistics.cycles;
+    }
+#endif
     for (auto [at, end] = pictures.equal_range(field); at != end; ++at) save_picture(at->second);
     if (stop.why != SH4_OK) break;
   }
@@ -164,8 +189,15 @@ int main(int argc, char **argv) {
   for (std::size_t k = 0; k < profile.size(); ++k) if (profile[k]) busiest.emplace(profile[k], k);
   unsigned shown = 0;
   for (const auto &[count, k] : busiest) if (shown++ < 40) std::printf("%u x 0x8c%06zx\n", count, 2 * k);
+#ifdef DREAMCAST_DISPLAY
+  if (stop.why == SH4_OK) display.reset();
+#endif
   if (stop.why == SH4_OK) return 0;
   static constexpr const char *kNames[] = {"ok", "missing code", "illegal instruction", "bus error", "changed code", "unsupported device use", "deadline"};
+#ifdef DREAMCAST_DISPLAY
+  display->stopped(kNames[stop.why]);
+  display.reset();
+#endif
   if (stop.sound) {
     std::printf("stop: sound processor: %s 0x%08x at 0x%08x\n", kNames[stop.why], stop.detail, stop.pc);
     return stop.why == SH4_MISSING ? 3 : 4;

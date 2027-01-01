@@ -1,7 +1,9 @@
 // The authored program of dreamcast_native_test.py on the machine: what it counted, what a display list draws, and how it stops.
 #include "machine.h"
+#include "scene.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "line %d: %s\n", __LINE__, #x); return 1; } } while (0)
 
@@ -82,6 +84,12 @@ int main(int argc, char **argv) {
   CHECK((mixed >> 16 & 255u) > 110 && (mixed >> 16 & 255u) < 140 && (mixed & 255u) > 110 && (mixed & 255u) < 140);
   CHECK((blue >> 8 & 255u) > 110 && (blue & 255u) > 110 && !(blue >> 19 & 31u));
   CHECK(sh4_bus_read(0xa05f6900u, 4) & 1u << DC_LIST_OPAQUE);
+  // The render is there as data too, until something else is written over its picture.
+  dc_part part;
+  const dc_scene *scene = dc_scene_shown(&part);
+  CHECK(scene && part.width == 640 && part.height == 480 && part.step == 1 && !part.line && scene->polygon_count == 2);
+  sh4_bus_write(0xa5200000u, 0, 2);
+  CHECK(!dc_scene_shown(&part));
 
   // A list that ends before it began is reported all the same.
   CHECK(!(sh4_bus_read(0xa05f6900u, 4) & 1u << DC_LIST_TRANSLUCENT_MODIFIER));
@@ -175,6 +183,24 @@ int main(int argc, char **argv) {
   sound(0x2c00, 0);  // nothing was loaded
   broken = dc_run_field();
   CHECK(broken.why == SH4_CHANGED && broken.sound && !broken.detail);
+  CHECK(dc_start(program, size, header, code, &disc));
+  sh4_bus_write(0x8c02000cu, 1, 4);
+  CHECK(dc_run_field().why == SH4_OK);
+
+  // Switched on again, the machine is as it was the first time: nothing of what it did is left.
+  static uint8_t first[DC_VRAM_BYTES];
+  uint32_t counted = 0;
+  for (unsigned again = 0; again < 2; ++again) {
+    CHECK(dc_start(program, size, header, code, &disc) && !dc_scene_shown(&part));
+    sh4_bus_write(0x8c02000cu, 1, 4);
+    sound_word(0x10000, 0x20002000u), sound(0x2800, 15), voice(1, 0x200, 0x10000, 2, 0, 0, 0);
+    dc_audio_count = 0;
+    CHECK(dc_run_field().why == SH4_OK && dc_run_field().why == SH4_OK);
+    if (again) CHECK(word(0) == counted && !memcmp(first, dc_vram, sizeof first) && !dc_pvr[0x44 / 4]);
+    counted = word(0);
+    memcpy(first, dc_vram, sizeof first);
+    sh4_bus_write(0xa5100000u, 0x1234, 4), pvr(0x44, 5), sound(0x2804, 0x100);  // must not last
+  }
   CHECK(dc_start(program, size, header, code, &disc));
   sh4_bus_write(0x8c02000cu, 1, 4);
   CHECK(dc_run_field().why == SH4_OK);

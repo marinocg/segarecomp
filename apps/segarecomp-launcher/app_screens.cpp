@@ -35,6 +35,7 @@ std::vector<const LibraryEntry *> App::visible_entries() const {
     if (platform_filter_ == 3 && e.platform_id != "sega-cd") continue;
     if (platform_filter_ == 4 && e.platform_id != "saturn") continue;
     if (platform_filter_ == 5 && e.platform_id != "32x") continue;
+    if (platform_filter_ == 6 && e.platform_id != "dreamcast") continue;
     const StatusInfo &info = status_of(e.id());
     if (status_filter_ == 1 && info.status != GameStatus::ready) continue;
     if (status_filter_ == 2 && info.status == GameStatus::ready) continue;
@@ -471,7 +472,7 @@ void App::draw_drop_zone(float w, float h, bool compact_box) {
   const char *headline = active ? "Let go to add these files" : (review_.empty() ? "Drop your games here" : "Drop more games here");
   draw_text(dl, ctx_.bold, hpx, col::text, ImVec2(cx - text_width(ctx_.bold, hpx, headline) * 0.5F, cy), headline);
   cy += hpx + ctx_.u(8.0F);
-  const std::string types = "Genesis / Mega Drive, Master System, Sega CD (.cue, .chd) and Saturn. Mods (.segapatch) too.";
+  const std::string types = "Genesis / Mega Drive, Master System, 32X, Sega CD, Saturn and Dreamcast. Mods (.segapatch) too.";
   draw_text(dl, ctx_.regular, npx, col::text2, ImVec2(cx - text_width(ctx_.regular, npx, types.c_str()) * 0.5F, cy), types.c_str());
   cy += npx + ctx_.u(14.0F);
   const bool folders = !use_builtin_picker();   // the built-in (controller) chooser picks files only
@@ -744,7 +745,7 @@ void App::draw_first_games(float w, float h, bool welcome) {
   const ImVec2 za(a.x, y), zb(a.x + w, y + zone_h);
   dl->AddRectFilled(za, zb, dragging_ ? rgba(10, 34, 70) : rgba(8, 18, 42, 240), ctx_.u(10.0F));
   dashed_rect(dl, ImVec2(za.x + ctx_.u(6.0F), za.y + ctx_.u(6.0F)), ImVec2(zb.x - ctx_.u(6.0F), zb.y - ctx_.u(6.0F)), dragging_ ? col::dash_hover : col::dash, std::max(1.0F, std::round(ctx_.u(2.0F))), ctx_.u(12.0F), ctx_.u(8.0F));
-  const std::string kinds = "Genesis / Mega Drive, Master System, Sega CD and Saturn. Your files are never changed or uploaded.";
+  const std::string kinds = "Genesis / Mega Drive, Master System, 32X, Sega CD, Saturn and Dreamcast. Your files are never changed or uploaded.";
   const auto kind_lines = wrap(ctx_.regular, px, w - ctx_.u(60.0F), kinds);
   const float text_h = hpx + ctx_.u(10.0F) + static_cast<float>(kind_lines.size()) * (px + ctx_.u(4.0F)) + ctx_.u(16.0F) + bh;
   const bool icon = zone_h > text_h + isz + ctx_.u(40.0F);
@@ -942,7 +943,7 @@ void App::draw_library(float w, float h) {
     int sort = 0;
     for (int i = 0; i < 5; ++i) if (settings_.sort == sort_ids[i]) sort = i;
     const float dw = narrow ? std::max(ctx_.u(104.0F), (w - ctx_.u(16.0F)) / 3.0F) : ctx_.u(160.0F);
-    if (dropdown(ctx_, "pf", {"All consoles", "Genesis", "Master System", "Sega CD", "Saturn", "32X"}, &platform, dw, narrow ? nullptr : ctx_.icon("controller"))) platform_filter_ = platform;
+    if (dropdown(ctx_, "pf", {"All consoles", "Genesis", "Master System", "Sega CD", "Saturn", "32X", "Dreamcast"}, &platform, dw, narrow ? nullptr : ctx_.icon("controller"))) platform_filter_ = platform;
     ImGui::SameLine(0.0F, ctx_.u(8.0F));
     if (dropdown(ctx_, "sf", {"Any state", "Ready", "Not installed", "Failed", "Game file missing"}, &status, dw)) status_filter_ = status;
     ImGui::SameLine(0.0F, ctx_.u(8.0F));

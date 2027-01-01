@@ -67,6 +67,7 @@ std::string libretro_system_dir(const std::string &platform_id) {
   if (platform_id == "master-system") return "Sega - Master System - Mark III";
   if (platform_id == "saturn") return "Sega - Saturn";
   if (platform_id == "32x") return "Sega - 32X";
+  if (platform_id == "dreamcast") return "Sega - Dreamcast";
   if (platform_id == "sega-cd") return "Sega - Mega-CD - Sega CD";   // SEG-109-T004: the same Libretro box-art workflow as the cartridge platforms
   return {};
 }

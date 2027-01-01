@@ -430,7 +430,7 @@ static uint16_t sample_player(SvHost *h, int player, SvStick *stick) {
       if (a == SV_ACT_DOWN && dy > 0) on = 1;
       if (on) by_stick = (uint16_t)(by_stick | SV_ACTION_BIT(a));
     }
-    if ((a == SV_ACT_PAUSE || h->cfg.system == SV_SYSTEM_SATURN) && !on) { /* a tap shorter than a sample still presses the button once (a Saturn field can take long) */
+    if ((a == SV_ACT_PAUSE || sv_system_has_triggers(h->cfg.system)) && !on) { /* a tap shorter than a sample still presses the button once (a Saturn field can take long) */
       if (b->key[player][a] > 0 && b->key[player][a] < 512 && h->key_latch[b->key[player][a]]) on = 1;
       if (slot >= 0 && b->pad[player][a] >= 0 && b->pad[player][a] < 32 && ((h->pads[slot].latched >> (unsigned)b->pad[player][a]) & 1u)) on = 1;
     }
@@ -848,7 +848,7 @@ static void draw_hud(SvHost *h, int out_w, int out_h) {
     char l1[64], l2[64], l3[64];
     const char *aspect = h->settings.video.aspect == SV_ASPECT_4_3 ? "4:3" : "Square pixels";
     int w, k;
-    snprintf(l1, sizeof l1, "System: %s   %.0f FPS", h->cfg.system == SV_SYSTEM_SMS ? "MASTER SYSTEM" : h->cfg.system == SV_SYSTEM_SATURN ? "SATURN" : "GENESIS", h->fps);
+    snprintf(l1, sizeof l1, "System: %s   %.0f FPS", h->cfg.system == SV_SYSTEM_SMS ? "MASTER SYSTEM" : h->cfg.system == SV_SYSTEM_SATURN ? "SATURN" : h->cfg.system == SV_SYSTEM_DREAMCAST ? "DREAMCAST" : "GENESIS", h->fps);
     snprintf(l2, sizeof l2, "Aspect: %s", aspect);
     snprintf(l3, sizeof l3, "Effect: %s", sv_host_tv_active(h) ? "CRT Television" : sv_crt_preset_name(h->settings.video.preset));
     w = sv_ui_text_w(SV_FONT_BODY, u, l1);
@@ -1010,6 +1010,7 @@ static int write_screenshot(SvHost *h, SDL_Surface *surface, char *path_out, siz
 int sv_host_screenshot(SvHost *h, char *path_out, size_t cap) {
   SDL_Surface *surface;
   int rc;
+  if (h->fine != NULL && h->cfg.picture != NULL) h->cfg.picture(h->cfg.picture_ctx);
   if (h->last_rgb == NULL || h->last_w <= 0) return -1;
   surface = SDL_CreateSurfaceFrom(h->last_w, h->last_h, SDL_PIXELFORMAT_RGB24, h->last_rgb, h->last_w * 3);
   if (surface == NULL) return -1;
@@ -2529,9 +2530,9 @@ static int pad_is_bound(const SvHost *h, int button) {
   for (p = 0; p < SV_PLAYERS; ++p) for (a = 0; a < SV_ACT_COUNT; ++a) if (h->settings.bind[h->cfg.system].pad[p][a] == button) return 1;
   return 0;
 }
-/* Whether holding both triggers is play, not the rewind shortcut: always on Saturn (L and R), on the others once the player gave BOTH to the game (ADR 0426: Mode alone keeps it). */
+/* Whether holding both triggers is play, not the rewind shortcut: always on Saturn and Dreamcast (L and R), on the others once the player gave BOTH to the game (ADR 0426: Mode alone keeps it). */
 int sv_host_triggers_are_buttons(const SvHost *h) {
-  return h->cfg.system == SV_SYSTEM_SATURN || (pad_is_bound(h, SV_PAD_LTRIGGER) && pad_is_bound(h, SV_PAD_RTRIGGER));
+  return sv_system_has_triggers(h->cfg.system) || (pad_is_bound(h, SV_PAD_LTRIGGER) && pad_is_bound(h, SV_PAD_RTRIGGER));
 }
 
 int sv_host_open_rewind(SvHost *h) {
@@ -2805,7 +2806,7 @@ void sv_host_service(SvHost *h, SvSample *out) {
         sv_host_toast(h, names[h->settings.video.perf_overlay]);
       }
     } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
-      if (e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK && h->cfg.system == SV_SYSTEM_SATURN) { h->back_since = SDL_GetTicks(); h->back_pad = e.gbutton.which; }
+      if (e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK && sv_system_has_triggers(h->cfg.system)) { h->back_since = SDL_GetTicks(); h->back_pad = e.gbutton.which; }
       else if (e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK || e.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE) open_menu = 1;
       else if (h->canvas_store != NULL && e.gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_STICK && !pad_is_bound(h, e.gbutton.button)) canvas_switch(h);
       else if (h->canvas_store != NULL && e.gbutton.button == SDL_GAMEPAD_BUTTON_LEFT_STICK && !pad_is_bound(h, e.gbutton.button)) canvas_next(h);
