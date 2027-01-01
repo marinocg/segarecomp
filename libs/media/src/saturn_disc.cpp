@@ -91,6 +91,7 @@ SaturnTracks read_saturn_tracks(const std::filesystem::path &disc, const SaturnB
     const ChdResult chd = read_chd_tracks(disc);
     if (!chd.error.empty()) return refuse(chd.error);
     std::uint32_t at = kDiscMsfLeadIn;
+    ChdSectors image(disc);
     std::vector<std::uint8_t> frame(kDiscRawBytes);
     for (const ChdTrack &track : chd.tracks) {
       const bool data = track.number == 1, raw = track.type == "MODE1_RAW" || track.type == "MODE2_RAW";
@@ -101,7 +102,7 @@ SaturnTracks read_saturn_tracks(const std::filesystem::path &disc, const SaturnB
       at += gap + length;
       if (at > kLastFrame) return refuse("the disc is too long");
       if (data) continue;
-      const std::string error = read_chd_sectors(disc, track.first + (track.pregap_stored ? gap : 0), length, [&](std::span<const std::uint8_t> sector) {
+      const std::string error = image.read(track.first + (track.pregap_stored ? gap : 0), length, [&](std::span<const std::uint8_t> sector) {
         if (raw) return sink(sector);
         for (std::size_t i = 0; i < frame.size(); i += 2) frame[i] = sector[i + 1], frame[i + 1] = sector[i];
         return sink(frame);

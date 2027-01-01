@@ -665,12 +665,26 @@ ChdResult read_chd_data_track(const std::filesystem::path &path, const std::func
   }
 }
 
-std::string read_chd_sectors(const std::filesystem::path &path, std::uint32_t first, std::uint32_t count, const std::function<bool(std::span<const std::uint8_t>)> &sink) {
+struct ChdSectors::State {
+  std::optional<Chd> chd;
+  std::string error;
+};
+ChdSectors::ChdSectors(const std::filesystem::path &path) : state_(std::make_unique<State>()) {
   try {
-    Chd chd(path);
+    state_->chd.emplace(path);
+  } catch (const Failure &f) {
+    state_->error = f.text;
+  }
+}
+ChdSectors::ChdSectors(ChdSectors &&) noexcept = default;
+ChdSectors::~ChdSectors() = default;
+
+std::string ChdSectors::read(std::uint32_t first, std::uint32_t count, const std::function<bool(std::span<const std::uint8_t>)> &sink) {
+  if (!state_->chd) return state_->error;
+  try {
     if (count > kMaxFrames || first > kMaxFrames) fail("a track lies outside the CHD");
     for (std::uint32_t i = 0; i < count; ++i)
-      if (!sink(chd.frame(first + i).first(kSectorBytes))) fail("reading the CHD was stopped");
+      if (!sink(state_->chd->frame(first + i).first(kSectorBytes))) fail("reading the CHD was stopped");
     return {};
   } catch (const Failure &f) {
     return f.text;

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
@@ -38,9 +39,19 @@ struct ChdResult {
 [[nodiscard]] ChdResult read_chd_data_track(const std::filesystem::path &path,
                                             const std::function<bool(std::span<const std::uint8_t>)> &sink);
 
-// Passes `count` stored frames from `first` (as numbered by ChdTrack::first) as 2352-byte sectors. Audio is big-endian in a CHD.
-[[nodiscard]] std::string read_chd_sectors(const std::filesystem::path &path, std::uint32_t first, std::uint32_t count,
-                                           const std::function<bool(std::span<const std::uint8_t>)> &sink);
+// Sectors of an image that stays open.
+class ChdSectors {
+ public:
+  explicit ChdSectors(const std::filesystem::path &path);
+  ChdSectors(ChdSectors &&) noexcept;
+  ~ChdSectors();
+  // Passes `count` stored frames from `first` (as numbered by ChdTrack::first) as 2352-byte sectors. Audio is big-endian in a CHD. Empty on success.
+  [[nodiscard]] std::string read(std::uint32_t first, std::uint32_t count, const std::function<bool(std::span<const std::uint8_t>)> &sink);
+
+ private:
+  struct State;
+  std::unique_ptr<State> state_;
+};
 
 struct ChdUnpacked {
   std::filesystem::path cue;  // the unpacked CUE sheet, beside its BIN

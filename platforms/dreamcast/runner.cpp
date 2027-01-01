@@ -1,5 +1,5 @@
 // The window-less program around generated Dreamcast code.
-//   PROGRAM DISC.chd --instruction-budget N [--fields N] [--pad FIELD:BUTTONS]... [--picture FIELD:FILE.ppm]... [--memory FILE] [--profile FIELD] [--sparse 1] [--measure FIELD]
+//   PROGRAM DISC.chd --instruction-budget N [--fields N] [--pad FIELD:BUTTONS]... [--picture FIELD:FILE.ppm]... [--sound FILE.wav] [--memory FILE] [--profile FIELD] [--sparse 1] [--measure FIELD]
 // --measure gives the processor time of the fields from that one on. --sparse draws only what a --picture needs. --profile lists where the processor was most from that field on. --memory writes main and sound memory as it is at the end. BUTTONS: letters of A B X Y S(tart) U D L R, or - for none; held until the next --pad.
 
 #include <algorithm>
@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <map>
+#include <optional>
 
 #include "disc.hpp"
 #include "machine.h"
@@ -50,6 +51,31 @@ void save_picture(const std::string &path) {
   for (std::size_t k = 0; k < std::size_t{w} * h; ++k) out.put(static_cast<char>(pixels[k] >> 16)).put(static_cast<char>(pixels[k] >> 8)).put(static_cast<char>(pixels[k]));
 }
 
+// What the run sounded like.
+class Wave {
+ public:
+  explicit Wave(const std::string &path) : file_(path, std::ios::binary) { header(); }
+  void take() {
+    for (unsigned k = 0; k < dc_audio_count; ++k)
+      for (const std::int16_t s : dc_audio[k]) number(static_cast<std::uint16_t>(s), 2);
+    frames_ += dc_audio_count;
+  }
+  bool finish() {
+    file_.seekp(0);
+    header();
+    return static_cast<bool>(file_.flush());
+  }
+
+ private:
+  void number(std::uint32_t v, unsigned bytes) { while (bytes--) file_.put(static_cast<char>(v)), v >>= 8U; }
+  void header() {
+    file_ << "RIFF", number(36 + 4 * frames_, 4), file_ << "WAVEfmt ", number(16, 4), number(1, 2), number(2, 2), number(DC_SAMPLE_RATE, 4), number(4 * DC_SAMPLE_RATE, 4), number(4, 2), number(16, 2);
+    file_ << "data", number(4 * frames_, 4);
+  }
+  std::ofstream file_;
+  std::uint32_t frames_ = 0;
+};
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -58,7 +84,7 @@ int main(int argc, char **argv) {
   std::vector<double> times;
   std::vector<std::uint32_t> profile;
   bool sparse = false;
-  std::string memory;
+  std::string memory, sound;
   std::map<std::uint64_t, std::uint32_t> pad;
   std::multimap<std::uint64_t, std::string> pictures;
   for (int i = 2; i + 1 < argc; i += 2) {
@@ -73,6 +99,7 @@ int main(int argc, char **argv) {
     else if (option == "--measure") measure_from = n;
     else if (option == "--sparse") sparse = n != 0;
     else if (option == "--memory") memory = value;
+    else if (option == "--sound") sound = value;
     else return fail("an unknown option: " + option);
   }
   if (!budget) return fail("--instruction-budget is needed");
@@ -82,6 +109,13 @@ int main(int argc, char **argv) {
   const auto boot = disc.boot();
   if (!boot.error.empty()) return fail(boot.error);
   if (segarecomp::sha256_hex(boot.program) != sh4_image.sha256) return fail("this program was made from another disc");
+
+  std::vector<std::uint8_t> driver;
+  if (arm7_image.size) {
+    auto file = disc.file(arm7_image.path);
+    if (!file || segarecomp::sha256_hex(*file) != arm7_image.sha256 || arm7_image.offset > file->size() || arm7_image.size > file->size() - arm7_image.offset) return fail("the sound driver is not the one this program was made with");
+    driver.assign(file->begin() + arm7_image.offset, file->begin() + arm7_image.offset + arm7_image.size);
+  }
 
   dc_disc calls{};
   calls.read = [](void *, std::uint32_t frame, std::uint32_t count, std::uint8_t *out) { return frame >= 150 && disc.read(frame - 150, count, out) ? 1 : 0; };
@@ -94,8 +128,10 @@ int main(int argc, char **argv) {
     toc[100] = (disc.tracks[to - 1].data ? 0x41000000U : 0x01000000U) | disc.tracks[to - 1].number << 16U;
     toc[101] = (disc.tracks[to - 1].data ? 0x41000000U : 0x01000000U) | (disc.tracks[to - 1].end + 150);
   }
-  if (!dc_start(boot.program.data(), boot.program.size(), boot.header.data(), &calls)) return fail("the program does not fit its image");
+  if (!dc_start(boot.program.data(), boot.program.size(), boot.header.data(), driver.data(), &calls)) return fail("the program does not fit its image");
 
+  std::optional<Wave> wave;
+  if (!sound.empty()) wave.emplace(sound);
   dc_stop stop{};
   for (std::uint64_t field = 0; field < fields && dc_statistics.cycles < budget; ++field) {
     if (const auto p = pad.find(field); p != pad.end()) dc_buttons = p->second;
@@ -105,11 +141,14 @@ int main(int argc, char **argv) {
       dc_skip_drawing = next == pictures.end() || next->first > field + 8;
     }
     const double before = dc_statistics.cpu_seconds;
+    dc_audio_count = 0;
     stop = dc_run_field();
+    if (wave) wave->take();
     if (field >= measure_from) times.push_back((dc_statistics.cpu_seconds - before) * 1000);
     for (auto [at, end] = pictures.equal_range(field); at != end; ++at) save_picture(at->second);
     if (stop.why != SH4_OK) break;
   }
+  if (wave && !wave->finish()) return fail("the sound cannot be written");
   if (!memory.empty()) {
     std::ofstream file(memory, std::ios::binary);
     file.write(reinterpret_cast<const char *>(sh4_ram), sizeof sh4_ram).write(reinterpret_cast<const char *>(dc_sound_ram), sizeof dc_sound_ram);
@@ -127,6 +166,10 @@ int main(int argc, char **argv) {
   for (const auto &[count, k] : busiest) if (shown++ < 40) std::printf("%u x 0x8c%06zx\n", count, 2 * k);
   if (stop.why == SH4_OK) return 0;
   static constexpr const char *kNames[] = {"ok", "missing code", "illegal instruction", "bus error", "changed code", "unsupported device use", "deadline"};
+  if (stop.sound) {
+    std::printf("stop: sound processor: %s 0x%08x at 0x%08x\n", kNames[stop.why], stop.detail, stop.pc);
+    return stop.why == SH4_MISSING ? 3 : 4;
+  }
   std::printf("stop: %s 0x%08x at 0x%08x, called from 0x%08x\ntrail:", kNames[stop.why], stop.detail, stop.pc, stop.pr);
   for (const std::uint32_t pc : stop.trail) std::printf(" %08x", pc);
   std::printf("\n");

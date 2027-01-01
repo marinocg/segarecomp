@@ -3154,8 +3154,19 @@ endif()
 segarecomp_enable_warnings(sh4_differential_test)
 add_test(NAME sh4_differential_test COMMAND sh4_differential_test)
 set_property(TEST sh4_differential_test APPEND PROPERTY LABELS full fast)
-# An authored GD-ROM image through the tool, compiled and run on the machine.
-add_test(NAME dreamcast_native_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/dreamcast_native_test.py $<TARGET_FILE:dreamcast-aot> ${CMAKE_C_COMPILER})
+# The same for the sound processor (tools/arm7_oracle.py).
+add_executable(arm7_fixture arm7_fixture.cpp)
+target_link_libraries(arm7_fixture PRIVATE segarecomp::codegen_c11_arm7)
+segarecomp_enable_warnings(arm7_fixture)
+add_custom_command(OUTPUT arm7_oracle_generated.c COMMAND arm7_fixture arm7_oracle_generated.c DEPENDS arm7_fixture)
+add_executable(arm7_differential_test arm7_differential_test.c ${CMAKE_CURRENT_BINARY_DIR}/arm7_oracle_generated.c ${PROJECT_SOURCE_DIR}/platforms/dreamcast/arm7.c)
+set_target_properties(arm7_differential_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+target_include_directories(arm7_differential_test PRIVATE ${PROJECT_SOURCE_DIR}/libs/codegen/c11/include)
+segarecomp_enable_warnings(arm7_differential_test)
+add_test(NAME arm7_differential_test COMMAND arm7_differential_test)
+set_property(TEST arm7_differential_test APPEND PROPERTY LABELS full fast)
+# An authored GD-ROM image and its map through `segarecomp dreamcast`, compiled and run on the machine.
+add_test(NAME dreamcast_native_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/dreamcast_native_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER})
 set_property(TEST dreamcast_native_test APPEND PROPERTY LABELS full fast)
 
 # CI sharding (see ci_shards.cmake, which also registers its guard test): must come after the LAST add_test and label assignment so

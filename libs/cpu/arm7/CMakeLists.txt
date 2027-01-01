@@ -1,0 +1,5 @@
+add_library(segarecomp_cpu_arm7 src/decode.cpp)
+add_library(segarecomp::cpu_arm7 ALIAS segarecomp_cpu_arm7)
+target_include_directories(segarecomp_cpu_arm7 PUBLIC include)
+target_compile_features(segarecomp_cpu_arm7 PUBLIC cxx_std_20)
+segarecomp_enable_warnings(segarecomp_cpu_arm7)

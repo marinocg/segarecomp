@@ -7,7 +7,7 @@
 sh4_cpu dc_cpu;
 uint8_t sh4_ram[SH4_RAM_BYTES];
 uint8_t dc_vram[DC_VRAM_BYTES];
-uint8_t dc_sound_ram[DC_SOUND_RAM_BYTES];
+uint8_t arm7_ram[ARM7_RAM_BYTES];
 uint32_t dc_pvr[0x800];
 dc_counts dc_statistics;
 uint32_t *dc_profile;
@@ -22,7 +22,6 @@ static dc_stop stop;
 static uint32_t trail[16], trail_at;
 
 static uint32_t system_bus[0x800];          // 0x5f6800..0x5f87ff but the PVR
-static uint32_t sound_registers[0x2000];    // 0x700000
 static uint32_t queue[16];                  // the two store queues
 static uint8_t onchip_ram[0x2000];
 static uint32_t ccn[32], bsc[32], dmac[20], intc[4], cpg[8];
@@ -113,7 +112,11 @@ static uint8_t *memory(uint32_t a, uint32_t bytes) {  // plain memory, or null
 }
 void dc_copy_in(uint32_t to, const void *from, uint32_t bytes) {
   uint8_t *p = memory(to, bytes);
-  if (p) { memcpy(p, from, bytes); return; }
+  if (p) {
+    memcpy(p, from, bytes);
+    if (p >= dc_sound_ram && p < dc_sound_ram + DC_SOUND_RAM_BYTES) dc_sound_touched((uint32_t)(p - dc_sound_ram), bytes);
+    return;
+  }
   for (uint32_t k = 0; k + 4 <= bytes; k += 4) {
     uint32_t v;
     memcpy(&v, (const uint8_t *)from + k, 4);
@@ -339,24 +342,6 @@ static void device_write(uint32_t a, uint32_t v) {
   }
 }
 
-// The sound processor is not there yet. Games wait for the driver they gave it, so for the usual one we give the signs of life they
-// look at: a cleared work area, the word that says it runs, its count of milliseconds, and the word that says it takes commands.
-static void sound_stand_in(void) {
-  uint32_t at;
-  if ((sound_registers[0x2c00 >> 2] & 1u) || memcmp(dc_sound_ram + 0x82, "manatee.drv", 11)) return;
-  if (memcmp(dc_sound_ram + 0xf8, "EXEC", 4))
-    for (uint32_t k = 0x10000; k < 0x18000; k += 4) if (!memcmp(dc_sound_ram + k, "DMPD", 4)) memset(dc_sound_ram + k, 0, 4);
-  memcpy(dc_sound_ram + 0xf8, "EXEC", 4);
-  memcpy(&at, dc_sound_ram + 0xc8, 4);
-  const uint32_t count = (uint32_t)(dc_now() / (DC_CLOCK / 1000));
-  if (at < DC_SOUND_RAM_BYTES - 28) memset(dc_sound_ram + at, 0, 4), memcpy(dc_sound_ram + at + 24, &count, 4);
-}
-
-static uint32_t sound_read(uint32_t offset) {
-  if (offset == 0x2814u) return 0;  // a voice's state: not playing
-  return sound_registers[offset >> 2];
-}
-
 uint32_t sh4_bus_read(uint32_t a, unsigned width) {
   if (a & (width - 1)) sh4_fail(SH4_BUS, a);
   uint32_t v = 0;
@@ -374,7 +359,7 @@ uint32_t sh4_bus_read(uint32_t a, unsigned width) {
   }
   if (p < 0x240000u) return 0;  // the firmware and its settings, which we do not have
   if (p >= 0x5f6000u && p < 0x5fa000u) v = device_read(p & ~3u);
-  else if (p >= 0x700000u && p < 0x708000u) v = sound_read(p & 0x7ffcu);
+  else if (p >= 0x700000u && p < 0x708000u) return dc_sound_read(p & 0x7fffu, width);
   else if (p == 0x710000u || p == 0x710004u) {  // the clock: 1 January 2000 and what was played since
     const uint32_t now = 1577836800u + (uint32_t)(dc_now() / DC_CLOCK);
     return p & 4u ? now & 0xffffu : now >> 16;
@@ -400,9 +385,9 @@ void sh4_bus_write(uint32_t a, uint32_t v, unsigned width) {
   else if ((p & 0x1c000000u) == 0x04000000u) memcpy(dc_vram + (p & 0x1000000u ? dc_vram32(p & 0x7fffffu) : p & 0x7fffffu), &v, width);
   else if (p >= 0x10000000u && p < 0x14000000u && width == 4) accelerator(p, (const uint8_t *)&v, 4);
   else if (p >= 0x5f6000u && p < 0x5fa000u) device_write(p & ~3u, v);
-  else if (p >= 0x700000u && p < 0x708000u) sound_registers[(p & 0x7ffcu) >> 2] = v;
+  else if (p >= 0x700000u && p < 0x708000u) dc_sound_write(p & 0x7fffu, v, width), SB(0x5f6904u) = (SB(0x5f6904u) & ~2u) | (dc_sound_interrupt() ? 2u : 0);
   else if (p >= 0x710000u && p < 0x710010u) return;
-  else if (p >= 0x800000u && p < 0x1000000u) memcpy(dc_sound_ram + (p & 0x1fffffu), &v, width);
+  else if (p >= 0x800000u && p < 0x1000000u) memcpy(dc_sound_ram + (p & 0x1fffffu), &v, width), dc_sound_touched(p & 0x1fffffu, width);
   else if (p >= 0x600000u && p < 0x700000u) return;
   else if (p >= 0x1000000u && p < 0x3000000u) return;
   else sh4_fail(SH4_BUS, a);
@@ -429,9 +414,9 @@ void sh4_prefetch(uint32_t a) {  // a store queue goes out
 
 // --- Running -----------------------------------------------------------------------------------------------------------------
 
-int dc_start(const uint8_t *image, size_t size, const uint8_t *header, const dc_disc *disc) {
+int dc_start(const uint8_t *image, size_t size, const uint8_t *header, const uint8_t *driver, const dc_disc *disc) {
   const uint32_t base = sh4_image.base & 0xffffffu;
-  if (size != sh4_image.size || base + size > SH4_RAM_BYTES) return 0;
+  if (size != sh4_image.size || base + size > SH4_RAM_BYTES || !dc_sound_start(driver)) return 0;
   memcpy(sh4_ram + 0x8000, header, 0x8000);
   memcpy(sh4_ram + base, image, size);
   free(pristine);
@@ -493,7 +478,8 @@ dc_stop dc_run_field(void) {
         line = (line + 1) % DC_LINES;
         slice_end += DC_LINE_CYCLES;
         c->left += (int32_t)DC_LINE_CYCLES;
-        sound_stand_in();
+        dc_sound_run(slice_end / (DC_CLOCK / 100) * (DC_SAMPLE_RATE / 100) + slice_end % (DC_CLOCK / 100) * (DC_SAMPLE_RATE / 100) / (DC_CLOCK / 100));
+        SB(0x5f6904u) = (SB(0x5f6904u) & ~2u) | (dc_sound_interrupt() ? 2u : 0);
         if (line == (PVR(0xcc) & 0x3ffu)) SB(0x5f6900u) |= 1u << DC_VBLANK_IN, field = 1;
         if (line == (PVR(0xcc) >> 16 & 0x3ffu)) SB(0x5f6900u) |= 1u << DC_VBLANK_OUT;
         if ((PVR(0xc8) >> 12 & 3u) == 0 ? line == (PVR(0xc8) & 0x3ffu) : 0) SB(0x5f6900u) |= 1u << DC_HBLANK;
@@ -535,6 +521,8 @@ dc_stop dc_run_field(void) {
   dc_statistics.cycles = dc_now();
   dc_statistics.cpu_seconds += dc_seconds() - start - (dc_statistics.render_seconds - rendering);
   stop.pc = c->pc;
+  uint32_t sound_pc = 0;
+  if ((stop.sound = dc_sound_stopped(&sound_pc)) != 0) stop.pc = sound_pc;
   stop.pr = c->pr;
   for (unsigned k = 0; k < 16; ++k) stop.trail[k] = trail[(trail_at + k) & 15u];
   return stop;

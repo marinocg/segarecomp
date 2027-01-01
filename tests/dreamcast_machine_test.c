@@ -22,18 +22,33 @@ static void rectangle(uint32_t list, uint32_t tsp, float x0, float y0, float x1,
   corner(x0, y0, colour, 0), corner(x1, y0, colour, 0), corner(x0, y1, colour, 0), corner(x1, y1, colour, 1);
 }
 
-static uint8_t program[65536], header[0x8000];
+static void sound(uint32_t offset, uint32_t v) { sh4_bus_write(0xa0700000u + offset, v, 4); }
+static void sound_word(uint32_t at, uint32_t v) { sh4_bus_write(0xa0800000u + at, v, 4); }
+static uint32_t driver_word(uint32_t at) { return sh4_bus_read(0xa0800000u + at, 4); }
+// A voice without an effect, filter or envelope: samples from `start` up to `end`, at `pitch`.
+static void voice(unsigned n, uint32_t mode, uint32_t start, uint32_t end, uint32_t pitch, uint32_t pan, uint32_t tone) {
+  const uint32_t at = 0x80u * n;
+  sound(at + 4, start & 0xffffu), sound(at + 8, 0), sound(at + 12, end), sound(at + 16, 31), sound(at + 20, 15u << 10 | 31), sound(at + 24, pitch), sound(at + 28, 0), sound(at + 32, 0);
+  sound(at + 36, 0xf00u | pan), sound(at + 40, tone | 0x20u), sound(at, 0xc000u | mode | start >> 16);
+}
+static int close_to(int a, int b, int by) { return a - b <= by && b - a <= by; }
+
+static uint8_t program[65536], header[0x8000], driver[65536];
 static uint32_t picture[640 * 480];
 
 int main(int argc, char **argv) {
-  FILE *f = argc == 2 ? fopen(argv[1], "rb") : NULL;
+  FILE *f = argc == 3 ? fopen(argv[1], "rb") : NULL;
   CHECK(f);
   const size_t size = fread(program, 1, sizeof program, f);
   fclose(f);
+  CHECK((f = fopen(argv[2], "rb")) != NULL);
+  CHECK(fread(driver, 1, sizeof driver, f) == arm7_image.offset + arm7_image.size);
+  fclose(f);
+  const uint8_t *code = driver + arm7_image.offset;
   static dc_disc disc;
   disc.read = no_disc;
-  CHECK(!dc_start(program, size - 4, header, &disc));
-  CHECK(dc_start(program, size, header, &disc));
+  CHECK(!dc_start(program, size - 4, header, code, &disc) && !dc_start(program, size, header, NULL, &disc));
+  CHECK(dc_start(program, size, header, code, &disc));
   sh4_bus_write(0x8c02000cu, 1, 4);
 
   CHECK(dc_run_field().why == SH4_OK);
@@ -85,18 +100,91 @@ int main(int argc, char **argv) {
   sh4_bus_write(0xe0040000u, 0x5678, 4);
   sh4_prefetch(0xe0040000u);
   CHECK(sh4_bus_read(0x8c140000u, 4) == 0x5678 && sh4_bus_read(0x8c040000u, 4) == 0x1234);
-  // The stand-in for the usual sound driver, and only for that one.
-  CHECK(!sh4_bus_read(0x808000f8u, 4));
-  memcpy(dc_sound_ram + 0x82, "manatee.drv", 11);
-  sh4_bus_write(0x808000c8u, 0x12400, 4);
-  CHECK(dc_run_field().why == SH4_OK && sh4_bus_read(0x808000f8u, 4) == 0x43455845u && sh4_bus_read(0x80812418u, 4) > 0);
+
+  // --- Sound: the chip alone first, its processor held.
+  for (unsigned k = 0; k < 16; ++k) sound_word(0x10000u + 4 * k, k < 8 ? 0x20002000u : 0xe000e000u);  // 16 samples up, 16 down
+  sound(0x2800, 15);
+  dc_audio_count = 0;
+  voice(0, 0x200, 0x10000, 32, 0, 0, 0);
+  CHECK(dc_run_field().why == SH4_OK && dc_audio_count >= 734 && dc_audio_count <= 736);
+  for (unsigned k = 0; k < 700; ++k) CHECK(close_to(dc_audio[k][0], k % 32 < 16 ? 8128 : -8128, 2) && dc_audio[k][1] == dc_audio[k][0]);
+  voice(1, 0, 0x10000, 32, 0xf << 11, 0x1f, 0);  // once, an octave lower, only to the left
+  dc_audio_count = 0;
+  CHECK(dc_run_field().why == SH4_OK);
+  CHECK(close_to(dc_audio[4][0] - dc_audio[4][1], 8128, 2) && close_to(dc_audio[40][0] - dc_audio[40][1], -8128, 2) && dc_audio[640][0] == dc_audio[640][1]);
+  sound(0x280c, 1u << 8);
+  CHECK(sh4_bus_read(0xa0702810u, 4) >> 15 == 1 && !(sh4_bus_read(0xa0702810u, 4) >> 15));  // its end was passed; said once
+  sound(0x80, 1);
+  sound(0, 0x8200u | 1u);  // the key is released at the fastest rate: silence
+  dc_audio_count = 0;
+  CHECK(dc_run_field().why == SH4_OK && !dc_audio[600][0] && !dc_audio[600][1]);
+
+  // Compressed samples: 7 and -7 from a step of 127, then the larger step.
+  sound_word(0x11000, 0x000000f7u);
+  voice(2, 0x100, 0x11000, 2000, 0, 0, 0);
+  dc_audio_count = 0;
+  CHECK(dc_run_field().why == SH4_OK && close_to(dc_audio[0][0], 238, 3) && close_to(dc_audio[1][0], 238 - 570, 4));
+  sound(0x100, 0x8100u | 1u);
+  // 6 dB down by the level, and as much again for the far side.
+  voice(3, 0x200, 0x10000, 32, 0, 2, 16 << 8);
+  dc_audio_count = 0;
+  CHECK(dc_run_field().why == SH4_OK && close_to(abs(dc_audio[700][0]), 2032, 40) && close_to(abs(dc_audio[700][1]), 4064, 40));
+  sound(0x180, 0x8200u | 1u);
+
+  // The effect processor: the input goes to output 0, and through the delay memory, four samples later, to output 1.
+  static const uint16_t steps[8][4] = {{0, 0xb000, 2, 0}, {0, 0, 0x5002, 0}, {0, 0, 2, 0}, {0, 0, 0x2002, 1 << 9}, {0, 0xa040, 2, 0}, {0, 0, 0x1102, 0}};
+  for (unsigned k = 0; k < 8; ++k) {
+    sound(0x3000u + 4 * k, 0x7ff8);
+    for (unsigned w = 0; w < 4; ++w) sound(0x3400u + 16 * k + 4 * w, steps[k][w]);
+  }
+  sound(0x2804, 0x100), sound(0x3200, 0), sound(0x3204, 4);
+  sound(0x2000, 0xf1f), sound(0x2004, 0xf0f);
+  for (unsigned k = 0; k < 1000; ++k) {  // a slope, so that the delay shows
+    const uint32_t at = 0x12000u + 4 * k;
+    sound_word(at, (uint32_t)(8 * k) | (uint32_t)(8 * k + 4) << 16);
+  }
+  voice(4, 0, 0x12000, 2000, 0, 0, 0);
+  sound(0x224, 0), sound(0x220, 0xf0);
+  dc_audio_count = 0;
+  CHECK(dc_run_field().why == SH4_OK);
+  for (unsigned k = 220; k < 700; k += 40) CHECK(close_to(dc_audio[k][0], (int)(4 * k), 40) && close_to(dc_audio[k][0] - dc_audio[k][1], 16, 3));
+  sound(0x200, 0x8000u | 1u), sound(0x220, 0);
+
+  // Its processor: the authored driver keys the first voice and counts; a timer interrupts it, and it interrupts the SH-4.
+  voice(0, 0x200, 0x10000, 32, 0, 0, 0), sound(0, 0x8201);
+  CHECK(!driver_word(0x20000) && !(sh4_bus_read(0xa05f6904u, 4) & 2u));
+  CHECK(dc_run_field().why == SH4_OK && !driver_word(0x20000));
+  for (uint32_t k = 0; k < arm7_image.size; k += 4) {
+    uint32_t w;
+    memcpy(&w, code + k, 4);
+    sound_word(k, w);
+  }
+  sound(0x2c00, 0);
+  dc_audio_count = 0;
+  CHECK(dc_run_field().why == SH4_OK);
+  CHECK(driver_word(0x20000) > 5000 && driver_word(0x20004) == 3 && driver_word(0x20008) == 4);  // at once, for the timer had run over before, and after 64, 320 and 576 samples
+  CHECK(close_to(abs(dc_audio[700][0]), 8128, 2));
+  CHECK(sh4_bus_read(0xa05f6904u, 4) & 2u);
+  sound(0x28bc, 0x20);
+  CHECK(!(sh4_bus_read(0xa05f6904u, 4) & 2u));
+  sound_word(0xa4, 0xe2844002u);  // its loop is changed
+  dc_stop broken = dc_run_field();
+  CHECK(broken.why == SH4_CHANGED && broken.sound && broken.detail == 0xa4);
+  CHECK(dc_start(program, size, header, code, &disc));
+  sh4_bus_write(0x8c02000cu, 1, 4);
+  sound(0x2c00, 0);  // nothing was loaded
+  broken = dc_run_field();
+  CHECK(broken.why == SH4_CHANGED && broken.sound && !broken.detail);
+  CHECK(dc_start(program, size, header, code, &disc));
+  sh4_bus_write(0x8c02000cu, 1, 4);
+  CHECK(dc_run_field().why == SH4_OK);
 
   // A call of an address without code stops, and says where.
   sh4_bus_write(0x8c02000cu, 0, 4);
   dc_stop stop = dc_run_field();
   CHECK(stop.why == SH4_MISSING && stop.detail == 0x8c030000u);
   // So does a program that changed itself.
-  CHECK(dc_start(program, size, header, &disc));
+  CHECK(dc_start(program, size, header, code, &disc));
   sh4_bus_write(0x8c02000cu, 1, 4);
   CHECK(dc_run_field().why == SH4_OK);
   sh4_bus_write(0x8c010000u, 0x0009, 2);

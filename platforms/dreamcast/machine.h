@@ -2,13 +2,16 @@
 #define SEGARECOMP_DREAMCAST_MACHINE_H
 // The Dreamcast around generated SH-4 code: bus, interrupts, timers, DMA, controllers, the disc calls of the firmware, and the
 // PowerVR2 with a software renderer. Time is approximate: a cycle is an instruction. No firmware image is used.
+#include "segarecomp/codegen/c11/runtime/arm7_runtime.h"
 #include "segarecomp/codegen/c11/runtime/sh4_runtime.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 #define DC_VRAM_BYTES 0x800000u
-#define DC_SOUND_RAM_BYTES 0x200000u
+#define DC_SOUND_RAM_BYTES ARM7_RAM_BYTES
+#define DC_SAMPLE_RATE 44100u
+#define DC_AUDIO_FRAMES 4096u
 #define DC_CLOCK 200000000u
 #define DC_LINES 525u
 #define DC_LINE_CYCLES 6355u  // 59.94 fields a second of 525 lines
@@ -37,7 +40,9 @@ typedef struct {
 
 extern sh4_cpu dc_cpu;
 extern uint8_t dc_vram[DC_VRAM_BYTES];  // in the order textures see (the 64-bit path)
-extern uint8_t dc_sound_ram[DC_SOUND_RAM_BYTES];
+#define dc_sound_ram arm7_ram
+extern int16_t dc_audio[DC_AUDIO_FRAMES][2];  // what was made since the reader last set the count to 0: left, right
+extern unsigned dc_audio_count;
 extern uint32_t dc_pvr[0x800];          // 0x5f8000 and up
 extern dc_counts dc_statistics;
 extern uint32_t *dc_profile;            // if set, SH4_RAM_BYTES / 2 counts of entered addresses
@@ -45,8 +50,9 @@ extern int dc_skip_drawing;              // renders end on time but leave the pi
 extern uint32_t dc_buttons;
 extern uint8_t dc_stick[2];             // x, y: 128 is the middle
 
-int dc_start(const uint8_t *image, size_t size, const uint8_t *header, const dc_disc *disc);  // 0 if the image is not the one compiled
-typedef struct { sh4_stop why; uint32_t detail, pc, pr; uint32_t trail[16]; } dc_stop;
+// `driver`: the bytes arm7_image names, or null if it is empty. 0 if an image is not the one compiled.
+int dc_start(const uint8_t *image, size_t size, const uint8_t *header, const uint8_t *driver, const dc_disc *disc);
+typedef struct { sh4_stop why; int sound; uint32_t detail, pc, pr; uint32_t trail[16]; } dc_stop;  // sound: it was the ARM's code
 dc_stop dc_run_field(void);             // to the start of the next vertical blank
 
 // The displayed picture as 0xffRRGGBB. Returns 0 while the display is off.
@@ -68,6 +74,13 @@ void dc_render(void);                   // STARTRENDER
 uint32_t dc_maple(uint32_t list);       // returns the words moved
 void dc_call(unsigned vector);          // a call of the firmware
 void dc_firmware_start(const dc_disc *disc);
+int dc_sound_start(const uint8_t *driver);
+void dc_sound_run(uint64_t until);      // to this sample of the console's life
+uint32_t dc_sound_read(uint32_t offset, unsigned width);  // registers
+void dc_sound_write(uint32_t offset, uint32_t value, unsigned width);
+void dc_sound_touched(uint32_t offset, uint32_t bytes);  // sound memory was written, not by the ARM
+int dc_sound_interrupt(void);           // its line to the SH-4
+int dc_sound_stopped(uint32_t *pc);     // was the ARM running?
 #ifdef __cplusplus
 }
 #endif
