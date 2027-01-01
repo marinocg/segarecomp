@@ -68,7 +68,7 @@ typedef struct SegaGenesisFeatures {
 #else
   const SegaModCanvasApi *canvas;
 #endif
-  /* Appended by ADR 0420 (ABI minor 10; declare abi.minor = 10 and required_minor = 10, and read it only when `size` covers it): a picture for each player. NULL unless render.players was granted. */
+  /* Appended by ADR 0427 (ABI minor 10; declare abi.minor = 10 and required_minor = 10, and read it only when `size` covers it): a picture for each player. NULL unless render.players was granted. */
 #if defined(SEGA_MOD_TARGET_ABI_MINOR) && (SEGA_MOD_TARGET_ABI_MINOR < 10)
   const void *e_abi_minor_10_required_players;
 #else

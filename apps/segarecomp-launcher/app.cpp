@@ -1285,7 +1285,7 @@ void App::finish_build() {
 
 bool App::launch(const std::string &id, bool restarted) {
   LibraryEntry *entry = catalog_.find_id(id);
-  const NetPlay online = std::exchange(netplay_, NetPlay::no);   // ADR 0420
+  const NetPlay online = std::exchange(netplay_, NetPlay::no);   // ADR 0427
   if (entry == nullptr || game_) return false;
   if (entry->platform_id == "sega-cd") { scd_play(id, 0); return true; }  // SEG-078-T002: verified program, not a cache entry
   RomView view = view_for(*entry);
@@ -1781,7 +1781,7 @@ void App::run_script() {
     if (const LibraryEntry *e = catalog_.find_id(detail_id_); e != nullptr) scd_start_import(detail_id_, {}, {}, {}, e->selected_variant);
   } else if (cmd == "session_record") {  // SEG-146-T006: the Genesis "Record this session" switch
     session_record_ = arg == "on";
-  } else if (cmd == "online_code") {  // ADR 0420: the Play Online card's fields and buttons
+  } else if (cmd == "online_code") {  // ADR 0427: the Play Online card's fields and buttons
     std::snprintf(online_code_, sizeof online_code_, "%s", arg.c_str());
   } else if (cmd == "online_host" || cmd == "online_join") {
     if (cmd == "online_join") std::snprintf(online_address_, sizeof online_address_, "%s", arg.c_str());

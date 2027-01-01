@@ -245,7 +245,7 @@ static void test_bounded_history_and_json(void) {
   f = fopen(path, "wb"); sv_perf_write_json(&perf, &meta, f); fclose(f);
   f = fopen(path, "rb"); got = fread(text, 1, sizeof text - 1, f); text[got] = '\0'; fclose(f);
   CHECK(strstr(text, "\"timeline\"") == NULL && strstr(text, "\"p95_ns\"") != NULL && strstr(text, "netplay") == NULL);
-  {   /* ADR 0421: the online session, only when there was one */
+  {   /* ADR 0428: the online session, only when there was one */
     static const SvPerfFigure figures[2] = {{"sessions", 1U}, {"sent_bytes", 123456789012U}};
     meta.netplay = figures; meta.netplay_count = 2U;
     f = fopen(path, "wb"); sv_perf_write_json(&perf, &meta, f); fclose(f);

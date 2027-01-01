@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ADR 0421: what online play costs and how it holds up, measured on a BUILT Genesis program (its output directory or its executable), on this computer alone.
+"""ADR 0428: what online play costs and how it holds up, measured on a BUILT Genesis program (its output directory or its executable), on this computer alone.
 
   netplay_perf.py <program> [--seconds S] [--lines good,home,...] [--depths 1,4,8] [--delay N] [--pads P1 P2] [--jobs N] [--json OUT.json] [--keep DIR] [--compare OLDER.json]
 

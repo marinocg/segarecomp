@@ -1,4 +1,4 @@
-/* ADR 0420: the UDP endpoint of online play. See sv_net.h. */
+/* ADR 0427: the UDP endpoint of online play. See sv_net.h. */
 #if defined(_WIN32)
 #define _CRT_RAND_S 1   /* rand_s: the system's random numbers */
 #else

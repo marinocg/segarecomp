@@ -11,7 +11,7 @@
 // after that guest frame; the run then continues, so equal final digests with and without it prove the restore lost nothing.
 #include "segarecomp/luau_api.hpp"
 #include "segarecomp/sha256.hpp"
-#include "sv_players_record.hpp"  // ADR 0420: render.players
+#include "sv_players_record.hpp"  // ADR 0427: render.players
 #include "sv_canvas_record.hpp"   // ADR 0419: render.canvas
 #include "mod_render_adapter.hpp"   // SEG-148-T015: the render-output adapter shared with the Sega CD mod host (render API, staging, the compatibility table)
 // SEG-141-T003 (ADR 0327): a program with several mods (SEGARECOMP_MOD_SET) links both provider kinds; a single-mod program links exactly the one it carries.
@@ -178,7 +178,7 @@ void *g_rumble_target_ctx = nullptr;
 // including the scheduler's own cancellation on reset, state load, rewind, fault or detach) is forwarded only from the owner, so stopping one member's earlier rumble never cuts
 // another member's newer one. No mixing: the latest request replaces the previous one on the pad.
 const Member *g_rumble_owner[2] = {nullptr, nullptr};
-bool g_again = false;   // ADR 0420: see segarecomp_mod_set_again
+bool g_again = false;   // ADR 0427: see segarecomp_mod_set_again
 std::uint64_t g_rumble_forwarded = 0, g_rumble_ignored_stops = 0;
 
 void rumble_sink(void *ctx, std::uint32_t port, std::uint32_t low, std::uint32_t high, std::uint32_t duration_ms) {
@@ -546,7 +546,7 @@ int segarecomp_mod_has_canvas(void) {
 }
 const SvCanvasStore *segarecomp_mod_canvas(void) { return canvas::store(); }
 
-// ADR 0420: the pictures the drawing mod made for each player (NULL = this program's mods make none), whether two computers play together, and whether frames the player has seen already are being run again: a mod does then
+// ADR 0427: the pictures the drawing mod made for each player (NULL = this program's mods make none), whether two computers play together, and whether frames the player has seen already are being run again: a mod does then
 // what it did before, but its log lines and its rumble have had their effect.
 const SvPlayersStore *segarecomp_mod_players(void) { return players::store(); }
 void segarecomp_mod_set_online(int online) { players::set_online(online != 0); }

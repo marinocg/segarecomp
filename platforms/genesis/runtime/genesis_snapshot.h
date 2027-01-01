@@ -160,7 +160,7 @@ GenesisSnapshotStatus genesis_snapshot_validate(const GenesisSnapshotMachine *ma
 GenesisSnapshotStatus genesis_snapshot_restore(const GenesisSnapshotMachine *machine, const GenesisSnapshotIdentity *identity,
                                                const uint8_t *data, size_t size);
 
-/* ADR 0420: the same from a buffer of genesis_snapshot_capture_unsealed that never left this process (rollback restores several of them in a second, and hashing one costs more than
+/* ADR 0427: the same from a buffer of genesis_snapshot_capture_unsealed that never left this process (rollback restores several of them in a second, and hashing one costs more than
  * the rest of the restore). Every other check still runs. Never for bytes from a file or from the network: those are sealed, and genesis_snapshot_restore wants the digest. */
 GenesisSnapshotStatus genesis_snapshot_restore_unsealed(const GenesisSnapshotMachine *machine, const GenesisSnapshotIdentity *identity, const uint8_t *data, size_t size);
 

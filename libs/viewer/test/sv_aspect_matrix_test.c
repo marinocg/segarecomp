@@ -224,7 +224,7 @@ static void memory_report(void) {
   printf("SEG-139 host fixed allocation (any aspect): ext_raw %zu bytes, side buffers %zu bytes\n", (size_t)(320 + 2 * SV_EXT_MAX_SIDE) * 448u * 3u, (size_t)2u * SV_EXT_MAX_SIDE * 448u * 3u);
 }
 
-/* ADR 0420: two widescreen pictures in one window: each has the aspect of its part, is shown whole there, and stays out of the other's. */
+/* ADR 0427: two widescreen pictures in one window: each has the aspect of its part, is shown whole there, and stays out of the other's. */
 static void parts_tests(void) {
   static const struct { SvPlayersParts parts; SvDisplayRatio asked, want; } k[] = {
     {SV_PARTS_WHOLE, {16, 9}, {16, 9}}, {SV_PARTS_STACKED, {16, 9}, {32, 9}}, {SV_PARTS_STACKED, {4, 3}, {8, 3}}, {SV_PARTS_STACKED, {21, 9}, {32, 9}}, {SV_PARTS_STACKED, {0, 0}, {32, 9}},

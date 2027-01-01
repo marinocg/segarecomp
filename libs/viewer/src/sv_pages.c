@@ -114,14 +114,14 @@ static void build_hardware(SvHost *h, SvPage *p) {
   if (v->fps_target != SV_FPS_CONSOLE) add_toggle(p, I_FADES, "Smooth Fades", v->smooth_fades, "Colour fades move with Smooth Motion instead of stepping with the game.");
   add_note(p, sv_host_profile_active(h) ? "Saved for this game. F2 switches the renderer in the game." : "F2 switches the renderer in the game.");
 }
-/* ADR 0420: a mod that draws a picture for each player. */
+/* ADR 0427: a mod that draws a picture for each player. */
 static void build_players_row(SvHost *h, SvPage *p) {
   static const char *const where[] = {"Automatic", "Small picture", "Side by side", "Hidden", "One above the other"};
   if (!h->players_offered) return;
   add_choice(p, I_OTHER_PLAYER, "Other Player", h->settings.video.other_player, SV_OTHER_COUNT, where,
              h->online ? "Where the other player's picture goes. Automatic: small, in the corner of yours." : "Where player 2's picture goes. Automatic: one above the other in widescreen, else side by side.");
 }
-/* ADR 0421: how much is said about the connection. */
+/* ADR 0428: how much is said about the connection. */
 static void build_net_row(SvHost *h, SvPage *p) {
   static const char *const much[SV_NET_INFO_COUNT] = {"Off", "Simple", "Advanced"};
   if (h->net_read == NULL) return;
@@ -216,8 +216,8 @@ static void build_video_core(SvHost *h, SvPage *p, int full) {
   SvWidescreenCaps caps;
   int k;
   build_canvas_rows(h, p);   /* ADR 0419 */
-  build_players_row(h, p);   /* ADR 0420 */
-  build_net_row(h, p);       /* ADR 0421 */
+  build_players_row(h, p);   /* ADR 0427 */
+  build_net_row(h, p);       /* ADR 0428 */
   /* the picture and the window first, the CRT effect and its strengths after (a section of their own on the full page) */
   add_toggle(p, I_FULLSCREEN, "Fullscreen", v->fullscreen, "Borderless desktop fullscreen; no display mode change. F11 also toggles.");
   add_choice(p, I_SCALE, "Scaling", (int)v->scale, 2, scale, "Fit uses any size; Integer keeps whole-number pixel multiples when they fit.");

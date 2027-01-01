@@ -1,8 +1,8 @@
-# ADR 0422 · A mod for two players may ask for a faster processor
+# ADR 0429 · A mod for two players may ask for a faster processor
 
 - Status: accepted
 - Date: 2027-01-01
-- Amends: ADR 0378 (the faster M68K clock), 0420 (online play)
+- Amends: ADR 0378 (the faster M68K clock), 0427 (online play)
 
 ## Context
 

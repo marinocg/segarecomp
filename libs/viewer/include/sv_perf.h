@@ -37,7 +37,7 @@ typedef enum SvPerfSpanId {
   SV_SPAN_PRESENT,       /* host present call: includes the render/present submission; NOT GPU execution time (inclusive) */
   SV_SPAN_AUDIO_PRESENT, /* draining the mixer into the host audio sink (exclusive) */
   SV_SPAN_PACING_WAIT,   /* frame pacing wait including the host sleep (exclusive) */
-  /* ADR 0421: online play. All four lie inside SV_SPAN_EMULATION (the adapter's slice); zero in a session that never played online. */
+  /* ADR 0428: online play. All four lie inside SV_SPAN_EMULATION (the adapter's slice); zero in a session that never played online. */
   SV_SPAN_NET_SAVE,      /* the copy of the machine kept so that it can be put back */
   SV_SPAN_NET_LOAD,      /* putting it back after a wrong guess */
   SV_SPAN_NET_AGAIN,     /* running frames again, without picture and sound */
@@ -298,7 +298,7 @@ static inline int sv_perf_request_from_env(SvPerfRequest *r) {
 
 /* ---- JSON report ------------------------------------------------------------------------------------------------------------------ */
 
-/* ADR 0421: a named figure of an optional section: a name from a fixed list and a count or a time, never an address of any kind. */
+/* ADR 0428: a named figure of an optional section: a name from a fixed list and a count or a time, never an address of any kind. */
 typedef struct SvPerfFigure { const char *name; uint64_t value; } SvPerfFigure;
 
 typedef struct SvPerfMeta {
@@ -312,7 +312,7 @@ typedef struct SvPerfMeta {
   uint64_t slice_dispatches;   /* runner slice size of the loop (comparability) */
   const char *counter_names[SV_PERF_COUNTERS]; /* parallel to SvPerf.counters; NULL = end */
   const char *unavailable[8][2];               /* {metric, reason}; NULL metric = end */
-  const SvPerfFigure *netplay;                 /* ADR 0421: the online session; the section is left out when there are none */
+  const SvPerfFigure *netplay;                 /* ADR 0428: the online session; the section is left out when there are none */
   unsigned netplay_count;
 } SvPerfMeta;
 

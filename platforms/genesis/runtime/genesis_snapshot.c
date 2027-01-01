@@ -758,7 +758,7 @@ static GenesisSnapshotStatus put_mod(Writer *w, const GenesisSnapshotModState *m
 /* ---------------------------------------------------------------------------------------------------------------------------------- */
 /* Capture                                                                                                                            */
 
-/* Room for a whole machine without a large battery or mod state, asked for at once: growing to it by doubling copied everything twice (ADR 0421: online play captures at every frame). */
+/* Room for a whole machine without a large battery or mod state, asked for at once: growing to it by doubling copied everything twice (ADR 0428: online play captures at every frame). */
 #define CAPTURE_FIRST_BYTES (192U * 1024U)
 
 static void section_begin(Writer *w, uint32_t *start) { *start = w->size; }

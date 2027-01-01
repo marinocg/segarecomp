@@ -19,7 +19,7 @@ _Static_assert(SEGA_GEN_FRAME_MAX_LINES == GENESIS_RASTER_MAX_LINES, "the exact-
 #define WRITE_PHASES (PHASE_BIT(SEGA_MOD_PHASE_FRAME_BEGIN) | PHASE_BIT(SEGA_MOD_PHASE_POST_INPUT) | PHASE_BIT(SEGA_MOD_PHASE_FRAME_END) | HOOK_PHASES)
 #define AUDIO_COMMAND_PHASES WRITE_PHASES /* audio.command.send: the phases that may write guest memory (modding-audio-architecture.md section 5) */
 #define AUDIO_EVENT_PHASES (PHASE_BIT(SEGA_MOD_PHASE_FRAME_END) | PHASE_BIT(SEGA_MOD_PHASE_RENDER))
-#define FRAME_PHASES (INPUT_READ_PHASES | PHASE_BIT(SEGA_MOD_PHASE_FRAME_END)) /* ADR 0422: once per frame, at a moment of guest time */
+#define FRAME_PHASES (INPUT_READ_PHASES | PHASE_BIT(SEGA_MOD_PHASE_FRAME_END)) /* ADR 0429: once per frame, at a moment of guest time */
 #define INPUT_READ_PHASES (PHASE_BIT(SEGA_MOD_PHASE_FRAME_BEGIN) | PHASE_BIT(SEGA_MOD_PHASE_INPUT) | PHASE_BIT(SEGA_MOD_PHASE_POST_INPUT))
 
 static uint64_t cap_bit(unsigned id) { return UINT64_C(1) << (id % 64U); }
@@ -431,7 +431,7 @@ static void rumble_cancel(GenesisModScheduler *s) {
     }
 }
 
-/* ADR 0422: the processor speed a mod asked for lives in the runtime, belongs to the one mod that has render.players, and ends with it. */
+/* ADR 0429: the processor speed a mod asked for lives in the runtime, belongs to the one mod that has render.players, and ends with it. */
 static int owns_processor(const GenesisModScheduler *s) { return s->runtime != NULL && granted(s, SEGA_MOD_CAP_RENDER_PLAYERS); }
 static void release_processor(GenesisModScheduler *s) { if (owns_processor(s)) s->runtime->mod_cycle_ticks = 0U; }
 
@@ -704,7 +704,7 @@ int genesis_mod_scheduler_present(GenesisModScheduler *s, const GenesisModExactF
   ++s->exact_calls;
   observe_audio(s, f->work_ram);
   run_phase(s, SEGA_MOD_PHASE_RENDER, s->runtime->virtual_frame_count - 1U);
-  --s->callbacks_run;   /* ADR 0420: `exact_calls` counts these. How often a picture is made is this computer's affair, and `callbacks_run` is part of the saved state, which two computers that play together compare */
+  --s->callbacks_run;   /* ADR 0427: `exact_calls` counts these. How often a picture is made is this computer's affair, and `callbacks_run` is part of the saved state, which two computers that play together compare */
   s->audio_observed_valid = 0U;
   s->features.frame = NULL;
   s->render_copy_valid = 0U;
@@ -885,7 +885,7 @@ int genesis_mod_scheduler_attach(GenesisModScheduler *s, GenesisRuntime *rt, con
   }
   s->features.asset = config->asset_count != 0U ? service_asset : NULL;   /* SEG-153-T085 (ADR 0355) */
   s->features.rumble = granted(s, SEGA_MOD_CAP_OUTPUT_RUMBLE) ? service_rumble : NULL;
-  s->features.players = granted(s, SEGA_MOD_CAP_RENDER_PLAYERS) ? config->players_api : NULL;   /* ADR 0420 */
+  s->features.players = granted(s, SEGA_MOD_CAP_RENDER_PLAYERS) ? config->players_api : NULL;   /* ADR 0427 */
   s->features.canvas = granted(s, SEGA_MOD_CAP_RENDER_CANVAS) ? config->canvas_api : NULL;   /* ADR 0419: recorded by the adapter, as `render` is */
   s->host.platform_features = &s->features;
   s->host.platform_features_size = (uint32_t)sizeof(SegaGenesisFeatures);
@@ -1019,7 +1019,7 @@ static uint32_t state_put(void *ctx, uint8_t *out, uint32_t cap, GenesisSnapshot
   if (s->runtime->function_hooks == &s->function_hooks) depth = s->function_hooks.depth;
   if (depth > GENESIS_HOOK_FRAMES_MAX || (depth != 0U && s->config.site_count == 0U)) return fail;
   latched = (uint8_t)(s->runtime->mod_pad_active && (!s->in_set || live_input(s))); /* in a set the latch is shared: only a member that takes part in it saves it */
-  so_u8(&o, s->disabled); so_u8(&o, (uint8_t)(s->started | (owns_processor(s) ? s->runtime->mod_cycle_ticks << 4U : 0U))); /* ADR 0422: the high half is the processor the mod asked for; 0 in every older state */
+  so_u8(&o, s->disabled); so_u8(&o, (uint8_t)(s->started | (owns_processor(s) ? s->runtime->mod_cycle_ticks << 4U : 0U))); /* ADR 0429: the high half is the processor the mod asked for; 0 in every older state */
   so_u8(&o, s->fault.faulted); so_u8(&o, latched);
   so_u8(&o, s->sampled[0]); so_u8(&o, s->sampled[1]); so_u8(&o, s->final_pad[0]); so_u8(&o, s->final_pad[1]);
   so_u8(&o, s->previous_final[0]); so_u8(&o, s->previous_final[1]);

@@ -1,12 +1,12 @@
-# ADR 0421 · What online play costs, and what the player is told about it
+# ADR 0428 · What online play costs, and what the player is told about it
 
 - Status: accepted
 - Date: 2026-12-31
-- Amends: ADR 0273 (performance reports), 0420 (online play)
+- Amends: ADR 0273 (performance reports), 0427 (online play)
 
 ## Context
 
-ADR 0420 worked, but nobody could say what a correction costs, whether a slow computer keeps up, or why a session stutters: the program printed one line at the end. A mod's author learned that a rule was not
+ADR 0427 worked, but nobody could say what a correction costs, whether a slow computer keeps up, or why a session stutters: the program printed one line at the end. A mod's author learned that a rule was not
 repeatable only from a session that ended. And the figures that were there were wrong: the ping held up to a frame of waiting on either side.
 
 ## Decision

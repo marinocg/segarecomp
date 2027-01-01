@@ -748,7 +748,7 @@ private:
   [[nodiscard]] std::filesystem::path session_dir(const LibraryEntry &entry) const;
   [[nodiscard]] std::vector<std::filesystem::path> session_recordings(const LibraryEntry &entry) const;
   float draw_session_recordings(LibraryEntry &entry, const StatusInfo &info, float w);
-  // ADR 0420: playing with someone at another computer (Genesis). What the player typed is kept while the launcher is open.
+  // ADR 0427: playing with someone at another computer (Genesis). What the player typed is kept while the launcher is open.
   enum class NetPlay { no, host, join };
   NetPlay netplay_ = NetPlay::no;                       // one-shot: set by Host / Join, consumed by the next launch
   char online_address_[160] = "";

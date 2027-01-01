@@ -1518,7 +1518,7 @@ int build_genesis_program(Options &options, Log &log, const std::string &sha, co
             if (options.mod_set || options.native_mod || (options.luau && options.luau_scheduled)) f.push_back("-DSEGARECOMP_MOD_VIEWER=1");   // ADR 0419: it asks the scheduler's host whether a mod draws on the canvas
             return f;
           }());
-    for (const char *name : {"sv_net.c", "sv_rollback.c"})   // ADR 0420: online play
+    for (const char *name : {"sv_net.c", "sv_rollback.c"})   // ADR 0427: online play
       add(final_only, build.root / "libs" / "viewer" / "src" / name, std::string("sv-") + name);
     add(final_only, build.runtime / "genesis_persistence.c", "genesis-persistence");  // SEG-131: SRAM / EEPROM persistence (plain C11), loaded and committed by the viewer hook
     add(final_only, build.runtime / "genesis_snapshot.c", "genesis-snapshot", {"-DSEGARECOMP_GENESIS_SOUND"});  // SEG-131: whole-machine snapshots (sound build: Z80, PSG, YM2612, mixer)

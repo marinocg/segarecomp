@@ -1,4 +1,4 @@
-/* ADR 0421: the connection to the other player, over the game's picture (dummy video driver, software renderer): nothing without an online game or when switched off, a small line top right by
+/* ADR 0428: the connection to the other player, over the game's picture (dummy video driver, software renderer): nothing without an online game or when switched off, a small line top right by
  * default, every figure on request, the same words from the same figures, and a setting that is written only when it is not the default. With a directory as argument it also writes the pictures
  * for a person to look at. Strict C11. */
 #include <SDL3/SDL.h>

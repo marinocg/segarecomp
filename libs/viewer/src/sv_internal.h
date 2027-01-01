@@ -155,7 +155,7 @@ struct SvHost {
   SDL_Texture *wordmark;          /* assets/wordmark.png when available (the header falls back to Silkscreen text) */
   int wordmark_tried;
   int last_ui_scale;
-  /* ADR 0420 */
+  /* ADR 0427 */
   char notice[128];
   void (*idle)(void *ctx);
   void *idle_ctx;
@@ -163,7 +163,7 @@ struct SvHost {
   SvCrtState crt_second;
   int second_w, second_h, second_side, players_offered, online;   /* second_w == 0: none */
   SvPlayersParts second_parts;
-  void (*net_read)(void *ctx, struct SvNetplayInfo *out);   /* ADR 0421: NULL = this program does not play online */
+  void (*net_read)(void *ctx, struct SvNetplayInfo *out);   /* ADR 0428: NULL = this program does not play online */
   void *net_ctx;
   /* input */
   uint8_t key_held[512];

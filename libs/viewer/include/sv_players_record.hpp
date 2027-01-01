@@ -1,4 +1,4 @@
-// ADR 0420: the recorder of the native SDK's render.players: the pictures a mod draws for each player, checked in its `render` callback, copied and committed with it. A headless program records the same and shows
+// ADR 0427: the recorder of the native SDK's render.players: the pictures a mod draws for each player, checked in its `render` callback, copied and committed with it. A headless program records the same and shows
 // nothing. Header-only and free of any console type: a console's mod host binds it to its own scheduler, as sv_canvas_record.hpp.
 #pragma once
 
@@ -22,7 +22,7 @@ struct Binding {
   void (*fault)(const char *cause) = nullptr;
   bool (*callback_ok)() = nullptr;
   bool (*usable)() = nullptr;
-  int (*processor)(std::uint32_t percent) = nullptr;   // ADR 0422: the console's scheduler checks and commits it
+  int (*processor)(std::uint32_t percent) = nullptr;   // ADR 0429: the console's scheduler checks and commits it
 };
 struct Picture { std::vector<std::uint8_t> rgb; std::uint32_t w = 0, h = 0, flags = 0; };
 struct State {

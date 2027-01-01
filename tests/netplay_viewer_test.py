@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""ADR 0420: online play and the picture for each player in BUILT programs: the SDK's players example (platforms/genesis/sdk/examples/players-native) on the FABRICATED gameplay fixture (no commercial image).
+"""ADR 0427: online play and the picture for each player in BUILT programs: the SDK's players example (platforms/genesis/sdk/examples/players-native) on the FABRICATED gameplay fixture (no commercial image).
 
 Proves: (1) two programs on this computer, connected over loopback UDP, end with the same work RAM though each player holds other buttons, mod state and rollbacks included, and that RAM is not what either would
 have alone; (2) each window shows its own player's picture (a widescreen one too) with the other's in the corner, side by side or not at all as chosen, and a shared screen shows both side by side; (3) a wrong code, another game, a
 mod without state.mod and a bad option are refused with a reason; (4) a call in another phase or with a wrong size faults only the mod; (5) a package of an older minor cannot ask for render.players;
-(6) ADR 0421: a rehearsal finds the mod that keeps something outside its saved state and nothing in the others, tools/netplay_perf.py measures both parts.
+(6) ADR 0428: a rehearsal finds the mod that keeps something outside its saved state and nothing in the others, tools/netplay_perf.py measures both parts.
 usage: netplay_viewer_test.py <segarecomp-cli> <C compiler> <source root> <SDL3 prefix>"""
 import hashlib
 import importlib.util

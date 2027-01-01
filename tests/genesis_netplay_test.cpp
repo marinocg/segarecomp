@@ -1,4 +1,4 @@
-// ADR 0420: the Genesis adapter of online play (genesis_netplay.h) with two whole machines in one process, over loopback UDP that this test delays, loses and reorders. Project-authored synthetic machine only (no ROM).
+// ADR 0427: the Genesis adapter of online play (genesis_netplay.h) with two whole machines in one process, over loopback UDP that this test delays, loses and reorders. Project-authored synthetic machine only (no ROM).
 #include "genesis_netplay.h"
 #include "mod_scheduler.h"
 #include "runtime.h"
@@ -56,7 +56,7 @@ void phase(void *state, const SegaModHost *h) {
   ++m->frames;
   h->input_get(2, &v);
   m->sum = m->sum * 33U + v + m->frames;
-  if (genesis_mod_processor((m->sum & 0x40U) != 0U ? 140U : 100U) != SEGA_MOD_OK) std::abort();   // ADR 0422: changes from frame to frame, so a rollback has to bring it back
+  if (genesis_mod_processor((m->sum & 0x40U) != 0U ? 140U : 100U) != SEGA_MOD_OK) std::abort();   // ADR 0429: changes from frame to frame, so a rollback has to bring it back
   h->input_get(1, &v);
   h->input_set(1, v ^ (m->sum & 0x10U));
 }

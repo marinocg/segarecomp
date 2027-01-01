@@ -1,7 +1,7 @@
 #ifndef SEGARECOMP_VIEWER_SV_PLAYERS_H
 #define SEGARECOMP_VIEWER_SV_PLAYERS_H
 
-/* ADR 0420: which picture goes where when a mod draws one for each player. Pure arithmetic: the adapter records the pictures, the host draws them. */
+/* ADR 0427: which picture goes where when a mod draws one for each player. Pure arithmetic: the adapter records the pictures, the host draws them. */
 
 #ifdef __cplusplus
 extern "C" {

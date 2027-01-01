@@ -14,7 +14,7 @@ namespace {
 std::vector<std::string> plain_arguments(const fs::path &lib) {
   std::vector<std::string> arguments{"-L" + lib.string(), "-lSDL3", "-lm"};
 #ifdef _WIN32
-  arguments.push_back("-lws2_32");   // ADR 0420: online play (sv_net.c)
+  arguments.push_back("-lws2_32");   // ADR 0427: online play (sv_net.c)
 #endif
   return arguments;
 }

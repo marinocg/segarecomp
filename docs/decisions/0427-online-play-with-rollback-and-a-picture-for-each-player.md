@@ -1,4 +1,4 @@
-# ADR 0420 · Online play with rollback, and a picture for each player
+# ADR 0427 · Online play with rollback, and a picture for each player
 
 - Status: accepted
 - Date: 2026-12-31

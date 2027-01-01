@@ -96,7 +96,7 @@ def main():
         check(done.returncode == 2 and "apply to Genesis games" in done.stdout and session_log.read_text() == before, "a Master System game is refused, not started: " + done.stdout)
 
 
-        # ---- ADR 0420: playing with someone at another computer ----
+        # ---- ADR 0427: playing with someone at another computer ----
         done = run("--build", str(rom), "--run", "--host", "42000", "--net-code", "moon", "--net-delay", "2")
         check(done.returncode == 0 and "host=42000 join=- code=moon delay=2" in last_session(), "--host reaches the program: " + last_session() + done.stdout + done.stderr)
         done = run("--build", str(rom), "--run", "--host")

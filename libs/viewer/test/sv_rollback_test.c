@@ -1,4 +1,4 @@
-/* ADR 0420: online play without a console: two copies of a small machine on a bad line (delay, jitter, loss, repeats, wrong order), the handshake and its refusals, hostile datagrams, and the UDP endpoint over loopback. */
+/* ADR 0427: online play without a console: two copies of a small machine on a bad line (delay, jitter, loss, repeats, wrong order), the handshake and its refusals, hostile datagrams, and the UDP endpoint over loopback. */
 #include "sv_net.h"
 #include "sv_players.h"
 #include "sv_rollback.h"

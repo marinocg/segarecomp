@@ -1064,7 +1064,7 @@ typedef struct GenesisRuntime {
   /* ADR 0378: master ticks per M68K cycle for an optional faster processor: 0 = the hardware's 7, else GENESIS_M68K_FAST_TICKS_MIN..7 (any other value counts as 7). Host configuration, never serialized: a
      snapshot holds guest time only, and a whole number of ticks leaves no remainder to carry. The video, sound, Z80 and interrupt schedules do not change. */
   uint32_t m68k_cycle_ticks;
-  /* ADR 0422: the same, asked for by a mod (0 = not). The faster of the two counts. Unlike the host's it is part of what a state holds: in the mod's own section (mod_scheduler.c). */
+  /* ADR 0429: the same, asked for by a mod (0 = not). The faster of the two counts. Unlike the host's it is part of what a state holds: in the mod's own section (mod_scheduler.c). */
   uint32_t mod_cycle_ticks;
   /* SEG-153-T079 (ADR 0354): runtime data writes that landed in plain cartridge ROM and were discarded, as the hardware
      ignores them. Diagnostic only (reported in RUNTIME_NOTES); never part of any serialization and never read by guest

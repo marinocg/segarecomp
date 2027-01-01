@@ -1,7 +1,7 @@
 #ifndef SEGARECOMP_SV_NET_TEXT_H
 #define SEGARECOMP_SV_NET_TEXT_H
 /*
- * ADR 0421: the connection to the other player in words, for the overlay of the shared viewer host. Pure functions of SvNetplayInfo (sv_rollback.h): no drawing, no clock. Header-only strict C11.
+ * ADR 0428: the connection to the other player in words, for the overlay of the shared viewer host. Pure functions of SvNetplayInfo (sv_rollback.h): no drawing, no clock. Header-only strict C11.
  *   simple    one line for everybody: the time there and back, and what is wrong when something is
  *   advanced  every figure, for finding out why
  */

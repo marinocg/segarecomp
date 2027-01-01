@@ -2,7 +2,7 @@
 
 Two players at two computers play one Genesis game. The game does not wait for the other player's buttons: it guesses them, and corrects itself within the same picture when it guessed wrong ("rollback").
 
-Status: **experimental**, Genesis only, two players ([ADR 0420](../decisions/0420-online-play-with-rollback-and-a-picture-for-each-player.md)). Tried between two programs on one Linux computer so far, not over the internet and not on Windows or macOS.
+Status: **experimental**, Genesis only, two players ([ADR 0427](../decisions/0427-online-play-with-rollback-and-a-picture-for-each-player.md)). Tried between two programs on one Linux computer so far, not over the internet and not on Windows or macOS.
 
 ## How to
 

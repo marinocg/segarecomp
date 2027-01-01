@@ -72,7 +72,7 @@ int headless(int argc, char **argv) {
   std::vector<fs::path> imports;       // --import <rom>: add to the library without building
   fs::path record_arg, replay_arg;     // SEG-146-T006: --record / --replay <file> (Genesis, with --run): the shared session recorder, power-on to Stop recording
   bool allow_variant_arg = false;      // --allow-variant: replay against a different effective image / package
-  std::vector<std::pair<std::string, std::string>> net;   // ADR 0420: --host [port] / --join <address> and --net-delay, --net-code (Genesis, with --run)
+  std::vector<std::pair<std::string, std::string>> net;   // ADR 0427: --host [port] / --join <address> and --net-delay, --net-code (Genesis, with --run)
   bool host_arg = false, join_arg = false;
   bool run = false;
   for (int i = 1; i < argc; ++i) {

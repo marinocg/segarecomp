@@ -3124,7 +3124,7 @@ int genesis_return_restore_condition_codes(GenesisRuntime *runtime, uint32_t *re
   return 0;
 }
 
-/* ADR 0378: the master ticks one M68K cycle takes (the hardware's 7 unless the host chose a faster processor, or a mod asked for one: ADR 0422). */
+/* ADR 0378: the master ticks one M68K cycle takes (the hardware's 7 unless the host chose a faster processor, or a mod asked for one: ADR 0429). */
 static uint32_t genesis_m68k_cycle_ticks(const GenesisRuntime *runtime) {
   const uint32_t host = runtime->m68k_cycle_ticks, mod = runtime->mod_cycle_ticks;
   uint32_t ticks = host >= GENESIS_M68K_FAST_TICKS_MIN && host < GENESIS_M68K_CYCLE_MASTER_TICKS ? host : GENESIS_M68K_CYCLE_MASTER_TICKS;

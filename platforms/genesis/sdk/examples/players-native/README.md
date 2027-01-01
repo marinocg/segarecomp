@@ -1,6 +1,6 @@
 # Players example, native (Genesis, synthetic)
 
-A second player for a program made for one, through [`render.players`](../../../../../docs/product/multiplayer-mods.md) (ABI 2 minor 10, [ADR 0420](../../../../../docs/decisions/0420-online-play-with-rollback-and-a-picture-for-each-player.md)).
+A second player for a program made for one, through [`render.players`](../../../../../docs/product/multiplayer-mods.md) (ABI 2 minor 10, [ADR 0427](../../../../../docs/decisions/0427-online-play-with-rollback-and-a-picture-for-each-player.md)).
 The fixture program of [`../gameplay`](../gameplay) reads one controller; the mod reads the second one, moves a partner and lets both collect into the same score.
 
 * Player 2's picture is the world around player 2, drawn with the game's own patterns (`segarecomp_mod_view.h`), with an arrow towards player 1 when that one is out of sight.

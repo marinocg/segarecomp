@@ -33,7 +33,7 @@ SIGNIFICANT_PCT = 10.0
 SIGNIFICANT_BUILD_MS = 50.0
 SIGNIFICANT_FRAME_NS = 100_000
 SPAN_ORDER = ("emulation", "vdp_compose", "rgb_convert", "texture_upload", "present", "audio_present", "pacing_wait", "net_save", "net_load", "net_again", "net_check")
-# ADR 0421: the optional online session of a runtime report; anything else in it is refused, so nothing but counts and times can be in one.
+# ADR 0428: the optional online session of a runtime report; anything else in it is refused, so nothing but counts and times can be in one.
 NETPLAY_NAMES = ("rehearsal_depth", "frames_different", "sessions", "delay_frames", "frames", "rollbacks", "frames_again", "deepest", "rollbacks_1", "rollbacks_2", "rollbacks_3", "rollbacks_4", "rollbacks_5",
                  "rollbacks_6", "rollbacks_7", "rollbacks_8", "wait_ms", "checks", "saves_spared", "ping_avg_ms", "ping_max_ms", "sent", "sent_bytes", "received", "received_bytes", "missing", "late",
                  "handover_ms", "handover_bytes")

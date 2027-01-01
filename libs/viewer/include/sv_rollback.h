@@ -2,7 +2,7 @@
 #define SEGARECOMP_VIEWER_SV_ROLLBACK_H
 
 /*
- * Two-player online play with rollback (ADR 0420), for any console adapter and without a graphics library.
+ * Two-player online play with rollback (ADR 0427), for any console adapter and without a graphics library.
  *
  * Both computers run the whole game. Each sends only its own controller. A frame whose other controller has not arrived yet is run with a guess (the last one known); when the
  * real one differs, the machine is put back to the frame before it and run again to the present, in the time of one picture. So a player's own buttons act after a small, fixed
@@ -119,7 +119,7 @@ typedef struct SvNetplayStats {
   uint64_t waits;            /* steps that had to wait */
   uint64_t checks;           /* comparisons that agreed */
   uint32_t sessions;         /* times a session began */
-  /* ADR 0421 */
+  /* ADR 0428 */
   uint64_t wait_ms;          /* time spent waiting for the other side's controllers, pauses left out */
   uint64_t depth[SV_NETPLAY_ROLLBACK_MAX + 1U];   /* rollbacks by the number of frames run again (index 1 ..) */
   uint64_t saves_spared;     /* frames whose state could never be needed again */
@@ -197,7 +197,7 @@ typedef struct SvNetplay {
   uint32_t peer_clock, rtt_ms;
   int32_t peer_lead_q4;              /* the other side's own estimate, sixteenths of a frame */
   int32_t lead_q10;                  /* 1024ths of a frame, smoothed: how much further this side really is */
-  /* ---- figures (ADR 0421) ---- */
+  /* ---- figures (ADR 0428) ---- */
   SvNetplaySecond recent[SV_NETPLAY_SECONDS];
   uint32_t second;                   /* index of the newest */
   uint32_t seconds;                  /* finished ones in the ring */
@@ -230,7 +230,7 @@ void sv_netplay_info(const SvNetplay *np, SvNetplayInfo *out);
 /* Finds machines that went apart: quick, the same on every computer, and nothing a secret could rest on. */
 uint64_t sv_netplay_checksum(const uint8_t *data, size_t size);
 
-/* ---- rehearsal (ADR 0421): one computer, no line: every frame is put back `depth` frames and run again, as the worst connection would have it, and must arrive at the very same state ---- */
+/* ---- rehearsal (ADR 0428): one computer, no line: every frame is put back `depth` frames and run again, as the worst connection would have it, and must arrive at the very same state ---- */
 typedef struct SvNetplayRehearsal {
   SvNetplayMachine machine;
   uint32_t depth;                    /* 1 .. SV_NETPLAY_ROLLBACK_MAX; 0 = off */

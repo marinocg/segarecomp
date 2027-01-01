@@ -57,7 +57,7 @@ struct ModMem {
   bool refuse_load = false;     // refuses the NEXT load only (the restore blob); taking the previous state back then succeeds
   bool refuse_always = false;   // refuses every load: it cannot even take its own previous state back
   uint32_t loads = 0;
-  uint32_t processor = 0;        // ADR 0422: 0 = never asks; else asks for this percentage in frame-begin
+  uint32_t processor = 0;        // ADR 0429: 0 = never asks; else asks for this percentage in frame-begin
   int asked = 0;
   std::vector<uint32_t> rom_values;   // SEG-152-T018: what the render phase read from the declared ROM range, one entry per render
 };
@@ -797,7 +797,7 @@ void limits_and_negative_attach() {
 
 }  // namespace
 
-// ADR 0422: the processor speed a mod asks for is part of the state, and ends with the mod.
+// ADR 0429: the processor speed a mod asks for is part of the state, and ends with the mod.
 void processor_request() {
   auto rig = [](uint32_t percent) { auto r = std::make_unique<Rig>(0x31, 1, true, true, false, 0, true); r->mem.processor = percent; return r; };
   auto work = [](Rig &r) { const uint32_t from = r.rt->d[2]; run_to_frame(*r.rt, r.rt->virtual_frame_count + 4U); return r.rt->d[2] - from; };

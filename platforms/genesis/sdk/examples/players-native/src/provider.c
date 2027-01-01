@@ -1,4 +1,4 @@
-/* Players example (ABI 2 minor 10, strict C11; ADR 0420): a second player for a program made for one, and a picture of their own for each.
+/* Players example (ABI 2 minor 10, strict C11; ADR 0427): a second player for a program made for one, and a picture of their own for each.
  *
  * It shows what a mod for two players keeps to:
  *  - the rules live in the phases of the frame (here POST_INPUT) and use only the machine and the mod's own state;

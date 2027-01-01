@@ -123,7 +123,7 @@ timeline. Reports never contain ROM bytes, addresses, PCs, ROM paths or hashes, 
 
 ## Online play
 
-Design: [ADR 0421](../decisions/0421-what-online-play-costs-and-what-the-player-is-told.md). Genesis viewer programs only.
+Design: [ADR 0428](../decisions/0428-what-online-play-costs-and-what-the-player-is-told.md). Genesis viewer programs only.
 
 **In a report.** Four spans inside `emulation`: `net_save` (keep the machine), `net_load` (put it back), `net_again` (one frame run again), `net_check` (the comparison every 60 frames). `runtime.netplay` has the
 session's counts: frames, corrections by depth, waiting time, ping, datagrams and bytes while playing, lost and late ones, and the handover of the game to the player who joined.
@@ -162,7 +162,7 @@ Sonic 2, translated without a mod, software renderer, dummy video and sound, a s
 
 One operation: saving 0.03 ms, loading 0.07 ms, one frame again 0.55 to 0.8 ms. With a mod that draws a picture for each player the row for 8 frames is 7.5 and 14.9 ms.
 
-What the changes of ADR 0421 gave, 20 seconds on each line with a delay of 1, before and after:
+What the changes of ADR 0428 gave, 20 seconds on each line with a delay of 1, before and after:
 
 | line, one way | datagrams for each 1000 frames | sent | cost of online play per frame | ping shown |
 |---|---|---|---|---|

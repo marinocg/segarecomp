@@ -113,7 +113,7 @@ typedef struct GenesisModConfig {
   uint32_t asset_count;
   GenesisModAssetLoader asset_load; /* required when asset_count != 0 */
   void *asset_ctx;
-  const SegaModPlayersApi *players_api; /* ADR 0420: the same for render.players (sv_players_record.hpp) */
+  const SegaModPlayersApi *players_api; /* ADR 0427: the same for render.players (sv_players_record.hpp) */
   const SegaModCanvasApi *canvas_api; /* ADR 0419: the host adapter's recorder (sv_canvas_record.hpp); published as SegaGenesisFeatures::canvas only when render.canvas is granted; NULL = none */
   GenesisModRumbleSink rumble_sink; /* SEG-153-T085: committed rumble requests; NULL = discarded (headless programs) */
   void *rumble_ctx;
@@ -244,7 +244,7 @@ void genesis_mod_scheduler_supported(uint64_t out[2]);
 /* For a host-side adapter (the Luau binding) running INSIDE a callback: reports that the callback failed for a reason the scheduler did not see (a script error, memory, budget or watchdog
  * fault). `cause` must be a static string. The callback is then handled exactly like any violation: staged effects discarded, mod disabled, E_MOD_FAULT surfaced. No effect outside a callback. */
 void genesis_mod_fault_current(const char *cause);
-/* ADR 0422: SegaModPlayersApi::processor for the mod whose callback runs. */
+/* ADR 0429: SegaModPlayersApi::processor for the mod whose callback runs. */
 int genesis_mod_processor(uint32_t percent);
 
 /* The name of a phase ("reset", "frame-begin", ...); "" for an unknown value. */

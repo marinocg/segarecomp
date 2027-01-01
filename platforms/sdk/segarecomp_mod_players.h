@@ -1,4 +1,4 @@
-/* segarecomp_mod_players.h -- a picture for each player (ADR 0420). Capability `render.players`, ABI 2 minor 10; the same for every platform whose feature table has `players`.
+/* segarecomp_mod_players.h -- a picture for each player (ADR 0427). Capability `render.players`, ABI 2 minor 10; the same for every platform whose feature table has `players`.
  *
  * Two people play on one screen, or each on their own computer. A mod describes, in its `render` callback, the picture of a player who should see something else than the game's own picture; the host puts each one where
  * that player looks: online the player's own is the whole window and the other's is a small one in the corner, on a shared screen the two share it, one above the other or side by side, and the player can choose otherwise.
@@ -33,7 +33,7 @@ typedef struct SegaModPlayersApi {
    * the player's part of the window: all of it, or one half where two share it. The margin is the one that this part needs, and 0 where it is no wider than the console's picture. The small picture in the corner (without one of
    * its own) shows the middle 320 columns, and so does a width that does not fit the player's widescreen setting. */
   int (*view)(uint32_t player, uint32_t width, uint32_t height, const uint8_t *rgba, uint32_t flags);
-  /* `frame-begin`, `input`, `post-input` and `frame-end` (ADR 0422). The console's main processor at no less than `percent` of its speed, 100 to SEGA_MOD_PLAYERS_PROCESSOR_MAX, for a game that has to run the world around
+  /* `frame-begin`, `input`, `post-input` and `frame-end` (ADR 0429). The console's main processor at no less than `percent` of its speed, 100 to SEGA_MOD_PLAYERS_PROCESSOR_MAX, for a game that has to run the world around
    * two players who are apart, which its own processor cannot always do in a frame. It holds from the end of this callback until it is asked for again, is part of the saved state, and ends with a reset or a fault; 100
    * is the console's own. Pictures, sound and interrupts keep their time. It changes the game, so let it follow from the game's memory alone, and ask for no more than is needed. SEGA_MOD_OK; another number is a range
    * fault, another phase a phase fault. Present when `size` reaches it. */

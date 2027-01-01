@@ -1,4 +1,4 @@
-# Players example (ADR 0420): a second player for a fabricated one-player program, each with their own picture. The revision is the FIXTURE image of ../gameplay (not a game).
+# Players example (ADR 0427): a second player for a fabricated one-player program, each with their own picture. The revision is the FIXTURE image of ../gameplay (not a game).
 # Native code is host code: installing it asks for the approval of this exact package identity.
 [mod]
 id = "players-example-native"

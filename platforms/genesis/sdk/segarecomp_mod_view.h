@@ -1,4 +1,4 @@
-/* segarecomp_mod_view.h -- draws with the console's own tiles into a picture of the mod's (for render.players, ADR 0420; plain memory, so for any other bitmap too). Helpers in source form: nothing here calls the host.
+/* segarecomp_mod_view.h -- draws with the console's own tiles into a picture of the mod's (for render.players, ADR 0427; plain memory, so for any other bitmap too). Helpers in source form: nothing here calls the host.
  *
  * Every function clips. `words` are the VDP's: priority, palette line, flips, pattern number. Colour 0 of a pattern is transparent. */
 #ifndef SEGARECOMP_MOD_VIEW_H

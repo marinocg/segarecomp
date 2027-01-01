@@ -48,8 +48,8 @@ struct GenesisSdl3Viewer {
   uint64_t fx_start_ns, fx_period_ns, fx_sequence;
   unsigned fx_w, fx_h;
   SvExtendedSurface fx_surface;
-  const SvPlayersStore *(*players)(void);   /* ADR 0420 */
-  SvPlayersParts asked;   /* ADR 0420: how the window will be shared: what the next widescreen picture is made for */
+  const SvPlayersStore *(*players)(void);   /* ADR 0427 */
+  SvPlayersParts asked;   /* ADR 0427: how the window will be shared: what the next widescreen picture is made for */
   int local;
 };
 
@@ -384,7 +384,7 @@ static SvWidescreenMode extension_mode(const GenesisExtensionResult *r) {
   return r->mode == GENESIS_EXT_MODE_SPRITES ? SV_WIDESCREEN_ENHANCED_GAMEPLAY : r->mode == GENESIS_EXT_MODE_BACKGROUNDS ? SV_WIDESCREEN_EXTENDED_BACKGROUNDS : SV_WIDESCREEN_ORIGINAL;
 }
 
-/* A picture of ADR 0420 on its way to the host. `side`: the widescreen columns on each side of what `rgb` points to. */
+/* A picture of ADR 0427 on its way to the host. `side`: the widescreen columns on each side of what `rgb` points to. */
 typedef struct PlayersView { const uint8_t *rgb; int w, h, pitch, side; } PlayersView;
 static PlayersView players_view(const SvPlayersPicture *p) {
   PlayersView v;
@@ -403,7 +403,7 @@ static void players_blend(const GenesisSdl3Viewer *v, SvPlayersPicture *p, unsig
   p->rgb = blended[slot];
 }
 
-/* ADR 0420: gives the host the other player's picture and, where this player has one of their own, or both stand side by side, the first one too. PLAYERS_OWN = the game's own picture is the
+/* ADR 0427: gives the host the other player's picture and, where this player has one of their own, or both stand side by side, the first one too. PLAYERS_OWN = the game's own picture is the
  * first: present it as always. PLAYERS_OWN_WIDE = the same in its part of the window. PLAYERS_OWN_BESIDE = that without the widescreen columns, because the other picture has none, but with the status display a mod
  * drew. Else what the host answered. */
 enum { PLAYERS_OWN = 1, PLAYERS_OWN_BESIDE = 2, PLAYERS_OWN_WIDE = 3 };

@@ -1380,7 +1380,7 @@ float App::draw_storage_rail(const LibraryEntry &entry, const StatusInfo &info, 
 }
 
 
-// ---------------------------------------------------------------- Genesis: two players at two computers (ADR 0420)
+// ---------------------------------------------------------------- Genesis: two players at two computers (ADR 0427)
 
 float App::draw_online(LibraryEntry &entry, const StatusInfo &info, float w) {
   ImDrawList *dl = ImGui::GetWindowDrawList();

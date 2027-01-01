@@ -15,7 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "genesis_netplay.h" /* ADR 0420 */
+#include "genesis_netplay.h" /* ADR 0427 */
 #include "genesis_persistence.h"
 #include "genesis_session.h" /* SEG-146-T006: record / replay through the shared session recorder (libs/viewer/include/sv_session.h) */
 #include "genesis_session_machine.h"
@@ -40,7 +40,7 @@
 /* SEG-138-T010 (ADR 0305): a scheduled mod in the played program. mod_capture.cpp (compiled with -DSEGARECOMP_MOD_VIEWER) owns the ONE scheduler adapter shared with the headless capture. */
 int segarecomp_capture_mod_begin(GenesisRuntime *runtime);
 const struct SvCanvasStore *segarecomp_mod_canvas(void);   /* ADR 0419 */
-const struct SvPlayersStore *segarecomp_mod_players(void);   /* ADR 0420 */
+const struct SvPlayersStore *segarecomp_mod_players(void);   /* ADR 0427 */
 void segarecomp_mod_set_online(int online);
 void segarecomp_mod_set_again(int again);
 void segarecomp_capture_mod_end(GenesisRuntime *runtime);
@@ -68,7 +68,7 @@ static int g_discontinuity;
 static GenesisViewerState *g_state;              /* SEG-131: slot files and the rewind timeline of this session */
 static GenesisRasterCapture g_raster_capture; /* SEG-055: host-owned per-scanline capture buffer */
 
-static GenesisNetplay g_net;                     /* ADR 0420: online play */
+static GenesisNetplay g_net;                     /* ADR 0427: online play */
 static int g_net_on;                             /* asked for: this program hosts or joined a game */
 
 #ifdef SEGARECOMP_MOD_VIEWER
@@ -333,7 +333,7 @@ static int session_stop(void *ctx, char *message, size_t cap) {
 
 static const char *persist_dir(void) {
   const char *dir = getenv("SEGARECOMP_SAVE_DIR");
-  if (genesis_netplay_joining()) return NULL;   /* ADR 0420: the game of player 2 is the host's, battery memory included: nothing of it is written here */
+  if (genesis_netplay_joining()) return NULL;   /* ADR 0427: the game of player 2 is the host's, battery memory included: nothing of it is written here */
   if (g_session_on_requested()) return NULL;   /* SEG-146-T006: a recording/replay starts from power-on and never reads or writes cartridge saves */
   if (dir == NULL || *dir == '\0') return NULL;
 #ifdef SEGARECOMP_SET_IDENTITY
@@ -347,7 +347,7 @@ static const char *persist_dir(void) {
 #endif
 }
 
-/* ---- ADR 0420: online play. What the session shows in the window, and what may not happen while two machines run together. ---- */
+/* ---- ADR 0427: online play. What the session shows in the window, and what may not happen while two machines run together. ---- */
 static SvStateProvider g_states_alone;   /* the state service of this session as it is */
 static SvHost *net_window(void) { return genesis_sdl3_viewer_sv_host(g_sdl); }
 static void net_notice(void *ctx, const char *text) { (void)ctx; sv_host_set_notice(net_window(), text); }

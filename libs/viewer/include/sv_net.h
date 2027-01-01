@@ -2,7 +2,7 @@
 #define SEGARECOMP_VIEWER_SV_NET_H
 
 /*
- * The UDP endpoint of online play (ADR 0420): one socket, one peer, never blocking. It moves datagrams and knows nothing of what is in them;
+ * The UDP endpoint of online play (ADR 0427): one socket, one peer, never blocking. It moves datagrams and knows nothing of what is in them;
  * sv_rollback.h is the protocol. IPv4 and IPv6. Plain C11; Windows, macOS and Linux.
  *
  * Nothing here is used unless the player asked to host or to join: no socket is opened and nothing is sent otherwise.

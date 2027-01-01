@@ -218,7 +218,7 @@ void sv_host_icon_draw(SvHost *h, const char *name, float x, float y, float size
 /* ADR 0315: where the picture and the visible part of the extension lie in the frame texture. `left` is the picture's texture column (ext_side + ext_shift), `vl` / `vr` the visible columns left / right of
  * it. Symmetric surfaces: left == ext_side and vl == vr == the visible side (historical behaviour). An asymmetric one is shown whole or not at all (both 0 = native picture only). */
 typedef struct ExtView { int left, vl, vr, tex_w; } ExtView;
-/* ADR 0420: how the window is shared right now, and the video settings that makes for each picture. */
+/* ADR 0427: how the window is shared right now, and the video settings that makes for each picture. */
 static SvPlayersParts window_parts(const SvHost *h) { return h->second_w > 0 && h->rewind == NULL && !h->photo.open ? h->second_parts : SV_PARTS_WHOLE; }
 SvVideoSettings sv_host_video_for(const SvHost *h, SvPlayersParts parts) { return sv_geom_for_parts(&h->settings.video, parts, &h->cov.decl); }
 static void host_view(const SvHost *h, ExtView *v) {
@@ -710,7 +710,7 @@ static void render_original(SvHost *h, int out_w, int out_h) {
   render_picture(h, &h->crt, use_src ? &src : NULL, d, h->last_h);
 }
 
-/* ADR 0420: the other player's picture into `area` of the window, through the same filters as the first one's when it is as large. */
+/* ADR 0427: the other player's picture into `area` of the window, through the same filters as the first one's when it is as large. */
 static void render_second(SvHost *h, SvRect area, int filtered) {
   const SvVideoSettings *v = &h->settings.video;
   const SvVideoSettings video = sv_host_video_for(h, window_parts(h));
@@ -842,7 +842,7 @@ static void draw_perf_overlay(SvHost *h, int out_w, int out_h, int top) {
       snprintf(line[lines++], sizeof line[0], "Emulation %.2f ms (VDP %.2f)", (double)s[SV_SPAN_EMULATION].total_ns / vf / 1e6, (double)s[SV_SPAN_VDP_COMPOSE].total_ns / vf / 1e6);
       snprintf(line[lines++], sizeof line[0], "Present %.2f ms (upload %.2f)", (double)s[SV_SPAN_PRESENT].total_ns / vf / 1e6, (double)s[SV_SPAN_TEXTURE_UPLOAD].total_ns / vf / 1e6);
       snprintf(line[lines++], sizeof line[0], "Audio %.2f ms  Pacing wait %.2f ms", (double)s[SV_SPAN_AUDIO_PRESENT].total_ns / vf / 1e6, (double)s[SV_SPAN_PACING_WAIT].total_ns / vf / 1e6);
-      if (s[SV_SPAN_NET_SAVE].count != 0U)   /* ADR 0421: what playing online costs, all of it inside the emulation above */
+      if (s[SV_SPAN_NET_SAVE].count != 0U)   /* ADR 0428: what playing online costs, all of it inside the emulation above */
         snprintf(line[lines++], sizeof line[0], "Rollback %.2f ms (again %.2f, save %.2f)", (double)(s[SV_SPAN_NET_SAVE].total_ns + s[SV_SPAN_NET_LOAD].total_ns + s[SV_SPAN_NET_AGAIN].total_ns + s[SV_SPAN_NET_CHECK].total_ns) / vf / 1e6,
                  (double)s[SV_SPAN_NET_AGAIN].total_ns / vf / 1e6, (double)s[SV_SPAN_NET_SAVE].total_ns / vf / 1e6);
       if (sv_host_canvas_shown(h)) sv_canvas_view_cost(h, line[lines++], sizeof line[0]);
@@ -875,7 +875,7 @@ static void draw_perf_overlay(SvHost *h, int out_w, int out_h, int top) {
   }
 }
 
-/* ---- ADR 0421: the connection to the other player, top right: a small line for everybody, or every figure ---- */
+/* ---- ADR 0428: the connection to the other player, top right: a small line for everybody, or every figure ---- */
 static SDL_Color net_color(SvNetplayQuality q) {
   const SDL_Color good = {110, 200, 140, 255}, fair = {240, 200, 90, 255}, poor = {235, 120, 90, 255}, none = {125, 145, 185, 255};
   return q == SV_NETPLAY_QUALITY_GOOD ? good : q == SV_NETPLAY_QUALITY_FAIR ? fair : q == SV_NETPLAY_QUALITY_POOR ? poor : none;
@@ -1058,7 +1058,7 @@ static void push_toast(SvHost *h, const char *text, Uint64 ms) {
 
 void sv_host_toast(SvHost *h, const char *text) { push_toast(h, text, 2600u); }
 
-/* ---- ADR 0420: online play ---- */
+/* ---- ADR 0427: online play ---- */
 void sv_host_set_notice(SvHost *h, const char *text) { if (h != NULL) snprintf(h->notice, sizeof h->notice, "%s", text != NULL ? text : ""); }
 void sv_host_set_idle(SvHost *h, void (*idle)(void *ctx), void *ctx) { if (h != NULL) { h->idle = idle; h->idle_ctx = ctx; } }
 void sv_host_offer_players(SvHost *h) { if (h != NULL) h->players_offered = 1; }
@@ -2896,7 +2896,7 @@ void sv_host_service(SvHost *h, SvSample *out) {
         sv_host_mark_dirty(h);
         sv_host_toast(h, h->settings.video.hardware ? "Renderer: hardware" : "Renderer: software");
       }
-      else if (sc == SDL_SCANCODE_F3 && (e.key.mod & SDL_KMOD_SHIFT) != 0 && h->net_read != NULL) {   /* ADR 0421: the same for the connection */
+      else if (sc == SDL_SCANCODE_F3 && (e.key.mod & SDL_KMOD_SHIFT) != 0 && h->net_read != NULL) {   /* ADR 0428: the same for the connection */
         static const char *const names[SV_NET_INFO_COUNT] = {"Connection info: off", "Connection info: simple", "Connection info: advanced"};
         h->settings.video.net_info = (h->settings.video.net_info + 1) % SV_NET_INFO_COUNT;
         sv_host_mark_dirty(h);

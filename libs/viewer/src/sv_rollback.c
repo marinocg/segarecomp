@@ -1,4 +1,4 @@
-/* ADR 0420: the protocol and the rollback of online play. See sv_rollback.h. */
+/* ADR 0427: the protocol and the rollback of online play. See sv_rollback.h. */
 #include "sv_rollback.h"
 
 #include <stdio.h>

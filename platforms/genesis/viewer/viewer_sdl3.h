@@ -47,7 +47,7 @@ void genesis_sdl3_viewer_attach_effects(GenesisSdl3Viewer *viewer);
 /* ADR 0419: the picture the program's mod draws itself (sv_canvas_store.h); NULL = none. The store must live until it is replaced. */
 struct SvCanvasStore;
 void genesis_sdl3_viewer_set_canvas(GenesisSdl3Viewer *viewer, const struct SvCanvasStore *store);
-/* ADR 0420: asked at every presented frame for the pictures the program's mod drew for each player (sv_players_store.h; NULL function = none), and at which of the two computers of an online game this one is: 0 / 1 = player
+/* ADR 0427: asked at every presented frame for the pictures the program's mod drew for each player (sv_players_store.h; NULL function = none), and at which of the two computers of an online game this one is: 0 / 1 = player
  * 1's / 2's, -1 = both players are here. */
 struct SvPlayersStore;
 void genesis_sdl3_viewer_set_players(GenesisSdl3Viewer *viewer, const struct SvPlayersStore *(*players)(void));

@@ -164,7 +164,7 @@ int sv_host_quick_save(SvHost *host);
 int sv_host_quick_load(SvHost *host);
 /* Transient on-screen message (screenshot saved, binding changed, ...). */
 void sv_host_toast(SvHost *host, const char *text);
-/* ADR 0420: online play. A line that stays over the picture (and the menu) until it is replaced; NULL or "" = none. */
+/* ADR 0427: online play. A line that stays over the picture (and the menu) until it is replaced; NULL or "" = none. */
 void sv_host_set_notice(SvHost *host, const char *text);
 /* Shows the last picture and whatever lies over it once more: a game that waits for the other player still has a living window. */
 void sv_host_refresh(SvHost *host);
@@ -179,7 +179,7 @@ SvVideoSettings sv_host_video_for(const SvHost *host, SvPlayersParts parts);
 void sv_host_offer_players(SvHost *host);
 /* Online the two pictures are at two computers (the menu's words). */
 void sv_host_set_online(SvHost *host, int online);
-/* ADR 0421: the connection to the other player: `read` is asked for the figures (sv_rollback.h) whenever the window is drawn, and the menu offers how much of them is shown. NULL removes it. */
+/* ADR 0428: the connection to the other player: `read` is asked for the figures (sv_rollback.h) whenever the window is drawn, and the menu offers how much of them is shown. NULL removes it. */
 struct SvNetplayInfo;
 void sv_host_set_net_info(SvHost *host, void (*read)(void *ctx, struct SvNetplayInfo *out), void *ctx);
 const SvSettings *sv_host_settings(const SvHost *host);

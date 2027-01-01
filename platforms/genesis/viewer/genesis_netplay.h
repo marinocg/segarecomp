@@ -2,7 +2,7 @@
 #define SEGARECOMP_VIEWER_GENESIS_NETPLAY_H
 
 /*
- * ADR 0420: the Genesis adapter of online play (libs/viewer/include/sv_rollback.h).
+ * ADR 0427: the Genesis adapter of online play (libs/viewer/include/sv_rollback.h).
  *
  * The machine: one frame is one run from a VBlank onset to the next. Both controllers are staged (genesis_runtime_stage_pad1/2), so the runner yields on the very dispatch that
  * crossed the onset and the saved state is taken there. The controllers of frame k take effect at the onset that ends its run, before the mod phases of the next frame read them.
@@ -16,7 +16,7 @@
  *   SEGARECOMP_NET_JOIN=<address>     be player 2 of the game at name[:port]
  *   SEGARECOMP_NET_DELAY=<0..8>       frames between a button and its effect (the host's counts)
  *   SEGARECOMP_NET_CODE=<text>        a word both players agreed on
- *   SEGARECOMP_NET_REHEARSE=<1..8>    no line and nobody else: every frame is put back that many frames and run again, and must come out the same (ADR 0421)
+ *   SEGARECOMP_NET_REHEARSE=<1..8>    no line and nobody else: every frame is put back that many frames and run again, and must come out the same (ADR 0428)
  *
  * Header-only; nothing here uses SDL. Strict C11.
  */
@@ -66,7 +66,7 @@ typedef struct GenesisNetplay {
   uint64_t heard;                    /* sound frames handed to the host so far, in the mixer's own count */
   int was_online;
   uint64_t refreshed_ms;
-  SvPerf *perf;                      /* ADR 0421: the viewer's collector, NULL = none */
+  SvPerf *perf;                      /* ADR 0428: the viewer's collector, NULL = none */
   char notice[128];
 } GenesisNetplay;
 
