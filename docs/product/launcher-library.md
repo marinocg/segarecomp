@@ -35,7 +35,7 @@ A fresh profile (no settings, library or viewer-settings file) starts with a wel
   *Find game file* and the headless `--import` / `--build`. A sidecar `.mapper.json` inside a zip is not read (declare the Master System mapper on the game's page).
 * **Sega CD** - goes through the same **Add game** review: choose or drop the disc's **.cue**; the review shows the disc's verdict (tracks found, missing track files by
   name, or a typed unsupported-layout reason) and what the game runs with: your own BIOS image (remembered BIOS references are measured again at every use; see [sega-cd-play.md](sega-cd-play.md#remembered-bios-local-profiles)) or,
-  for a US disc, the experimental Segarecomp firmware, which needs no BIOS ([how](sega-cd-play.md#playing-without-a-bios-experimental)). The BIOS and disc are referenced by path (never copied or bundled); only paths, sizes and SHA-256 values are stored.
+  for a Japanese, US or European disc, the experimental Segarecomp firmware, which needs no BIOS ([how](sega-cd-play.md#playing-without-a-bios-experimental)). The BIOS and disc are referenced by path (never copied or bundled); only paths, sizes and SHA-256 values are stored.
   After that a Sega CD game is an ordinary library game with the same cards, states, actions, page, queue and storage actions; only the BIOS / disc rows, *Import / Replace / Verify program*
   (Game > Advanced), *Locate BIOS...* / *Locate disc...* and an *Input recording* section differ. See [sega-cd-play.md](sega-cd-play.md).
 * **32X** - a `.32x` cartridge (or a ZIP with one) is recognised by its header and goes through the same **Add game** review. It needs a [recompilation map](32x-recompilation-map.md): one beside the file or in the official
