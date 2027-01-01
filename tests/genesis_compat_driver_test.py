@@ -141,7 +141,7 @@ def main():
         check(pics["1"] == pics["01"] == pics["001"] == pics["0x01"] and pics["010"] == pics["10"] == pics["0x0A"] and pics["08"] == pics["8"] == pics["0x08"]
               and len({pics["1"], pics["10"], pics["8"]}) == 3,
               "the generated parser agrees: leading-zero decimals equal their decimal value (no octal), 0x masks are hexadecimal")
-        # ADR 0421: X, Y, Z and Mode (masks up to 4095) need the pads named; a three-button echo ROM reads the same picture either way.
+        # ADR 0426: X, Y, Z and Mode (masks up to 4095) need the pads named; a three-button echo ROM reads the same picture either way.
         for mask, code in (("0xF00", 0), ("4095", 0), ("4096", 3)):
             done = subprocess.run([str(exe), "--instruction-budget", "1000"], capture_output=True, text=True, timeout=60,
                                   env={"PATH": "/usr/bin:/bin", "SEGARECOMP_CAPTURE_DIR": str(tmp), "SEGARECOMP_CAPTURE_FIRST": "1",

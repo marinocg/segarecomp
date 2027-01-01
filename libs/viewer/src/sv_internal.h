@@ -151,8 +151,8 @@ struct SvHost {
   SvVideoSettings global_ws;   /* the three widescreen fields as the GLOBAL file states them (written back unchanged) */
   int patch_defaults;          /* SEG-122: a verified patch's presentation defaults are in effect (profile_path then names the variant's own profile) */
   int global_cpu_speed, profile_cpu_speed;   /* ADR 0381: the same two values of SvSettings.cpu_speed */
-  int global_pad_type[SV_PLAYERS], profile_pad_type[SV_PLAYERS];   /* ADR 0421: the same two values of SvSettings.pad_type */
-  int auto_pad_six;            /* ADR 0421: what Automatic means for this game: 1 = six-button, 0 = three-button, -1 = not said */
+  int global_pad_type[SV_PLAYERS], profile_pad_type[SV_PLAYERS];   /* ADR 0426: the same two values of SvSettings.pad_type */
+  int auto_pad_six;            /* ADR 0426: what Automatic means for this game: 1 = six-button, 0 = three-button, -1 = not said */
   unsigned patch_options;      /* ADR 0381: SV_OPT_* the patch states; only these belong to the variant's profile and not to the global file */
   SvVideoSettings profile_ws;  /* the three fields as last loaded/saved for this game */
   int side_blocked;            /* the treatment could not be built: show no side (fail closed) */

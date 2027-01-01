@@ -1194,7 +1194,7 @@ SvHost *sv_host_open(const SvHostConfig *cfg) {
     h->profile_path[0] = '\0';
     if (id != NULL && cfg->platform_id != NULL && h->settings_path[0] != '\0' &&
         sv_profile_path(h->settings_path, cfg->platform_id, id, h->profile_path, sizeof h->profile_path) == 0) {
-      h->profile_options = (cfg->want_gpu ? (unsigned)SV_OPT_RENDERER : 0u) | (cfg->want_canvas ? (unsigned)SV_OPT_CANVAS_ALL : 0u) | (cfg->system == SV_SYSTEM_GENESIS ? (unsigned)SV_OPT_PADS : 0u);   /* ADR 0399, ADR 0419, ADR 0421 */
+      h->profile_options = (cfg->want_gpu ? (unsigned)SV_OPT_RENDERER : 0u) | (cfg->want_canvas ? (unsigned)SV_OPT_CANVAS_ALL : 0u) | (cfg->system == SV_SYSTEM_GENESIS ? (unsigned)SV_OPT_PADS : 0u);   /* ADR 0399, ADR 0419, ADR 0426 */
       (void)sv_profile_load_options(&h->settings, h->profile_path, h->profile_options);   /* 2: the original game's profile (never written while a patch is active) */
       if (cfg->patch_id != NULL) {
         /* SEG-122: 3: the verified patch's defaults, 4: this variant's own profile. Fail closed: a bad identity or value means no override and the Vanilla behaviour. */
@@ -2529,7 +2529,7 @@ static int pad_is_bound(const SvHost *h, int button) {
   for (p = 0; p < SV_PLAYERS; ++p) for (a = 0; a < SV_ACT_COUNT; ++a) if (h->settings.bind[h->cfg.system].pad[p][a] == button) return 1;
   return 0;
 }
-/* Whether holding both triggers is play, not the rewind shortcut: always on Saturn (L and R), on the others once the player gave BOTH to the game (ADR 0421: Mode alone keeps it). */
+/* Whether holding both triggers is play, not the rewind shortcut: always on Saturn (L and R), on the others once the player gave BOTH to the game (ADR 0426: Mode alone keeps it). */
 int sv_host_triggers_are_buttons(const SvHost *h) {
   return h->cfg.system == SV_SYSTEM_SATURN || (pad_is_bound(h, SV_PAD_LTRIGGER) && pad_is_bound(h, SV_PAD_RTRIGGER));
 }

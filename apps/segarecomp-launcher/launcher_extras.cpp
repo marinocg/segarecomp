@@ -22,7 +22,7 @@ std::string lower(std::string s) {
 }
 
 bool is_game_file(const fs::path &file) {
-  static const std::set<std::string> extensions = {".md", ".bin", ".gen", ".smd", ".sms", ".zip", ".cue", ".chd", ".iso"};
+  static const std::set<std::string> extensions = {".md", ".bin", ".gen", ".smd", ".sms", ".32x", ".zip", ".cue", ".chd", ".iso"};
   const std::string ext = lower(utf8_of(file.extension()));
   if (extensions.count(ext) == 0) return false;
   if (ext != ".md") return true;
@@ -124,6 +124,7 @@ const std::vector<WorkingGames> &working_games() {
       {"Master System", "Sonic the Hedgehog, Sonic the Hedgehog 2, Wonder Boy III: The Dragon's Trap, Alex Kidd in Miracle World", "run well"},
       {"Sega CD (experimental)", "Sonic CD (USA), Earthworm Jim Special Edition", "completed"},
       {"Saturn (experimental)", "Magical Night Dreams: Cotton 2 (Japan), NiGHTS into Dreams... (USA, Brazil), Panzer Dragoon (Japan)", "reach gameplay"},
+      {"32X (experimental)", "After Burner Complete, Knuckles' Chaotix, Pitfall: The Mayan Adventure (USA), Star Wars Arcade (USA)", "reach gameplay"},
   };
   return list;
 }

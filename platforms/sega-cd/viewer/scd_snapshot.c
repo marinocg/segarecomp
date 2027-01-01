@@ -658,7 +658,7 @@ static int put_host(SvcWriter *w, ScdMachine *m) {
   if (n == 0U) return 0;
   PU32(n);
   svc_w_bytes(w, part, n);
-  PU8((uint8_t)rt->pad1); PU8((uint8_t)rt->pad2); /* ADR 0421: X, Y, Z and Mode are not kept: a restored pad has them released until the next sample, before any guest instruction */
+  PU8((uint8_t)rt->pad1); PU8((uint8_t)rt->pad2); /* ADR 0426: X, Y, Z and Mode are not kept: a restored pad has them released until the next sample, before any guest instruction */
   for (i = 0U; i < 4U; ++i) PU32(f.fifo_cycles[i]);
   PU32(f.fifo_idx); PU64(f.fill_end); PU32(f.capture_line); PU32(f.capture_lines_done); PU64(f.capture_line_tick); PU8(f.present);
   if (rs->has_vram_journal != 0U || rs->vram_write_count != 0U) return 0;

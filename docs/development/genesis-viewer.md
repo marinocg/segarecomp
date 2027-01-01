@@ -60,7 +60,7 @@ commits the latest staged sample at the next virtual-frame onset, before the nex
 slice there so the viewer polls at least once per frame. The guest therefore sees a pad change only at a frame boundary, at the same instruction whatever the
 slice size (`SEGARECOMP_VIEWER_SLICE`) and whether a scheduled mod host is present; a sample taken during frame F is read from frame F + 1 on (at most one
 frame of latency; a game that reads its pad in the VBlank handler sees it at the same point as before). Input held at power-on is read from the first
-instruction. Both ports are independent pads on DATA1/DATA2, three-button or six-button (ADR 0421: the Controls choice, else the game's header;
+instruction. Both ports are independent pads on DATA1/DATA2, three-button or six-button (ADR 0426: the Controls choice, else the game's header;
 `SEGARECOMP_GENESIS_PADS=auto|3|6`, or one per port as `6,3`, overrides both and is the only choice without a viewer, where the default is three buttons), and are host input, not part of device checkpoints or divergence digests; a state
 restore or rewind keeps the live host input and the next onset commits the host's current sample.
 

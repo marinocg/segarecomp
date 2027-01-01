@@ -90,7 +90,7 @@ Cases:
               array); run with an input script holding A on pad 1. After DONE it calls $2EC (documented, not implemented): class-1 fault.
   mainlib_more (boot-ROM library, ADR 0369) the decompressors, font, VDP fill / copy / queue, fades, input repeat, COMM exchange and VBLANK_HANDLER.
   mainlib_endless  GFX_DECOMP of a code table that never ends: the typed invalid request after $400 bytes, never an endless step.
-  pads        (ADR 0421) a program reads a six-button pad itself and through the library, in every order.
+  pads        (ADR 0426) a program reads a six-button pad itself and through the library, in every order.
   mainlib_invalid  MAP_DECOMP of data whose tile width is 0: the typed invalid request (class 3, detail 0).
 
 usage: sega_cd_native_firmware_fixture.py build --case CASE --out DIR [--variant cooked|raw]   -> DIR/disc.cue, DIR/track01.bin; prints expected JSON

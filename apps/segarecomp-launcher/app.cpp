@@ -80,7 +80,7 @@ std::map<std::string, StatusInfo> compute_statuses(std::vector<LibraryEntry> ent
     info.key = u8s(info.entry.filename());
     info.bios_missing = e.platform_id == "saturn" && !view.firmware_sha256.empty() && view.firmware.empty();
     info.variant = view.variant_id();
-    if (e.platform_id == "genesis" || e.platform_id == "master-system" || e.platform_id == "saturn") {  // SEG-122: every variant's build state, whichever is selected (SEG-147-T016: Master System mods too)
+    if (e.platform_id == "genesis" || e.platform_id == "master-system" || e.platform_id == "saturn" || e.platform_id == "32x") {  // SEG-122: every variant's build state, whichever is selected (SEG-147-T016: Master System mods too)
       info.vanilla_ready = entry_ready_for(entry_dir(view_for_variant(e, std::string()), layout), view_for_variant(e, std::string()), layout);
       for (const auto &p : e.patches) {
         const RomView pv = view_for_variant(e, p.identity);
@@ -815,8 +815,8 @@ void App::poll_import() {
       item.message = "Could not be read: " + rom.error;
       item.next_action = "Check that the file is not damaged, then add it again.";
     } else if (!rom.supported_platform) {
-      item.message = rom.platform == "Unrecognized disc" ? "Not a Saturn disc image." : "Not a Genesis / Mega Drive or Master System game file.";
-      item.next_action = rom.platform == "Unrecognized disc" ? "Add a Sega CD disc from its .cue file." : "Choose a game file (.md .bin .gen .smd .sms) or a ZIP that contains one.";
+      item.message = rom.platform == "Unrecognized disc" ? "Not a Saturn disc image." : "Not a Genesis / Mega Drive, Master System or 32X game file.";
+      item.next_action = rom.platform == "Unrecognized disc" ? "Add a Sega CD disc from its .cue file." : "Choose a game file (.md .bin .gen .smd .sms .32x) or a ZIP that contains one.";
     } else if (const LibraryEntry *existing = catalog_.find(rom.platform_id, rom.sha256); existing != nullptr) {
       item.verdict = ReviewItem::Verdict::duplicate;
       item.entry_id = existing->id();
@@ -1022,6 +1022,7 @@ bool App::start_build(const std::string &id, bool restart_after) {
   // A Saturn disc is hundreds of megabytes and is read by the build itself, which refuses any disc but the one the map (chosen by this entry's digest) is for.
   RomView view = entry->platform_id == "saturn" ? view_from_entry(*entry) : inspect_rom_file(rom_path, layout_);
   view.path = rom_path;
+  if (entry->platform_id == "32x") maps::attach(view, library_dir_);
   if (!view.error.empty()) { show_message("The ROM could not be read", {view.error}); return false; }
   if (view.sha256 != entry->sha256) {
     show_message("The ROM file has changed", {"The file at this location no longer matches the game in the library (its SHA-256 differs).", "Use Locate ROM to choose the original file, or import the changed file as a different game."});
@@ -1338,6 +1339,12 @@ bool App::launch(const std::string &id, bool restarted) {
     fs::create_directories(save.parent_path(), ec);
     fs::remove_all(fs::path(save).concat(".writing"), ec);   // left by a run that was killed while saving; the save itself is replaced only by a complete one
     arguments = {u8s(view.firmware), u8s(dir / "disc.track"), "--clock-set", "--backup=" + u8s(save)};
+  }
+  if (view.platform_id == "32x") {   // ADR 0421: the cartridge itself (the program holds only its code) and its battery memory; played until the window is closed
+    const fs::path save = s32x_save_file(view);
+    std::error_code ec;
+    fs::create_directories(save.parent_path(), ec);
+    arguments = {u8s(view.path), "--instruction-budget", "0", "--save", u8s(save)};
   }
   game_ = std::make_unique<GameRun>(view, layout_, entry_executable(dir), dir / "run.log", arguments, session_env, older_build);
   if (!game_->started()) {

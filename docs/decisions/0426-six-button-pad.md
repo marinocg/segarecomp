@@ -1,4 +1,4 @@
-# ADR 0421 · The six-button pad on Genesis and Sega CD
+# ADR 0426 · The six-button pad on Genesis, Sega CD and 32X
 
 - Status: accepted
 - Date: 2027-01-01
@@ -26,6 +26,8 @@ games read the port so often within a frame that they meet the later answers and
 8. **The Segarecomp firmware (Sega CD without a BIOS) works with both pads.** It starts the game with both ports ready to be read (TH an output, high), as its own pad call leaves them; before, a game that did not set the direction itself saw
    neither the added buttons nor A and Start. READ_JOYPAD, DETECT_CONTROLLER and VBLANK_HANDLER give the right answer at any point of the sequence: when D3-D0 are all 1 with TH low the pad is late in it, and the directions stay as last read.
    Each call makes TH fall once, so a game that reads the pad right after one finds the sequence one step on, as after any other read.
+9. **32X games use the same device** (ADR 0421), so they have the same pads: the window follows Controls and the cartridge's header, a run without one `SEGARECOMP_GENESIS_PADS`. A replay with `--pads` keeps three-button pads unless that
+   variable says otherwise; its masks may now be up to `fff`.
 
 ## Consequences
 

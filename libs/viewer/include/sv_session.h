@@ -12,7 +12,7 @@
  *   image <64 hex>            the effective (possibly patched) image the session ran on
  *   variant <64 hex|vanilla>  the patch/package identity (vanilla = none)
  *   digest <profile>          which machine-state digest the checkpoints use (e.g. machine-0003); checkpoints are enforced only when the replaying machine uses the same profile
- *   pads <3|6> <3|6>          optional, before the first event: the pad in port 1 and port 2 (ADR 0421). Written only when a port has a six-button pad; absent = three-button pads
+ *   pads <3|6> <3|6>          optional, before the first event: the pad in port 1 and port 2 (ADR 0426). Written only when a port has a six-button pad; absent = three-button pads
  *   <frame> <player> <mask>   player 1|2; mask 0..255 decimal (0..4095 on a six-button port): that player's pad held from <frame> on (a pad starts released)
  *   checkpoint <frame> <64 hex>  also at the END frame: the final checkpoint always lies on the end marker, so a divergence anywhere before it cannot go unseen
  *   end <frame>               the recording lasted until <frame>; a file without it is refused on replay

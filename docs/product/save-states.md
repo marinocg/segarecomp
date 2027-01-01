@@ -1,4 +1,4 @@
-# Save states, game saves and rewind (Genesis, Master System, Sega CD, Saturn)
+# Save states, game saves and rewind (Genesis, Master System, Sega CD, Saturn, 32X)
 
 Design: [ADR 0278](../decisions/0278-genesis-save-states-persistence-and-rewind.md) (Genesis) and [ADR 0279](../decisions/0279-master-system-and-sega-cd-save-states-and-rewind.md) (Master System and Sega CD); architecture contracts:
 [genesis-save-states-persistence-and-rewind.md](../architecture/genesis-save-states-persistence-and-rewind.md) and
@@ -26,6 +26,8 @@ choice. **A state is never loaded when a game starts.**
   (see "Sega CD" below).
 * **Saturn** (experimental): five numbered states plus a quick slot and rewind ([ADR 0393](../decisions/0393-saturn-states-and-cd-audio.md)). A state is bound to the exact disc, BIOS image and build: after an update of Segarecomp or of the
   game's recompilation map a state may be refused, while the game's own backup RAM is kept. Rewind keeps one moment a second.
+* **32X** (experimental): game saves, five numbered states plus a quick slot and rewind ([ADR 0425](../decisions/0425-32x-save-states.md)). A state is bound to the exact cartridge and build, as on Saturn; the
+  game's own save is kept. The battery memory is part of a state, as on Genesis.
 * Cartridge memory is supported for the cartridges Segarecomp already emulates: header-declared byte-wide SRAM and the Sega-board X24C01 serial EEPROM (Genesis). No new chip is guessed from a title.
 * **Not offered, with the reason shown in the menu:** a session that records input or replays a script (a restore would rewrite the history the recording describes), a session with no save folder
   (a program started outside the launcher), and a Sega CD program built with the main-side Z80 but without its sound devices, or a diagnostic/build session.
@@ -121,7 +123,7 @@ Adding a newer version of a mod you already have offers to copy what you saved i
 * The older version keeps everything, and nothing the newer version already has is replaced. After that the two go their own ways.
 * A copied state loads when the game, the region and the format of the mod's own data are the same. Otherwise the slot says it is *from an older version of this mod and does not fit this one*; turn the older version on to use it.
 * If the new version changed the game's own code or data, a copied state can misbehave even though it loads. The game save is the safer way to continue.
-* **Sega CD:** states carry over for mods with code, when the disc's programs are the same. **Saturn:** only the game save is copied, because a state belongs to one build.
+* **Sega CD:** states carry over for mods with code, when the disc's programs are the same. **Saturn and 32X:** only the game save is copied, because a state belongs to one build.
 
 ## Game saves: what is guaranteed and what is not
 

@@ -63,7 +63,7 @@ static uint32_t th_high_read(void) {
 static char text[SCD_INPUT_MAX_SCRIPT_BYTES + 2U];
 static size_t serialize(void) { return scd_input_serialize(m, text, sizeof text); }
 
-/* ADR 0421: a live six-button pad. The recording names it, keeps it until the end, and replays to the same reads; X, Y, Z and Mode of a three-button pad do not exist. */
+/* ADR 0426: a live six-button pad. The recording names it, keeps it until the end, and replays to the same reads; X, Y, Z and Mode of a three-button pad do not exist. */
 static void six_buttons(void) {
   const uint8_t six[2] = {1U, 0U}, three[2] = {0U, 0U};
   static ScdInputEvent events[SCD_INPUT_MAX_EVENTS];

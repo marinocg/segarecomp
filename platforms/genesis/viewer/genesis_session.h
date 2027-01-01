@@ -113,7 +113,7 @@ static inline void genesis_session_boundary(GenesisSession *s, GenesisRuntime *r
   if (s->mode == GENESIS_SESSION_RECORD) {
     SvSessionRecordResult r;
     const int due = sv_session_record_checkpoint_due(&s->recorder, frame);
-    /* ADR 0421: a three-button port has no X, Y, Z or Mode to record */
+    /* ADR 0426: a three-button port has no X, Y, Z or Mode to record */
     pad[0] = (uint16_t)(rt->pad1 & (rt->pad_type[0] == (uint8_t)GENESIS_PAD_SIX_BUTTON ? GENESIS_PAD_ALL_MASK : GENESIS_PAD_THREE_BUTTON_MASK));
     pad[1] = (uint16_t)(rt->pad2 & (rt->pad_type[1] == (uint8_t)GENESIS_PAD_SIX_BUTTON ? GENESIS_PAD_ALL_MASK : GENESIS_PAD_THREE_BUTTON_MASK));
     if ((pad[0] != s->recorder.last[0] || pad[1] != s->recorder.last[1]) && s->recorder.events + (pad[0] != s->recorder.last[0]) + (pad[1] != s->recorder.last[1]) > s->recorder.max_events) {
@@ -175,7 +175,7 @@ static inline void genesis_session_latch(GenesisSession *s, GenesisRuntime *rt) 
   }
 }
 
-/* ADR 0421: at power-on the recording names the pads that are plugged in, or the replay plugs in the recorded ones; until the session ends nobody can change them. */
+/* ADR 0426: at power-on the recording names the pads that are plugged in, or the replay plugs in the recorded ones; until the session ends nobody can change them. */
 static inline void genesis_session_pads(GenesisSession *s, GenesisRuntime *rt) {
   unsigned port;
   if (s->mode == GENESIS_SESSION_RECORD) {

@@ -112,14 +112,25 @@
     {
       "id": "sega_32x",
       "name": "Sega 32X",
-      "status": "planned",
-      "cpu_mode": "none",
-      "capabilities": [],
+      "status": "experimental",
+      "cpu_mode": "generated-native MC68000, Master and Slave SH-2 and Z80 (no interpreter, JIT or runtime opcode decoding)",
+      "capabilities": [
+        "launcher and command-line build of a game from its cartridge image and a byte-free recompilation map; no 32X boot ROM is needed",
+        "Genesis picture and sound beside the 32X frame buffer (packed pixel, direct colour and run length), priority and PWM sound",
+        "battery-backed cartridge memory",
+        "save states (quick and five slots), resume and rewind; a state belongs to one build of a game",
+        "two three-button pads in the shared viewer"
+      ],
       "limitations": [
-        "no platform implementation; no compatibility claim"
+        "a game needs a recompilation map made for it; maps exist for four games",
+        "code the map does not name stops with a typed stop",
+        "device behavior follows public documentation; neither picture nor sound was compared with hardware or an emulator, and bus contention between the processors is not modelled",
+        "NTSC only; no widescreen, mods, input recording or Sega CD 32X"
       ],
       "evidence": [
-        "platforms/32x/README.md"
+        "platforms/32x/README.md",
+        "docs/product/32x-recompilation-map.md",
+        "ADR 0421"
       ]
     },
     {
@@ -842,6 +853,126 @@
         "comparison with an emulator reference",
         "loading and saving",
         "other BIOS versions and regions",
+        "comparison with hardware"
+      ]
+    },
+    {
+      "id": "32x-after-burner-complete",
+      "platform": "sega_32x",
+      "title": "After Burner Complete",
+      "edition": "Japan, USA",
+      "execution_level": "gameplay",
+      "evidence": [
+        {
+          "category": "automated_gameplay_route",
+          "scope": "deterministic runs of 9,000 frames with scripted START presses and then random input, from the cartridge image and its map, judged by inspected frames: title and flights through the first stages to the refuelling between them",
+          "refs": [
+            "platforms/32x/README.md",
+            "ADR 0421"
+          ]
+        }
+      ],
+      "build_mode": "unknown",
+      "input": "original",
+      "unknown_conditions": [
+        "32X builds have one mode, which this field cannot name"
+      ],
+      "blockers": [],
+      "untested": [
+        "later parts of the game",
+        "a complete human playthrough",
+        "sound by ear",
+        "comparison with an emulator reference",
+        "comparison with hardware"
+      ]
+    },
+    {
+      "id": "32x-knuckles-chaotix",
+      "platform": "sega_32x",
+      "title": "Knuckles' Chaotix",
+      "edition": "Japan, USA",
+      "execution_level": "gameplay",
+      "evidence": [
+        {
+          "category": "automated_gameplay_route",
+          "scope": "deterministic runs of 9,000 frames with scripted START presses and then random input, from the cartridge image and its map, judged by inspected frames: title, attract demo and the opening area with both characters",
+          "refs": [
+            "platforms/32x/README.md",
+            "ADR 0421"
+          ]
+        }
+      ],
+      "build_mode": "unknown",
+      "input": "original",
+      "unknown_conditions": [
+        "32X builds have one mode, which this field cannot name"
+      ],
+      "blockers": [],
+      "untested": [
+        "later parts of the game",
+        "a complete human playthrough",
+        "sound by ear",
+        "comparison with an emulator reference",
+        "comparison with hardware"
+      ]
+    },
+    {
+      "id": "32x-pitfall-the-mayan-adventure",
+      "platform": "sega_32x",
+      "title": "Pitfall: The Mayan Adventure",
+      "edition": "USA",
+      "execution_level": "gameplay",
+      "evidence": [
+        {
+          "category": "automated_gameplay_route",
+          "scope": "deterministic runs of 9,000 frames with scripted START presses and then random input, from the cartridge image and its map, judged by inspected frames: logos, title, the first jungle level, losing all lives, and the continue screen with a new start from it",
+          "refs": [
+            "platforms/32x/README.md",
+            "ADR 0421"
+          ]
+        }
+      ],
+      "build_mode": "unknown",
+      "input": "original",
+      "unknown_conditions": [
+        "32X builds have one mode, which this field cannot name"
+      ],
+      "blockers": [],
+      "untested": [
+        "later parts of the game",
+        "a complete human playthrough",
+        "sound by ear",
+        "comparison with an emulator reference",
+        "comparison with hardware"
+      ]
+    },
+    {
+      "id": "32x-star-wars-arcade",
+      "platform": "sega_32x",
+      "title": "Star Wars Arcade",
+      "edition": "USA",
+      "execution_level": "gameplay",
+      "evidence": [
+        {
+          "category": "automated_gameplay_route",
+          "scope": "deterministic runs of 9,000 frames with scripted START presses and then random input, from the cartridge image and its map, judged by inspected frames: title, opening sequence and the first battle in both views",
+          "refs": [
+            "platforms/32x/README.md",
+            "ADR 0421"
+          ]
+        }
+      ],
+      "build_mode": "unknown",
+      "input": "original",
+      "unknown_conditions": [
+        "32X builds have one mode, which this field cannot name"
+      ],
+      "blockers": [],
+      "untested": [
+        "later parts of the game",
+        "a complete human playthrough",
+        "sound by ear",
+        "comparison with an emulator reference",
         "comparison with hardware"
       ]
     }

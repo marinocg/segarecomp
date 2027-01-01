@@ -87,7 +87,7 @@ void sv_bindings_defaults(SvSettings *s, SvSystem system) {
     b->key[0][SV_ACT_BUTTON4] = SV_KEY_A; b->key[0][SV_ACT_BUTTON5] = SV_KEY_S; b->key[0][SV_ACT_BUTTON6] = SV_KEY_D;
     b->key[1][SV_ACT_BUTTON4] = SV_KEY_Y; b->key[1][SV_ACT_BUTTON5] = SV_KEY_G; b->key[1][SV_ACT_BUTTON6] = SV_KEY_H;
   }
-  if (system == SV_SYSTEM_GENESIS) { b->key[0][SV_ACT_MODE] = SV_KEY_Q; b->key[1][SV_ACT_MODE] = SV_KEY_T; }   /* ADR 0421 */
+  if (system == SV_SYSTEM_GENESIS) { b->key[0][SV_ACT_MODE] = SV_KEY_Q; b->key[1][SV_ACT_MODE] = SV_KEY_T; }   /* ADR 0426 */
   if (system == SV_SYSTEM_SATURN) {   /* Q and W as L and R; Player 2: B N */
     b->key[0][SV_ACT_SHOULDER_L] = SV_KEY_Q; b->key[0][SV_ACT_SHOULDER_R] = SV_KEY_W;
     b->key[1][SV_ACT_SHOULDER_L] = SV_KEY_B; b->key[1][SV_ACT_SHOULDER_R] = SV_KEY_N;
@@ -98,7 +98,7 @@ void sv_bindings_defaults(SvSettings *s, SvSystem system) {
     b->pad[p][SV_ACT_RIGHT] = SV_PAD_DPAD_RIGHT; b->pad[p][SV_ACT_BUTTON1] = SV_PAD_SOUTH; b->pad[p][SV_ACT_BUTTON2] = SV_PAD_EAST;
     if (system == SV_SYSTEM_GENESIS) {
       b->pad[p][SV_ACT_BUTTON3] = SV_PAD_WEST; b->pad[p][SV_ACT_START] = SV_PAD_START;
-      b->pad[p][SV_ACT_BUTTON4] = SV_PAD_LSHOULDER; b->pad[p][SV_ACT_BUTTON5] = SV_PAD_NORTH; b->pad[p][SV_ACT_BUTTON6] = SV_PAD_RSHOULDER;   /* ADR 0421 */
+      b->pad[p][SV_ACT_BUTTON4] = SV_PAD_LSHOULDER; b->pad[p][SV_ACT_BUTTON5] = SV_PAD_NORTH; b->pad[p][SV_ACT_BUTTON6] = SV_PAD_RSHOULDER;   /* ADR 0426 */
       b->pad[p][SV_ACT_MODE] = SV_PAD_LTRIGGER;
     }
     if (system == SV_SYSTEM_SATURN) {
@@ -330,7 +330,7 @@ static int apply_pair(SvSettings *s, const char *key, const char *value) {
   return 1;
 }
 
-/* ADR 0421: a settings file older than the six-button pad says nothing about its four buttons, which then have their defaults. A default never takes an input the file
+/* ADR 0426: a settings file older than the six-button pad says nothing about its four buttons, which then have their defaults. A default never takes an input the file
  * gives to something else: that button starts unbound. `seen[player][0 key | 1 pad]`: the actions the file states. */
 static void settle_new_actions(SvSettings *s, unsigned seen[SV_PLAYERS][2]) {
   static const SvAction added[] = {SV_ACT_BUTTON4, SV_ACT_BUTTON5, SV_ACT_BUTTON6, SV_ACT_MODE};
@@ -431,7 +431,7 @@ size_t sv_settings_format(const SvSettings *s, char *out, size_t cap) {
   EMIT("video.widescreen_width=%d\n", s->video.widescreen_width);
   if (sv_ratio_valid(s->video.widescreen_ratio)) { char r_[24]; EMIT("video.widescreen_ratio=%s\n", sv_ratio_format(s->video.widescreen_ratio, r_, sizeof r_)); } /* SEG-139: written only when set, so existing files stay byte-identical and a previous release ignores the unknown key */
   EMIT("audio.volume=%d\naudio.muted=%d\ninput.deadzone=%d\ninput.rumble=%d\ninput.menu_key=%d\n", s->audio.volume, s->audio.muted, s->deadzone, s->rumble, s->menu_key);
-  for (p = 0; p < SV_PLAYERS; ++p) if (s->pad_type[p] != SV_PAD_TYPE_AUTO) EMIT("input.pad_type%d=%d\n", p + 1, s->pad_type[p]);   /* ADR 0421: likewise only when chosen */
+  for (p = 0; p < SV_PLAYERS; ++p) if (s->pad_type[p] != SV_PAD_TYPE_AUTO) EMIT("input.pad_type%d=%d\n", p + 1, s->pad_type[p]);   /* ADR 0426: likewise only when chosen */
   if (s->rewind_low != 0) EMIT("rewind.low_resolution=%d\n", s->rewind_low);   /* written only when chosen, so existing settings files are byte-identical */
   if (s->pad_name[0] != '\0') EMIT("pad_name=%s\n", s->pad_name);
   for (sys = 0; sys < SV_SYSTEM_COUNT; ++sys)
@@ -753,7 +753,7 @@ static const struct { const char *name, *key; unsigned bit; OptionValue values[1
   {NULL, "video.canvas_field=", SV_OPT_CANVAS_FIELD, {{NULL, 0}}},
   {NULL, "video.canvas_style=", SV_OPT_CANVAS_STYLE, {{NULL, 0}}},
   {NULL, "video.canvas_choices=", SV_OPT_CANVAS_CHOICES, {{NULL, 0}}},
-  {NULL, "input.pad_type1=", SV_OPT_PAD1, {{NULL, 0}}},   /* ADR 0421 */
+  {NULL, "input.pad_type1=", SV_OPT_PAD1, {{NULL, 0}}},   /* ADR 0426 */
   {NULL, "input.pad_type2=", SV_OPT_PAD2, {{NULL, 0}}},
 };
 #define K_OPTIONS (sizeof k_options / sizeof k_options[0])

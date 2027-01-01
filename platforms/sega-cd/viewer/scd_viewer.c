@@ -60,7 +60,7 @@ typedef struct ScdSdlHost {
   /* SEG-132 (ADR 0279): whole-machine save states and visual rewind. The service is created when the live driver hands over the machine (`started`) and registered with the
    * shared host when the window opens; every provider call happens inside the poll, the frame barrier. */
   ScdMachine *machine;
-  GenesisPadType game_pad; /* ADR 0421: what the disc's own header asks for */
+  GenesisPadType game_pad; /* ADR 0426: what the disc's own header asks for */
   ScdViewerState *state;
   int unthrottled;
 } ScdSdlHost;

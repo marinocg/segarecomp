@@ -228,7 +228,7 @@ static int genesis_capture_parse_u64(const char *text, uint64_t *out) {
 }
 
 /* Parses "<frame>:<player>:<mask>[,<frame>:<player>:<mask>...]"; a mask is decimal or 0x-hex, at most `max_mask`: 255, or 4095 (X, Y, Z and Mode) when SEGARECOMP_GENESIS_PADS
-   names the pads (ADR 0421). Returns the entry count or -1 when malformed / too long / out of order. */
+   names the pads (ADR 0426). Returns the entry count or -1 when malformed / too long / out of order. */
 static int genesis_pad_script_parse(const char *text, unsigned long long max_mask, GenesisPadScriptEntry *out) {
   uint32_t count = 0U;
   const char *cursor = text;

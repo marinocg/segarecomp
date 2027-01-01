@@ -319,6 +319,32 @@ def smoke_saturn_runtime(package_root, compiler, env, tmp):
         require(built.returncode == 0 and out.is_file(), f"the packaged Saturn runtime source {unit.name} {defines} must compile with the bundled compiler: {built.stderr[-1500:]}")
 
 
+def smoke_32x_runtime(package_root, compiler, env, tmp):
+    """The same check for 32X, which needs the user's own cartridge: each packaged source of its build (apps/segarecomp/s32x_command.cpp) compiles with the bundled compiler."""
+    runtime = package_root / "runtime"
+    s32x, viewer, ym = runtime / "platforms" / "32x", runtime / "libs" / "viewer", runtime / "libs/device/sega/ym2612"
+    require((s32x / "runner.cpp").is_file(), "the package must ship the 32X runtime")
+    s32x_env = dict(env, ZIG_GLOBAL_CACHE_DIR=str(tmp / "zig-global-32x"), ZIG_LOCAL_CACHE_DIR=str(tmp / "zig-local-32x"))
+    own = [s32x, *(runtime / part for part in ("platforms/genesis/runtime", "libs/cpu/m68k/include", "libs/codegen/c11/include", "libs/device/sega/genesis/include",
+                                               "libs/device/sega/psg/include", "libs/device/sega/ym2612/include", "libs/device/sega/ym2612/third_party/ymfm",
+                                               "libs/core/include", "libs/media/include"))]
+    host = [viewer / "include", viewer / "src", package_root / "sdl3" / "include"]
+    genesis = [runtime / "platforms/genesis/runtime" / name for name in ("runtime.c", "vdp_render.c", "frame_export.c", "z80_machine.c", "genesis_audio.c", "genesis_mixer.c")]
+    units = [(runtime / "platforms/genesis/runtime/genesis_snapshot.c", own, ["-DSEGARECOMP_GENESIS_SOUND"])]
+    units += [(unit, own, []) for unit in [*sorted(s32x.glob("*.c")), *genesis, runtime / "libs/device/sega/psg/src/sn76489.c", ym / "src/ym2612.cpp",
+                                          *(ym / "third_party/ymfm" / name for name in ("ymfm_opn.cpp", "ymfm_adpcm.cpp", "ymfm_ssg.cpp")), runtime / "libs/media/src/sha256.cpp"]]
+    units += [(s32x / "runner.cpp", own, []), (s32x / "runner.cpp", own + host, ["-DS32X_DISPLAY"])]
+    for unit, includes, defines in units:
+        cxx = unit.suffix == ".cpp"
+        out = tmp / "s32x-unit.o"
+        out.unlink(missing_ok=True)
+        command = [str(compiler), "c++" if cxx else "cc", "-target", zig_target(), "-std=c++20" if cxx else "-std=c11", "-w", "-O1", *defines]
+        for directory in includes:
+            command += ["-I", str(directory)]
+        built = subprocess.run(command + ["-c", str(unit), "-o", str(out)], env=s32x_env, text=True, capture_output=True, timeout=900)
+        require(built.returncode == 0 and out.is_file(), f"the packaged 32X runtime source {unit.name} {defines} must compile with the bundled compiler: {built.stderr[-1500:]}")
+
+
 def main():
     launcher = pathlib.Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory(prefix="segarecomp-smoke-") as directory:
@@ -411,6 +437,7 @@ def main():
         code, unreadable, _ = launch(tmp / "missing.bin", "missing.txt", run=False)
         require(code == 1 and "problem" in "".join(unreadable.values()) + str(unreadable), "unreadable ROM must fail cleanly")
         smoke_saturn_runtime(package_root, compiler, env, tmp)
+        smoke_32x_runtime(package_root, compiler, env, tmp)
         smoke_master_system(tmp, launch)
         smoke_optimized(tmp, launch)
         smoke_sms_optimized(tmp, launch)

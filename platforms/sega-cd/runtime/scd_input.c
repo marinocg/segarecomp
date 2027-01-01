@@ -9,7 +9,7 @@
  *   segarecomp-input-script 1
  *   <tick> <port> <press|release> <BUTTON>[,<BUTTON>...]
  * tick: decimal, 0 .. 2^63-1, non-decreasing in file order. port: 1 or 2. BUTTON: UP DOWN LEFT RIGHT A B C
- * START, and X Y Z MODE on a port declared as a six-button pad. Between the header and the first event one optional line `pads <3|6> <3|6>` names the pad in port 1 and port 2 (ADR 0421; without it
+ * START, and X Y Z MODE on a port declared as a six-button pad. Between the header and the first event one optional line `pads <3|6> <3|6>` names the pad in port 1 and port 2 (ADR 0426; without it
  * both are three-button pads), and one optional line `ram-cartridge <bytes>` (decimal, a supported capacity) states the machine the script was
  * recorded on (SEG-154, ADR 0372): a backup RAM cartridge of that capacity, freshly formatted at power-on. A script without it declares none. A transition must change the button (no press of a held, release of a released button) and one tick may touch a button of
  * a port once. MODE X Y Z are refused as unsupported on a three-button port. Anything else malformed is refused before any

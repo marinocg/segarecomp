@@ -1299,7 +1299,7 @@ above.
 
 # Genesis controller-I/O DATA1/DATA2 three-button-pad BYTE-read compatibility policy (SEG-007-T166)
 
-> The six-button sequence that this section leaves out was added later by [ADR 0421](../decisions/0421-six-button-pad.md). A port with a three-button pad still answers as described here.
+> The six-button sequence that this section leaves out was added later by [ADR 0426](../decisions/0426-six-button-pad.md). A port with a three-button pad still answers as described here.
 
 ## Status and boundary
 

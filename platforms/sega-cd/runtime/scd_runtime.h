@@ -1050,7 +1050,7 @@ typedef struct ScdInput {
   uint16_t live_pad[2];
   size_t script_bytes;
   uint32_t ram_cart_bytes;           /* SEG-154: the script's `ram-cartridge` declaration (0: none) */
-  uint8_t pad_type[2];               /* ADR 0421: the script's `pads` declaration (GenesisPadType; three-button when it declares none) */
+  uint8_t pad_type[2];               /* ADR 0426: the script's `pads` declaration (GenesisPadType; three-button when it declares none) */
   uint8_t pads_fixed;                /* a recording's pads are decided once, before its first event */
 } ScdInput;
 /* Parse and validate a script (`error` receives the refusal class and `line` its 1-based line); `events` has room for
@@ -1082,7 +1082,7 @@ int scd_input_live_begin(ScdMachine *m, int log, int record);
 /* SEG-154: a recording made with a (freshly formatted) backup RAM cartridge says so; before the first event. */
 void scd_input_live_declare_cartridge(ScdMachine *m, uint32_t bytes);
 ScdLiveSample scd_input_live_sample(ScdMachine *m, uint64_t tick, uint16_t pad1);
-/* ADR 0421: the pads (GenesisPadType) a live host has plugged in. A recording takes the first call's and declares them; later calls change nothing there. */
+/* ADR 0426: the pads (GenesisPadType) a live host has plugged in. A recording takes the first call's and declares them; later calls change nothing there. */
 void scd_input_live_pads(ScdMachine *m, const uint8_t type[2]);
 /* The pad the disc's own header asks for (GenesisPadType; the device support field of its system area); three-button when it cannot be read. */
 int scd_input_game_pad_type(const ScdMachine *m);
@@ -1092,7 +1092,7 @@ size_t scd_input_serialize(const ScdMachine *m, char *out, size_t capacity);
 int scd_input_live_write(const ScdMachine *m, const char *path);
 /* The device host's pad mask for a port (scd_vdp.c owns the Genesis runtime). */
 void scd_vdp_set_pad(ScdMachine *m, uint32_t port, uint16_t mask);
-void scd_vdp_set_pad_type(ScdMachine *m, uint32_t port, int type); /* ADR 0421: GenesisPadType */
+void scd_vdp_set_pad_type(ScdMachine *m, uint32_t port, int type); /* ADR 0426: GenesisPadType */
 
 /* Device internals shared between runtime translation units. */
 void scd_log(ScdMachine *m, uint32_t kind, uint32_t address, uint32_t value);

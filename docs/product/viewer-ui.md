@@ -28,7 +28,7 @@ at the adapter's next sampling point. Esc always remains reachable.
   not hand-invented gamepad events. The current Genesis adapter supports two
   ports (the original kit's older port-2 limitation is superseded by the existing
   runtime seam), each with a three-button or six-button pad: **Controller type**,
-  kept with the game; Automatic follows the game's header (ADR 0421).
+  kept with the game; Automatic follows the game's header (ADR 0426).
 * **Audio:** playback volume/mute and restore defaults. Output follows the OS
   default; no output-device selector or latency/buffer control is offered. A
   missing audio stream is shown as silent; guest PCM generation is unchanged.

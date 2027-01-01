@@ -387,7 +387,7 @@ def mainlib_ip(case="mainlib"):
 
 
 def pads_ip():
-    """ADR 0421: a program that reads the pad in port 1 itself and through the library, while RIGHT, A, X and MODE are held. It never writes a direction register: the firmware
+    """ADR 0426: a program that reads the pad in port 1 itself and through the library, while RIGHT, A, X and MODE are held. It never writes a direction register: the firmware
     leaves both ports ready. Each check has its value with a six-button and with a three-button pad."""
     b = Builder()
     m = b.m

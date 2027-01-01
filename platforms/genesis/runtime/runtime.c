@@ -185,7 +185,7 @@ static void genesis_eeprom_update(GenesisSerialEepromState *e, uint8_t *storage)
    released. */
 static unsigned genesis_controller_th(uint8_t ctrl, uint8_t data) { return (ctrl & 0x40U) != 0U ? ((unsigned)(data >> 6) & 1U) : 1U; } /* an input pin is pulled high */
 
-/* ADR 0421: the six-button pad. It counts how often TH falls and answers the plain three-button groups, except: the third low holds D3-D0 at 0 (how a game recognises the pad),
+/* ADR 0426: the six-button pad. It counts how often TH falls and answers the plain three-button groups, except: the third low holds D3-D0 at 0 (how a game recognises the pad),
    the high after it carries Mode, X, Y, Z on D3-D0, and from the fourth low on D3-D0 are held at 1 until the counter times out. Returns the D3-D0 levels, or -1 for the plain group. */
 static int genesis_six_button_low_nibble(const GenesisRuntime *runtime, unsigned port, unsigned th, uint16_t pad) {
   const GenesisControllerIoState *io = &runtime->devices.controller_io;
@@ -247,7 +247,7 @@ static int genesis_controller_io_access(GenesisRuntime *runtime, uint32_t addres
       const unsigned before = genesis_controller_th(io->ctrl[port], io->data[port]);
       if (slot < 3) io->data[slot] = (uint8_t)(*value & 0xFFU);
       else io->ctrl[slot - 3] = (uint8_t)(*value & 0xFFU);
-      /* ADR 0421: TH moves when its latch is written and when its direction changes; the six-button pad counts the falls. */
+      /* ADR 0426: TH moves when its latch is written and when its direction changes; the six-button pad counts the falls. */
       if (port < 2 && runtime->pad_type[port] == (uint8_t)GENESIS_PAD_SIX_BUTTON && before != 0U && genesis_controller_th(io->ctrl[port], io->data[port]) == 0U) {
         const uint64_t now = runtime->scheduler.master_ticks;
         if (now - io->th_fall_tick[port] >= GENESIS_SIX_BUTTON_TIMEOUT_TICKS) io->th_falls[port] = 0U;
@@ -3684,7 +3684,7 @@ void genesis_runtime_stage_pad1(GenesisRuntime *runtime, uint16_t mask) { genesi
 
 void genesis_runtime_stage_pad2(GenesisRuntime *runtime, uint16_t mask) { genesis_runtime_stage_pad(runtime, 1U, mask); }
 
-/* ADR 0421: which pad is plugged in. */
+/* ADR 0426: which pad is plugged in. */
 int genesis_runtime_set_pad_type(GenesisRuntime *runtime, unsigned port, GenesisPadType type) {
   if (runtime == NULL || port > 1U || (type != GENESIS_PAD_THREE_BUTTON && type != GENESIS_PAD_SIX_BUTTON)) return -1;
   runtime->pad_type_configured = 1U;
@@ -3832,7 +3832,7 @@ int genesis_runtime_configure_run(GenesisRuntime *runtime, GenesisControlTransfe
     if (rom_write_policy != 0 && genesis_region_name_equals(rom_write_policy, "strict")) runtime->rom_write_strict = 1U;
     runtime->rom_write_policy_configured = 1U;
   }
-  /* ADR 0421: the pads, once per run: the host's own choice, else SEGARECOMP_GENESIS_PADS; unset or empty keeps the three-button pads every earlier run had. */
+  /* ADR 0426: the pads, once per run: the host's own choice, else SEGARECOMP_GENESIS_PADS; unset or empty keeps the three-button pads every earlier run had. */
   if (!runtime->pad_type_configured) {
     const char *pads = getenv("SEGARECOMP_GENESIS_PADS");
     GenesisPadChoice choice[2] = {GENESIS_PAD_CHOICE_THREE, GENESIS_PAD_CHOICE_THREE};

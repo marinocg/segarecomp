@@ -170,7 +170,7 @@ int main(void) {
   }
 #endif
 
-  /* ADR 0421: the pad types. Three-button pads write no line at all (a file is what it was before six-button pads); a six-button pad is declared before the first event. */
+  /* ADR 0426: the pad types. Three-button pads write no line at all (a file is what it was before six-button pads); a six-button pad is declared before the first event. */
   {
     const uint8_t three[2] = {0, 0}, first[2] = {1, 0};
     char text[1024];

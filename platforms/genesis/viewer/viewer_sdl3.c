@@ -37,7 +37,7 @@ struct GenesisSdl3Viewer {
   uint64_t polls;
   uint64_t host_quit_poll;           /* script letter E; 0 = none */
   int script_done;                   /* script letter Q was reached */
-  int pads_forced;                   /* ADR 0421: SEGARECOMP_GENESIS_PADS decides, not the settings */
+  int pads_forced;                   /* ADR 0426: SEGARECOMP_GENESIS_PADS decides, not the settings */
   GenesisPadChoice forced_pads[2];
   int game_pad_known;                /* the cartridge header was read */
   GenesisPadType game_pad;
@@ -239,7 +239,7 @@ static void load_pad_script(GenesisSdl3Viewer *v) {
         case 'B': actions |= SV_ACTION_BIT(SV_ACT_BUTTON2); break;
         case 'C': actions |= SV_ACTION_BIT(SV_ACT_BUTTON3); break;
         case 'S': actions |= SV_ACTION_BIT(SV_ACT_START); break;
-        case 'x': actions |= SV_ACTION_BIT(SV_ACT_BUTTON4); break;  /* ADR 0421: the six-button pad's own buttons, in lower case */
+        case 'x': actions |= SV_ACTION_BIT(SV_ACT_BUTTON4); break;  /* ADR 0426: the six-button pad's own buttons, in lower case */
         case 'y': actions |= SV_ACTION_BIT(SV_ACT_BUTTON5); break;
         case 'z': actions |= SV_ACTION_BIT(SV_ACT_BUTTON6); break;
         case 'm': actions |= SV_ACTION_BIT(SV_ACT_MODE); break;
@@ -274,7 +274,7 @@ static uint16_t pad_of(uint16_t actions) {
 static uint16_t sdl_pad1(void *ctx) { return pad_of(((GenesisSdl3Viewer *)ctx)->sample.pad[0]); }
 static uint16_t sdl_pad2(void *ctx) { return pad_of(((GenesisSdl3Viewer *)ctx)->sample.pad[1]); }
 
-/* ADR 0421 */
+/* ADR 0426 */
 void genesis_sdl3_viewer_pad_types(GenesisSdl3Viewer *v, GenesisPadType game, GenesisPadType out[2]) {
   const SvSettings *settings = sv_host_settings(v->host);
   unsigned port;

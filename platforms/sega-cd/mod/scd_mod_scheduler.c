@@ -601,7 +601,7 @@ static void run_render(ScdModScheduler *s, uint64_t frame) {
 /* The input side of frame `frame`: input, the interception, post-input. `physical` pads have been applied by the machine. */
 static void run_input_phases(ScdModScheduler *s, uint64_t frame) {
   uint32_t p;
-  for (p = 0U; p < 2U; ++p) s->sampled[p] = s->final_pad[p] = (uint8_t)physical_pad(s->machine, p); /* ADR 0421: the mod ABI covers the eight three-button bits */
+  for (p = 0U; p < 2U; ++p) s->sampled[p] = s->final_pad[p] = (uint8_t)physical_pad(s->machine, p); /* ADR 0426: the mod ABI covers the eight three-button bits */
   stop_intercepting(s); /* an interception holds for exactly one frame */
   run_phase(s, SEGA_MOD_PHASE_INPUT, frame);
   if (registered(s, SEGA_MOD_PHASE_INPUT) && (s->final_pad[0] != s->sampled[0] || s->final_pad[1] != s->sampled[1])) {

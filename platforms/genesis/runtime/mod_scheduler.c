@@ -525,7 +525,7 @@ static void open_frame(GenesisModScheduler *s, GenesisRuntime *rt) {
   s->previous_final[0] = s->final_pad[0];
   s->previous_final[1] = s->final_pad[1];
   run_phase(s, SEGA_MOD_PHASE_FRAME_BEGIN, frame);
-  s->sampled[0] = (uint8_t)rt->pad1; /* one sample per frame; the physical state stays in pad1/pad2 for recordings. A mod sees and sets the eight three-button bits (ADR 0421) */
+  s->sampled[0] = (uint8_t)rt->pad1; /* one sample per frame; the physical state stays in pad1/pad2 for recordings. A mod sees and sets the eight three-button bits (ADR 0426) */
   s->sampled[1] = (uint8_t)rt->pad2;
   s->final_pad[0] = s->sampled[0];
   s->final_pad[1] = s->sampled[1];

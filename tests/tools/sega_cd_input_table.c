@@ -289,7 +289,7 @@ int main(void) {
     }
   }
 
-  /* ---- ADR 0421: a six-button pad, declared by the script. third low 0SA0000, the high after it 1CBMXYZ, fourth low 0SA1111; the count lapses after 26 lines ---- */
+  /* ---- ADR 0426: a six-button pad, declared by the script. third low 0SA0000, the high after it 1CBMXYZ, fourth low 0SA1111; the count lapses after 26 lines ---- */
   {
     static const uint32_t none[8] = {0x7FU, 0x33U, 0x7FU, 0x33U, 0x7FU, 0x30U, 0x7FU, 0x3FU};
     static const struct { const char *name; uint32_t high; } b[] = {{"Z", 0x7EU}, {"Y", 0x7DU}, {"X", 0x7BU}, {"MODE", 0x77U}, {"X,Y,Z,MODE", 0x70U}};

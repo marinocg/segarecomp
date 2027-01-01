@@ -290,6 +290,15 @@ if(BUILD_TESTING)
   endforeach()
 endif()
 
+# ADR 0421: a 32X cartridge from the file chooser to Play, with its map, on the real window with the product and game doubles.
+if(BUILD_TESTING)
+  add_test(NAME launcher_32x_gui_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/launcher_32x_gui_test.py
+    $<TARGET_FILE:segarecomp-launcher> $<TARGET_FILE:fake_segarecomp> $<TARGET_FILE:fake_game> ${PROJECT_SOURCE_DIR})
+  set_property(TEST launcher_32x_gui_test APPEND PROPERTY LABELS full fast)
+  set_property(TEST launcher_32x_gui_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
+  set_property(TEST launcher_32x_gui_test PROPERTY TIMEOUT 600)
+endif()
+
 # SEG-150-T005: a Sega CD disc in the Add game review (tracks, typed layout refusals, the user's BIOS, remembered profiles revalidated at use, cancel). Synthetic fixture disc and BIOS doubles; no product build needed.
 if(BUILD_TESTING)
   add_test(NAME launcher_sega_cd_review_gui_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/launcher_sega_cd_review_gui_test.py

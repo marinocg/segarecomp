@@ -1,7 +1,7 @@
 # Genesis six-button pad: what it answers on a controller port
 
 Affects: the controller ports of the Genesis / Mega Drive and, through the same chip, of the Sega CD. Used by `platforms/genesis/runtime/runtime.c` and
-[ADR 0421](../decisions/0421-six-button-pad.md). Accessed 2027-01-01.
+[ADR 0426](../decisions/0426-six-button-pad.md). Accessed 2027-01-01.
 
 ## Sources
 

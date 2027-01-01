@@ -1,4 +1,4 @@
-// ADR 0421: the six-button pad of the Genesis and Sega CD controller ports. Every expected byte is derived by hand from docs/references/genesis-six-button-pad.md. Synthetic machine only (no ROM).
+// ADR 0426: the six-button pad of the Genesis and Sega CD controller ports. Every expected byte is derived by hand from docs/references/genesis-six-button-pad.md. Synthetic machine only (no ROM).
 #include "genesis_session_machine.h"
 #include "genesis_snapshot.h"
 #include "mod_scheduler.h"

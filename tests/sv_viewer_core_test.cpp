@@ -127,7 +127,7 @@ void binding_tests() {
   }
   check(sv_axis_direction(0, 25) == 0 && sv_axis_direction(8000, 25) == 0 && sv_axis_direction(9000, 25) == 1 && sv_axis_direction(-9000, 25) == -1 && sv_axis_direction(32767, 25) == 1, "stick dead zone");
   check(sv_axis_direction(9000, 60) == 0, "a larger dead zone ignores more travel");
-  // ADR 0421: the six-button pad. X, Y, Z and Mode are Genesis actions with a default everywhere and no clash, and the SMS has none of them
+  // ADR 0426: the six-button pad. X, Y, Z and Mode are Genesis actions with a default everywhere and no clash, and the SMS has none of them
   {
     SvSettings six = defaults();
     const SvBindings &g = six.bind[SV_SYSTEM_GENESIS];

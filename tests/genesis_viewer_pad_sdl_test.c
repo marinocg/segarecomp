@@ -1,4 +1,4 @@
-/* ADR 0421: the six-button pad through the real SDL3 Genesis viewer adapter: keyboard keys and gamepad buttons reach the console as X, Y, Z and Mode, and the pad in each port follows the
+/* ADR 0426: the six-button pad through the real SDL3 Genesis viewer adapter: keyboard keys and gamepad buttons reach the console as X, Y, Z and Mode, and the pad in each port follows the
  * game's header, the Controls choice and SEGARECOMP_GENESIS_PADS. Dummy video driver, synthetic cartridge header, no ROM. Strict C11. */
 #include <SDL3/SDL.h>
 #include <stdio.h>

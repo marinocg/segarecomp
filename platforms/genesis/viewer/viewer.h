@@ -30,7 +30,7 @@ typedef struct GenesisViewerHost {
   void (*after_slice)(void *ctx, GenesisRuntime *runtime);
   /* SEG-055: Player 2 (port 2) GENESIS_PAD_* mask, independent of pad1; NULL == released. */
   uint16_t (*pad2)(void *ctx);
-  /* ADR 0421: optional. Fills the pad wanted in each port; asked before every slice, so a changed setting acts at once. NULL == the runtime's own choice. */
+  /* ADR 0426: optional. Fills the pad wanted in each port; asked before every slice, so a changed setting acts at once. NULL == the runtime's own choice. */
   void (*pad_types)(void *ctx, const GenesisRuntime *runtime, GenesisPadType out[2]);
   /* SEG-131: optional. Returns nonzero once after the host replaced the machine state (save-state load, rewind): the guest clock and frame counters then
    * jumped, so the loop re-bases its pacing and presentation baselines on the restored machine instead of treating the jump as frames to wait for. */
@@ -47,7 +47,7 @@ typedef struct GenesisViewerOptions {
  * kept free of SDL types so it is testable without a window. */
 typedef struct GenesisViewerKeys {
   uint8_t up, down, left, right, a, b, c, start; /* nonzero == held */
-  uint8_t x, y, z, mode;                         /* ADR 0421: read only by a six-button pad */
+  uint8_t x, y, z, mode;                         /* ADR 0426: read only by a six-button pad */
 } GenesisViewerKeys;
 uint16_t genesis_viewer_pad_from_keys(const GenesisViewerKeys *keys);
 

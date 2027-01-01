@@ -444,7 +444,7 @@ typedef struct GenesisInterruptState {
  * docs/architecture/genesis-controller-io-startup-read-compatibility-policy.md),
  * NOT verified Genesis hardware behaviour. The pads themselves are the host's
  * masks (GenesisRuntime::pad1/pad2) and, for a six-button pad, the count below
- * (ADR 0421); there is NO serial-shift register and NO TH interrupt. A write is a deterministic latched store;
+ * (ADR 0426); there is NO serial-shift register and NO TH interrupt. A write is a deterministic latched store;
  * no currently-implemented read selector consumes these fields (the read
  * selectors keep returning their own SEG-007-T020/T038/T079/T111 policy
  * constants), exactly like the VDP `registers[]` write-only precedent.
@@ -460,7 +460,7 @@ typedef struct GenesisControllerIoState {
                       (1 = output). CTRL3 ($A1000D) is also the T111/T038 read
                       selector address; a read there still returns the unchanged
                       read-selector constant, never this latch. */
-  /* ADR 0421: the six-button pad's own sequence counter, one per controller port: how often TH fell from 1 to 0 (saturating at 4) and the master tick of the last
+  /* ADR 0426: the six-button pad's own sequence counter, one per controller port: how often TH fell from 1 to 0 (saturating at 4) and the master tick of the last
      fall. The count is void once GENESIS_SIX_BUTTON_TIMEOUT_TICKS have passed since then. Both stay 0 on a port with a three-button pad. */
   uint8_t th_falls[2];
   uint64_t th_fall_tick[2];
@@ -825,7 +825,7 @@ typedef enum GenesisDeviceCheckpointComparison {
 #define GENESIS_PAD_C 0x20U
 #define GENESIS_PAD_A 0x40U
 #define GENESIS_PAD_START 0x80U
-/* ADR 0421: the extra buttons of the six-button pad, in the order the pad answers them on D0..D3. A three-button port ignores them. */
+/* ADR 0426: the extra buttons of the six-button pad, in the order the pad answers them on D0..D3. A three-button port ignores them. */
 #define GENESIS_PAD_Z 0x100U
 #define GENESIS_PAD_Y 0x200U
 #define GENESIS_PAD_X 0x400U
@@ -834,7 +834,7 @@ typedef enum GenesisDeviceCheckpointComparison {
 #define GENESIS_PAD_EXTRA_MASK 0xF00U
 #define GENESIS_PAD_ALL_MASK 0xFFFU
 
-/* ADR 0421: which pad is plugged into a controller port. Zero-initialised runtimes keep the three-button pad. */
+/* ADR 0426: which pad is plugged into a controller port. Zero-initialised runtimes keep the three-button pad. */
 typedef enum GenesisPadType { GENESIS_PAD_THREE_BUTTON = 0, GENESIS_PAD_SIX_BUTTON = 1 } GenesisPadType;
 /* A host's choice for a port: AUTO follows the game's own header (genesis_pad_type_from_support_field). */
 typedef enum GenesisPadChoice { GENESIS_PAD_CHOICE_AUTO = 0, GENESIS_PAD_CHOICE_THREE = 1, GENESIS_PAD_CHOICE_SIX = 2 } GenesisPadChoice;
@@ -929,7 +929,7 @@ typedef struct GenesisRuntime {
   uint16_t pad1_staged;
   uint16_t pad2_staged;
   uint8_t pad_staged;
-  /* ADR 0421: the pad plugged into each port (GenesisPadType) and whether a host chose it. Host configuration: never serialized and kept across a state restore. */
+  /* ADR 0426: the pad plugged into each port (GenesisPadType) and whether a host chose it. Host configuration: never serialized and kept across a state restore. */
   uint8_t pad_type[2];
   uint8_t pad_type_configured;
   uint8_t pad_type_locked; /* a recorded or replayed session: the pads cannot be changed while it runs */
@@ -1856,11 +1856,11 @@ void genesis_runtime_set_pad2(GenesisRuntime *runtime, uint16_t mask);
 void genesis_runtime_stage_pad1(GenesisRuntime *runtime, uint16_t mask);
 void genesis_runtime_stage_pad2(GenesisRuntime *runtime, uint16_t mask);
 
-/* ADR 0421: the word the guest reads while a mod drives a port: the mod's eight buttons plus the physical pad's X, Y, Z and Mode. */
+/* ADR 0426: the word the guest reads while a mod drives a port: the mod's eight buttons plus the physical pad's X, Y, Z and Mode. */
 static inline uint16_t genesis_mod_pad_word(uint32_t mod_buttons, uint16_t physical) {
   return (uint16_t)((mod_buttons & GENESIS_PAD_THREE_BUTTON_MASK) | (physical & GENESIS_PAD_EXTRA_MASK));
 }
-/* ADR 0421: plugs a pad into port 0 or 1. Allowed at any time, like a cable: a changed port starts with its counter at zero. Returns 0, or -1 for a bad
+/* ADR 0426: plugs a pad into port 0 or 1. Allowed at any time, like a cable: a changed port starts with its counter at zero. Returns 0, or -1 for a bad
    port or type and while a session holds the pads. */
 int genesis_runtime_set_pad_type(GenesisRuntime *runtime, unsigned port, GenesisPadType type);
 /* The pad a game's own header asks for: six-button when the 16-byte device support field (image offset 0x190) contains '6', otherwise three-button (also for NULL). */
@@ -1876,7 +1876,7 @@ int genesis_pad_choice_parse(const char *text, GenesisPadChoice choice[2]);
  * the 60 Hz NTSC schedule (50 Hz timing is not implemented), see segarecomp_genesis_region_runtime_hz / _hardware_hz. */
 int genesis_runtime_set_region(GenesisRuntime *runtime, unsigned profile);
 /* SEG-055: applies the run configuration the runner owns (the console region from SEGARECOMP_GENESIS_REGION and
-   SEGARECOMP_GENESIS_HINT, neither read when the host already set the region; the pads from SEGARECOMP_GENESIS_PADS (ADR 0421), unless the host plugged them in; and, independently of the region,
+   SEGARECOMP_GENESIS_HINT, neither read when the host already set the region; the pads from SEGARECOMP_GENESIS_PADS (ADR 0426), unless the host plugged them in; and, independently of the region,
    SEGARECOMP_GENESIS_ROM_WRITES=strict, ADR 0354) exactly once before the first guest step, and refuses a non-selectable (unknown) region. Returns 0, or 1 with
    `*refusal` set to the typed stop. Every program that steps the runtime without genesis_runtime_run (the build-time materialization
    pass) calls it so that it observes the same console the product will run. */

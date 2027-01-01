@@ -404,7 +404,7 @@ static void build_controls(SvHost *h, SvPage *p) {
   }
   item = sv_page_add(p, SV_ITEM_BUTTON, I_GO_PADSTATUS, "Controller status & test");
   if (item != NULL) { sv_item_set_icon(item, "controller"); sv_item_set_hint(item, "Shows what SDL sees (also controllers it cannot use), live buttons and the exact reason a pad does not work."); }
-  if (h->cfg.system == SV_SYSTEM_GENESIS) {   /* ADR 0421 */
+  if (h->cfg.system == SV_SYSTEM_GENESIS) {   /* ADR 0426 */
     const char *const types[SV_PAD_TYPE_COUNT] = {h->auto_pad_six < 0 ? "Automatic" : h->auto_pad_six ? "Automatic (6-button)" : "Automatic (3-button)", "3-button", "6-button"};
     add_choice(p, I_PAD_TYPE, "Controller type", h->settings.pad_type[player], SV_PAD_TYPE_COUNT, types,
                "For this game. Automatic: 6-button when the game says it supports one. Choose 6-button if its X, Y and Z do nothing, 3-button if the game misreads the controller.");

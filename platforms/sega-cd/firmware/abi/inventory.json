@@ -2364,7 +2364,7 @@
    "address": "0x000298",
    "kind": "rom_routine",
    "description": "@param[out] [@ref BIOS_JOY1_HIT] @param[out] [@ref BIOS_JOY1_HOLD] @param[out] [@ref BIOS_JOY2_HIT] @param[out] [@ref BIOS_JOY2_HOLD] @clobber d6-d7/a5-a6",
-   "notes": "Native firmware: the eight buttons of a 3-button pad, from either kind of pad and at any point of a 6-button pad's sequence (ADR 0421); hit = pressed now and not at the previous call. The two bytes per pad have no place for X, Y, Z and Mode: a program reads those from the port. Native firmware (ADR 0366 section 2.11).",
+   "notes": "Native firmware: the eight buttons of a 3-button pad, from either kind of pad and at any point of a 6-button pad's sequence (ADR 0426); hit = pressed now and not at the previous call. The two bytes per pad have no place for X, Y, Z and Mode: a program reads those from the port. Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2395,7 +2395,7 @@
    "address": "0x00029C",
    "kind": "rom_routine",
    "description": "@param[in] a6.l Pointer to joypad data port @param[out] d7.b Controller type",
-   "notes": "Native firmware: Standard 4-bit peripheral ID (TH high/low reads); TH left as output, high. A 6-button pad has the same ID, at any point of its sequence (ADR 0421). Output register D7 (bios.def.h; the megadev C wrapper reading D6 is not followed). The init-time JOY1/JOY2 type variables are unresolved and not written. Native firmware (ADR 0366 section 2.11).",
+   "notes": "Native firmware: Standard 4-bit peripheral ID (TH high/low reads); TH left as output, high. A 6-button pad has the same ID, at any point of its sequence (ADR 0426). Output register D7 (bios.def.h; the megadev C wrapper reading D6 is not followed). The init-time JOY1/JOY2 type variables are unresolved and not written. Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"

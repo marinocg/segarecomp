@@ -16,7 +16,7 @@ fixture from the public contracts, never from the firmware's code:
   - every register except the entry's documented outputs is unchanged, and SP is balanced, after every call;
   - after DONE the IP calls $288 (no usable contract): the typed firmware fault class 1 naming it; case `mainlib_invalid`
     calls PRNG_MOD with a modulus of 0: class 3;
-  - case `pads` (ADR 0421): a six-button pad read by the program itself and through READ_JOYPAD, DETECT_CONTROLLER and VBLANK_HANDLER, in a row and in
+  - case `pads` (ADR 0426): a six-button pad read by the program itself and through READ_JOYPAD, DETECT_CONTROLLER and VBLANK_HANDLER, in a row and in
     the middle of its sequence, without the program setting up the port; and the same program with a three-button pad;
   - the report and the work RAM are identical across repeated runs and under four scheduler partitions.
 usage: sega_cd_native_mainlib_test.py <segarecomp> <cc> <source-root>
@@ -153,7 +153,7 @@ with tempfile.TemporaryDirectory() as t:
     for extra in (["--slice-ticks", "123456789011"], ["--slice-seed", "1"]):
         check(run(program, disc, *extra) == run(program, disc), "mainlib_more: identical report under scheduler partition " + " ".join(extra))
 
-    # ADR 0421: a six-button pad under the native firmware; with a three-button pad the same program sees none of its buttons
+    # ADR 0426: a six-button pad under the native firmware; with a three-button pad the same program sees none of its buttons
     disc, expect = build_disc(tmp, "pads")
     program, status = build_program(tmp, disc, "pads")
     check(status.get("status") == "ok", f"pads: native build ({status.get('status')})")
