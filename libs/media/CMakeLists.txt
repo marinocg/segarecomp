@@ -4,6 +4,7 @@ add_library(segarecomp_media
   src/disc_map.cpp
   src/iso9660.cpp
   src/cartridge_map.cpp
+  src/s32x_map.cpp
   src/mod_adapter.cpp
   src/mod_audio.cpp
   src/mod_disc.cpp

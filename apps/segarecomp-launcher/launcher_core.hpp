@@ -156,6 +156,8 @@ void apply_game_environment(SDL_Environment *environment, const RomView &rom);
 // state container carries the same facts and refuses a mismatch regardless of where a file was copied. No cartridge battery memory is persisted (the board contract cannot identify it).
 // Empty when the game is not a Master System cartridge, the digest is not lowercase hex, or no mapper has been declared.
 [[nodiscard]] std::filesystem::path sms_save_dir(const RomView &rom);
+// The file of a 32X cartridge's battery memory (empty for any other console): <library>/saves/32x/<cartridge sha256>/cartridge.srm.
+[[nodiscard]] std::filesystem::path s32x_save_file(const RomView &rom);
 // The player's data folder of whatever console `rom` is (empty for a game with none): genesis_save_dir or sms_save_dir.
 [[nodiscard]] std::filesystem::path game_save_dir(const RomView &rom);
 // What the viewer reported about the player's data in the run log of a finished session (the VIEWER_PERSIST lines).

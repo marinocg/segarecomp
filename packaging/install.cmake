@@ -53,6 +53,9 @@ install(DIRECTORY ${_src}/platforms/saturn/ DESTINATION ${_rt}/platforms/saturn 
 install(FILES ${_src}/libs/media/src/sha256.cpp DESTINATION ${_rt}/libs/media/src)
 install(FILES ${_src}/libs/media/include/segarecomp/sha256.hpp DESTINATION ${_rt}/libs/media/include/segarecomp)
 
+# ADR 0421: the 32X runtime, compiled with the user's generated program by `segarecomp 32x build`. Sources only.
+install(DIRECTORY ${_src}/platforms/32x/ DESTINATION ${_rt}/platforms/32x FILES_MATCHING PATTERN "*.c" PATTERN "*.h" PATTERN "runner.cpp" PATTERN "display.hpp" PATTERN "states.hpp")
+
 # SEG-058 (ADR 0120): the shared SDL3 viewer foundation is compiled into every game by the bundled compiler, next to the console adapter.
 install(DIRECTORY ${_src}/libs/viewer/src/ DESTINATION ${_rt}/libs/viewer/src FILES_MATCHING PATTERN "*.c" PATTERN "*.h")
 install(DIRECTORY ${_src}/libs/viewer/include/ DESTINATION ${_rt}/libs/viewer/include FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp")   # sv_canvas_record.hpp: ADR 0418

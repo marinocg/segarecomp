@@ -3112,6 +3112,17 @@ add_test(NAME saturn_native_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/saturn_native_test.py $<TARGET_FILE:sh2_fixture> ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER} $<TARGET_FILE:saturn-aot> $<TARGET_FILE:saturn-sound-aot> $<TARGET_FILE:segarecomp>)
 set_property(TEST saturn_native_test APPEND PROPERTY LABELS full fast)
 
+add_test(NAME s32x_build_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/s32x_build_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER})
+set_property(TEST s32x_build_test APPEND PROPERTY LABELS full fast)
+set_property(TEST s32x_build_test PROPERTY TIMEOUT 900)
+# ADR 0425: save states and rewind in the window program (skips without SDL3; the SDL3 job on Linux runs it).
+add_test(NAME s32x_viewer_states_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/s32x_viewer_states_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST s32x_viewer_states_test APPEND PROPERTY LABELS full)
+set_tests_properties(s32x_viewer_states_test PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+if(_scd_sdl_prefix)
+  set_property(TEST s32x_viewer_states_test APPEND PROPERTY ENVIRONMENT "SDL3_PREFIX=${_scd_sdl_prefix}")
+endif()
+
 # CI sharding (see ci_shards.cmake, which also registers its guard test): must come after the LAST add_test and label assignment so
 # every tier test is partitioned.
 include(${CMAKE_CURRENT_SOURCE_DIR}/ci_shards.cmake)

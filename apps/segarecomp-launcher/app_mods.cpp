@@ -27,6 +27,7 @@ const char *console_name(const std::string &platform) {
   if (platform == "game-gear") return "Game Gear";
   if (platform == "sega-cd") return "Sega CD";
   if (platform == "saturn") return "Saturn";
+  if (platform == "32x") return "32X";
   return "";
 }
 
