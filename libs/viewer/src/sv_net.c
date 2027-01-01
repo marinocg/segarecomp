@@ -98,8 +98,26 @@ void sv_net_close(SvNet *n) {
 
 uint16_t sv_net_port(const SvNet *n) { return n != NULL ? n->port : 0U; }
 
+/* 0, or -1 with `*taken` set when somebody has the port already. Windows would let a second program share it, or open it for IPv4 beside a socket that
+   serves both families, and hand the datagrams to either: the port is asked for alone there. */
+static int bind_alone(NetSocket s, const struct sockaddr *address, NetLength length, int *taken) {
+#if defined(_WIN32)
+  const BOOL alone = TRUE;
+  int reason;
+  if (setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char *)&alone, (NetLength)sizeof alone) != 0) return -1;
+  if (bind(s, address, length) == 0) return 0;
+  reason = WSAGetLastError();
+  *taken = reason == WSAEADDRINUSE || reason == WSAEACCES;
+#else
+  if (bind(s, address, length) == 0) return 0;
+  *taken = errno == EADDRINUSE;
+#endif
+  return -1;
+}
+
 SvNet *sv_net_host(uint16_t port, char *error, size_t cap) {
   SvNet *n = net_new(error, cap);
+  int taken = 0;
   if (n == NULL) return NULL;
   n->port = port != 0U ? port : (uint16_t)SV_NET_DEFAULT_PORT;
   {   /* one socket for both families where the system allows it */
@@ -111,19 +129,19 @@ SvNet *sv_net_host(uint16_t port, char *error, size_t cap) {
     any6.sin6_addr = in6addr_any;
     n->socket = socket(AF_INET6, SOCK_DGRAM, 0);
     if (n->socket != NET_NO_SOCKET && (setsockopt(n->socket, IPPROTO_IPV6, IPV6_V6ONLY, (const char *)&off, (NetLength)sizeof off) != 0 ||
-                                       bind(n->socket, (const struct sockaddr *)&any6, (NetLength)sizeof any6) != 0)) {
+                                       bind_alone(n->socket, (const struct sockaddr *)&any6, (NetLength)sizeof any6, &taken) != 0)) {
       close_socket(n->socket);
       n->socket = NET_NO_SOCKET;
     }
   }
-  if (n->socket == NET_NO_SOCKET) {
+  if (n->socket == NET_NO_SOCKET && !taken) {   /* a computer without IPv6; a port that is taken is not tried again */
     struct sockaddr_in any4;
     memset(&any4, 0, sizeof any4);
     any4.sin_family = AF_INET;
     any4.sin_port = htons(n->port);
     any4.sin_addr.s_addr = htonl(INADDR_ANY);
     n->socket = socket(AF_INET, SOCK_DGRAM, 0);
-    if (n->socket != NET_NO_SOCKET && bind(n->socket, (const struct sockaddr *)&any4, (NetLength)sizeof any4) != 0) {
+    if (n->socket != NET_NO_SOCKET && bind_alone(n->socket, (const struct sockaddr *)&any4, (NetLength)sizeof any4, &taken) != 0) {
       close_socket(n->socket);
       n->socket = NET_NO_SOCKET;
     }
