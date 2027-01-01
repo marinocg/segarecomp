@@ -57,12 +57,15 @@ struct ModMem {
   bool refuse_load = false;     // refuses the NEXT load only (the restore blob); taking the previous state back then succeeds
   bool refuse_always = false;   // refuses every load: it cannot even take its own previous state back
   uint32_t loads = 0;
+  uint32_t processor = 0;        // ADR 0422: 0 = never asks; else asks for this percentage in frame-begin
+  int asked = 0;
   std::vector<uint32_t> rom_values;   // SEG-152-T018: what the render phase read from the declared ROM range, one entry per render
 };
 void mod_phase(void *state, const SegaModHost *h) {
   auto *m = static_cast<ModMem *>(state);
   if (h->phase == SEGA_MOD_PHASE_FRAME_BEGIN) {
     ++m->counter;
+    if (m->processor != 0U) m->asked = genesis_mod_processor(m->processor);
     h->write(SEGA_GEN_SPACE_M68K_WORK_RAM, 0x100, 4, m->counter);
   }
   if (h->phase == SEGA_MOD_PHASE_RENDER) {   // only attached with a ROM range (see Rig::rom)
@@ -119,7 +122,7 @@ struct Rig {
   std::string rejection;
   uint8_t rom_copy[8] = {};
   bool attached = false;
-  Rig(uint8_t identity_byte, uint32_t schema, bool state_cap = true, bool write_cap = true, bool rom = false, uint8_t rom_salt = 0) {
+  Rig(uint8_t identity_byte, uint32_t schema, bool state_cap = true, bool write_cap = true, bool rom = false, uint8_t rom_salt = 0, bool players = false) {
     setup(*rt);
     provider = make_provider(state_cap);
     GenesisModConfig c{};
@@ -127,7 +130,7 @@ struct Rig {
     c.provider = &provider;
     c.provider_state = &mem;
     c.phase_mask = rom ? bit(SEGA_MOD_PHASE_RENDER) : bit(SEGA_MOD_PHASE_FRAME_BEGIN);
-    c.required[0] = cap(SEGA_MOD_CAP_MEMORY_READ) | (write_cap ? cap(SEGA_MOD_CAP_MEMORY_WRITE) : 0U) | (state_cap ? cap(SEGA_MOD_CAP_STATE_MOD) : 0U);
+    c.required[0] = cap(SEGA_MOD_CAP_MEMORY_READ) | (write_cap ? cap(SEGA_MOD_CAP_MEMORY_WRITE) : 0U) | (state_cap ? cap(SEGA_MOD_CAP_STATE_MOD) : 0U) | (players ? cap(SEGA_MOD_CAP_RENDER_PLAYERS) : 0U);
     c.ranges = rom ? kRomRanges : (write_cap ? kRanges : kReadRanges);
     c.range_count = 1U;
     if (rom) {
@@ -794,8 +797,57 @@ void limits_and_negative_attach() {
 
 }  // namespace
 
+// ADR 0422: the processor speed a mod asks for is part of the state, and ends with the mod.
+void processor_request() {
+  auto rig = [](uint32_t percent) { auto r = std::make_unique<Rig>(0x31, 1, true, true, false, 0, true); r->mem.processor = percent; return r; };
+  auto work = [](Rig &r) { const uint32_t from = r.rt->d[2]; run_to_frame(*r.rt, r.rt->virtual_frame_count + 4U); return r.rt->d[2] - from; };
+  auto plain = rig(0), same = rig(100), fast = rig(140), least = rig(118), most = rig(233);
+  for (Rig *r : {plain.get(), same.get(), fast.get(), least.get(), most.get()}) run_to_frame(*r->rt, 2);
+  check(plain->rt->mod_cycle_ticks == 0U && same->rt->mod_cycle_ticks == 0U && same->mem.asked == SEGA_MOD_OK, "nobody asked, and 100 percent, are the console's own");
+  check(fast->rt->mod_cycle_ticks == 5U && least->rt->mod_cycle_ticks == 5U && most->rt->mod_cycle_ticks == 3U, "whole ticks, never slower than asked");
+  const uint32_t base = work(*plain), faster = work(*fast);
+  check(faster > base * 139U / 100U && faster < base * 141U / 100U, "140 percent of the instructions fit in the same frames");
+  fast->rt->m68k_cycle_ticks = 6U;
+  check(work(*fast) > base * 139U / 100U, "the host's slower choice does not hold the mod's back");
+  fast->rt->m68k_cycle_ticks = 3U;
+  check(work(*fast) > base * 230U / 100U, "and its faster one counts");
+  fast->rt->m68k_cycle_ticks = 0U;
+
+  Shot at, straight, again;
+  check(at.take(*fast), "a state with a request captures");
+  run_to_frame(*fast->rt, fast->rt->virtual_frame_count + 5U);
+  check(straight.take(*fast), "and five frames later");
+  fast->mem.processor = 100U;   // the request changes, then the older moment comes back
+  run_to_frame(*fast->rt, fast->rt->virtual_frame_count + 1U);
+  check(fast->rt->mod_cycle_ticks == 0U, "a later request replaces it");
+  fast->mem.processor = 140U;
+  check(genesis_snapshot_restore(&fast->machine, &fast->id, at.buf.data, at.buf.size) == GENESIS_SNAPSHOT_OK && fast->rt->mod_cycle_ticks == 5U, "a restore brings the request back before the next callback");
+  run_to_frame(*fast->rt, fast->rt->virtual_frame_count + 5U);
+  check(again.take(*fast) && again.digest() == straight.digest(), "and the same frames follow");
+  auto fresh = rig(140);
+  check(genesis_snapshot_restore(&fresh->machine, &fresh->id, at.buf.data, at.buf.size) == GENESIS_SNAPSHOT_OK && fresh->rt->mod_cycle_ticks == 5U, "also in a fresh machine");
+
+  for (const uint32_t wrong : {99U, 234U, 0xFFFFFFFFU}) {
+    auto bad = rig(140);
+    run_to_frame(*bad->rt, 2);
+    bad->mem.processor = wrong;
+    run_to_frame(*bad->rt, 4);
+    check(bad->mem.asked == SEGA_MOD_E_RANGE && bad->sched->disabled != 0U && bad->rt->mod_cycle_ticks == 0U, "a wrong number is a fault, and a fault ends the request");
+    Shot faulted;
+    check(faulted.take(*bad) && genesis_snapshot_restore(&bad->machine, &bad->id, faulted.buf.data, faulted.buf.size) == GENESIS_SNAPSHOT_OK, "a faulted mod's state still goes round");
+  }
+  Rig without(0x32, 1);
+  without.mem.processor = 140U;
+  run_to_frame(*without.rt, 2);
+  check(without.mem.asked == SEGA_MOD_E_CAPABILITY && without.rt->mod_cycle_ticks == 0U, "without render.players there is no request");
+  check(genesis_mod_processor(140U) == SEGA_MOD_E_PHASE, "nor outside of a callback");
+  genesis_mod_scheduler_detach(most->sched.get());
+  check(most->rt->mod_cycle_ticks == 0U, "detaching ends it");
+}
+
 int main() {
   round_trip();
+  processor_request();
   identity_and_schema();
   unavailable_and_disabled();
   malformed_and_rejected();

@@ -416,7 +416,7 @@ bool configure(Member &m, bool lead, GenesisModConfig &c) {
       m.native_table.phase = ra::wrapped_phase;
       c.render_api = ra::render_api();
       if (wants_canvas(m.row)) { canvas::bind(canvas::Binding{bind_in_render, bind_fault, bind_callback_ok, bind_usable}); c.canvas_api = canvas::api(); }
-      if (wants_players(m.row)) { players::bind(players::Binding{bind_in_render, bind_fault, bind_callback_ok, bind_usable}); c.players_api = players::api(); }
+      if (wants_players(m.row)) { players::bind(players::Binding{bind_in_render, bind_fault, bind_callback_ok, bind_usable, genesis_mod_processor}); c.players_api = players::api(); }
     }
     c.provider = &m.native_table;
     c.provider_state = native_state;

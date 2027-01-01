@@ -19,6 +19,7 @@ _Static_assert(SEGA_GEN_FRAME_MAX_LINES == GENESIS_RASTER_MAX_LINES, "the exact-
 #define WRITE_PHASES (PHASE_BIT(SEGA_MOD_PHASE_FRAME_BEGIN) | PHASE_BIT(SEGA_MOD_PHASE_POST_INPUT) | PHASE_BIT(SEGA_MOD_PHASE_FRAME_END) | HOOK_PHASES)
 #define AUDIO_COMMAND_PHASES WRITE_PHASES /* audio.command.send: the phases that may write guest memory (modding-audio-architecture.md section 5) */
 #define AUDIO_EVENT_PHASES (PHASE_BIT(SEGA_MOD_PHASE_FRAME_END) | PHASE_BIT(SEGA_MOD_PHASE_RENDER))
+#define FRAME_PHASES (INPUT_READ_PHASES | PHASE_BIT(SEGA_MOD_PHASE_FRAME_END)) /* ADR 0422: once per frame, at a moment of guest time */
 #define INPUT_READ_PHASES (PHASE_BIT(SEGA_MOD_PHASE_FRAME_BEGIN) | PHASE_BIT(SEGA_MOD_PHASE_INPUT) | PHASE_BIT(SEGA_MOD_PHASE_POST_INPUT))
 
 static uint64_t cap_bit(unsigned id) { return UINT64_C(1) << (id % 64U); }
@@ -413,6 +414,7 @@ static void begin_callback(GenesisModScheduler *s, uint32_t phase, uint64_t fram
   if ((HOOK_PHASES & PHASE_BIT(phase)) == 0U) s->hook_site = NULL;
   s->staged_pad_set[0] = s->staged_pad_set[1] = 0U;
   s->staged_rumble_set[0] = s->staged_rumble_set[1] = 0U;
+  s->staged_cycle_ticks = 0U;
   s->fault_status = SEGA_MOD_OK;
   s->external_cause = NULL;
   s->in_callback = 1U;
@@ -429,8 +431,23 @@ static void rumble_cancel(GenesisModScheduler *s) {
     }
 }
 
+/* ADR 0422: the processor speed a mod asked for lives in the runtime, belongs to the one mod that has render.players, and ends with it. */
+static int owns_processor(const GenesisModScheduler *s) { return s->runtime != NULL && granted(s, SEGA_MOD_CAP_RENDER_PLAYERS); }
+static void release_processor(GenesisModScheduler *s) { if (owns_processor(s)) s->runtime->mod_cycle_ticks = 0U; }
+
+int genesis_mod_processor(uint32_t percent) {
+  GenesisModScheduler *s = g_current;
+  if (s == NULL || !s->in_callback) return SEGA_MOD_E_PHASE;
+  if (!granted(s, SEGA_MOD_CAP_RENDER_PLAYERS)) return violation(s, SEGA_MOD_E_CAPABILITY);
+  if ((FRAME_PHASES & PHASE_BIT(s->phase)) == 0U) return violation(s, SEGA_MOD_E_PHASE);
+  if (percent < 100U || percent > SEGA_MOD_PLAYERS_PROCESSOR_MAX) return violation(s, SEGA_MOD_E_RANGE);
+  s->staged_cycle_ticks = GENESIS_M68K_CYCLE_MASTER_TICKS * 100U / percent; /* whole ticks (ADR 0378): the next step that is at least as fast */
+  return SEGA_MOD_OK;
+}
+
 static void record_fault(GenesisModScheduler *s, const char *cause) {
   rumble_cancel(s);
+  release_processor(s);
   s->disabled = 1U;
   s->fault.faulted = 1U;
   s->fault.cause = cause;
@@ -504,6 +521,7 @@ static void finish_callback(GenesisModScheduler *s, int provider_failed) {
   }
   for (i = 0; i < 2U; ++i)
     if (s->staged_pad_set[i]) s->final_pad[i] = s->staged_pad[i];
+  if (s->staged_cycle_ticks != 0U) s->runtime->mod_cycle_ticks = s->staged_cycle_ticks == GENESIS_M68K_CYCLE_MASTER_TICKS ? 0U : s->staged_cycle_ticks;
   for (i = 0; i < s->staged_log_count; ++i) emit(s, s->staged_log[i], (uint32_t)strlen(s->staged_log[i]));
   for (i = 0; i < 2U; ++i)
     if (s->staged_rumble_set[i]) {
@@ -542,6 +560,7 @@ static void open_frame(GenesisModScheduler *s, GenesisRuntime *rt) {
 
 static void reset_session(GenesisModScheduler *s, GenesisRuntime *rt) {
   rumble_cancel(s);
+  release_processor(s);
   s->started = 1U;
   if (s->config.provider->init != NULL) {
     int failed;
@@ -910,6 +929,7 @@ int genesis_mod_scheduler_attach(GenesisModScheduler *s, GenesisRuntime *rt, con
 void genesis_mod_scheduler_detach(GenesisModScheduler *s) {
   if (s == NULL || s->runtime == NULL) return;
   rumble_cancel(s);
+  release_processor(s);
   if (s->runtime->frame_hooks == &s->hooks) s->runtime->frame_hooks = NULL;
   if (s->runtime->function_hooks == &s->function_hooks) s->runtime->function_hooks = NULL;
   s->runtime->mod_pad_active = 0U;
@@ -925,7 +945,7 @@ void genesis_mod_write_log_digest(const GenesisModScheduler *s, uint8_t out[32])
 
 /* ------------------------------------------------------------------------------------------------------------------------------------------------------------------------
  * SEG-138-T006 (ADR 0299): mod state in the Genesis save-state / rewind container. The container (genesis_snapshot.c) owns identity, schema and framing; this is the body codec.
- * Body, little-endian: flags u8 x4 (disabled, started, faulted, pad_active) | pads u8 x8 (sampled, final, previous, mod_pad) | callbacks_run u64 | hook_calls u64 x2 | hook_skips u64 x4 |
+ * Body, little-endian: flags u8 x4 (disabled, started with the processor's ticks per cycle in its high half, faulted, pad_active) | pads u8 x8 (sampled, final, previous, mod_pad) | callbacks_run u64 | hook_calls u64 x2 | hook_skips u64 x4 |
  * hook_skip_logged u32 | [fault: phase u32, frame u64, cause_len u8, cause, text_len u16, text] | write stream (h u32 x8, length u64, used u32, block x64) | write_total u64 |
  * hook depth u32, abandoned/unproven/overflowed u64 x3, frames (site index, return pc, entry sp) u32 x3 each | blob_len u32 | blob.
  * Not saved: the retained diagnostic write log (the streamed digest is exact and continues), staged data (none exists at the barrier), the render copy.
@@ -963,7 +983,7 @@ static uint32_t si_u32(StateIn *in) { const uint8_t *b = si_take(in, 4U); uint32
 static uint64_t si_u64(StateIn *in) { const uint8_t *b = si_take(in, 8U); uint64_t v = 0U; unsigned i; if (b == NULL) return 0U; for (i = 0; i < 8U; ++i) v |= (uint64_t)b[i] << (8U * i); return v; }
 
 typedef struct StagedModState {
-  uint8_t disabled, started, faulted, pad_active;
+  uint8_t disabled, started, faulted, pad_active, cycle_ticks;
   uint8_t sampled[2], final_pad[2], previous_final[2], mod_pad[2];
   uint64_t callbacks_run, hook_calls[2], hook_skips[4];
   uint32_t hook_skip_logged;
@@ -999,7 +1019,8 @@ static uint32_t state_put(void *ctx, uint8_t *out, uint32_t cap, GenesisSnapshot
   if (s->runtime->function_hooks == &s->function_hooks) depth = s->function_hooks.depth;
   if (depth > GENESIS_HOOK_FRAMES_MAX || (depth != 0U && s->config.site_count == 0U)) return fail;
   latched = (uint8_t)(s->runtime->mod_pad_active && (!s->in_set || live_input(s))); /* in a set the latch is shared: only a member that takes part in it saves it */
-  so_u8(&o, s->disabled); so_u8(&o, s->started); so_u8(&o, s->fault.faulted); so_u8(&o, latched);
+  so_u8(&o, s->disabled); so_u8(&o, (uint8_t)(s->started | (owns_processor(s) ? s->runtime->mod_cycle_ticks << 4U : 0U))); /* ADR 0422: the high half is the processor the mod asked for; 0 in every older state */
+  so_u8(&o, s->fault.faulted); so_u8(&o, latched);
   so_u8(&o, s->sampled[0]); so_u8(&o, s->sampled[1]); so_u8(&o, s->final_pad[0]); so_u8(&o, s->final_pad[1]);
   so_u8(&o, s->previous_final[0]); so_u8(&o, s->previous_final[1]);
   so_u8(&o, latched ? s->runtime->mod_pad1 : 0U); so_u8(&o, latched ? s->runtime->mod_pad2 : 0U); /* a stale latch behind an inactive interception is not state */
@@ -1062,6 +1083,8 @@ static void *state_stage(void *ctx, const uint8_t *body, uint32_t length) {
   memset(st, 0, sizeof *st);
   in.p = body; in.size = length; in.off = 0U; in.error = 0;
   st->disabled = si_u8(&in); st->started = si_u8(&in); st->faulted = si_u8(&in); st->pad_active = si_u8(&in);
+  st->cycle_ticks = (uint8_t)(st->started >> 4U);
+  st->started &= 15U;
   for (i = 0; i < 2U; ++i) st->sampled[i] = si_u8(&in);
   for (i = 0; i < 2U; ++i) st->final_pad[i] = si_u8(&in);
   for (i = 0; i < 2U; ++i) st->previous_final[i] = si_u8(&in);
@@ -1074,6 +1097,7 @@ static void *state_stage(void *ctx, const uint8_t *body, uint32_t length) {
       (st->hook_skip_logged & ~0xEU) != 0U || st->hook_skips[0] != 0U)
     goto bad;
   if (st->pad_active != 0U && (st->disabled != 0U || st->started == 0U || (s->config.phase_mask & PHASE_BIT(SEGA_MOD_PHASE_INPUT)) == 0U)) goto bad; /* only a live `input` mod latches the pad */
+  if (st->cycle_ticks != 0U && (!granted(s, SEGA_MOD_CAP_RENDER_PLAYERS) || st->disabled != 0U || st->started == 0U || st->cycle_ticks < GENESIS_M68K_FAST_TICKS_MIN || st->cycle_ticks >= GENESIS_M68K_CYCLE_MASTER_TICKS)) goto bad;
   if (st->pad_active == 0U && (st->mod_pad[0] != 0U || st->mod_pad[1] != 0U)) goto bad;
   if (st->started == 0U && (st->callbacks_run != 0U || st->pad_active != 0U)) goto bad;
   if (st->faulted != 0U) {
@@ -1155,6 +1179,7 @@ static void state_commit(void *ctx, void *staged, GenesisRuntime *runtime) {
   StagedModState *st = (StagedModState *)staged;
   uint32_t i;
   s->started = st->started;
+  if (granted(s, SEGA_MOD_CAP_RENDER_PLAYERS)) runtime->mod_cycle_ticks = st->cycle_ticks;
   s->disabled = st->disabled;
   s->callbacks_run = st->callbacks_run;
   memcpy(s->sampled, st->sampled, 2U);

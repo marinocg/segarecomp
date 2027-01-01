@@ -134,7 +134,8 @@ and textures are not part of a saved state: `revision_of` is 0 for what the host
 
 `SegaGenesisFeatures::players` (`const SegaModPlayersApi *`, `segarecomp_mod_players.h`, the same for every platform) is non-NULL exactly when `render.players` was granted. `view(player, width, height, rgba, flags)`
 belongs to `render` and is copied (`flags` `SEGA_MOD_PLAYERS_SMALL`: what the small picture in the corner shows instead; an even width above 320 is a widescreen picture); the pictures of a callback that faulted are dropped. `online()` may be asked in any phase and changes between two frames, at the same frame on both computers. While two computers play,
-`save_state` runs after every frame and `load_state` whenever a guess was wrong, so both have to be quick. `<segarecomp_mod_view.h>` may be included beside the platform header; it holds inline functions only.
+`save_state` runs after every frame and `load_state` whenever a guess was wrong, so both have to be quick.
+`processor(percent)` ([ADR 0422](../decisions/0422-a-mod-may-ask-for-a-faster-processor.md)) asks, in the phases of a frame, for a faster main processor while two players' worlds run; it is part of the saved state. `<segarecomp_mod_view.h>` may be included beside the platform header; it holds inline functions only.
 Guide: [multiplayer mods](../product/multiplayer-mods.md).
 
 ### 3.2 Declared ROM ranges (SEG-152-T018, ADR 0321)

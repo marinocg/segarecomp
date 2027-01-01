@@ -194,6 +194,13 @@
      "sha256": "e8c98e0e391afac6dd8d04256fa93e275ced5fa64691432d28138a32e1b39cb7",
      "change": "clarification",
      "note": "ADR 0420: comments of segarecomp_mod_players.h only. On a shared screen the two pictures stand one above the other or side by side, and a widescreen picture fills its part of the window; the margin to draw is still the one the frame view reports, now what that part needs. Nothing to do for a mod that draws by it."
+    },
+    {
+     "revision": 19,
+     "tier": "stable-additive",
+     "sha256": "0441c1133ec337207123fbb131fc3f3a3a00c2d20a0abccfcd47b5559232a9cd",
+     "change": "additive",
+     "note": "Minor 10, before its first release: SegaModPlayersApi::processor asks for a faster main processor while two players are in play (ADR 0422). Found by the table's size; older mods are unchanged."
     }
    ]
   },

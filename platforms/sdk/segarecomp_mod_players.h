@@ -18,6 +18,8 @@ extern "C" {
 #define SEGA_MOD_PLAYERS_SECRET 1U /* only that player may see it: shown online to that player alone, and never on a shared screen (hidden hands, fog of war) */
 #define SEGA_MOD_PLAYERS_SMALL 2U  /* what the small picture in the corner shows for that player, where it should be less than the whole one: without a status display that nobody could read there. At most 320 wide */
 
+#define SEGA_MOD_PLAYERS_PROCESSOR_MAX 233U
+
 typedef struct SegaModPlayersApi {
   uint32_t size; /* the host's sizeof */
   uint32_t reserved;
@@ -31,6 +33,11 @@ typedef struct SegaModPlayersApi {
    * the player's part of the window: all of it, or one half where two share it. The margin is the one that this part needs, and 0 where it is no wider than the console's picture. The small picture in the corner (without one of
    * its own) shows the middle 320 columns, and so does a width that does not fit the player's widescreen setting. */
   int (*view)(uint32_t player, uint32_t width, uint32_t height, const uint8_t *rgba, uint32_t flags);
+  /* `frame-begin`, `input`, `post-input` and `frame-end` (ADR 0422). The console's main processor at no less than `percent` of its speed, 100 to SEGA_MOD_PLAYERS_PROCESSOR_MAX, for a game that has to run the world around
+   * two players who are apart, which its own processor cannot always do in a frame. It holds from the end of this callback until it is asked for again, is part of the saved state, and ends with a reset or a fault; 100
+   * is the console's own. Pictures, sound and interrupts keep their time. It changes the game, so let it follow from the game's memory alone, and ask for no more than is needed. SEGA_MOD_OK; another number is a range
+   * fault, another phase a phase fault. Present when `size` reaches it. */
+  int (*processor)(uint32_t percent);
 } SegaModPlayersApi;
 
 #ifdef __cplusplus

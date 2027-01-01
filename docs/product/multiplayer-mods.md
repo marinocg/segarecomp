@@ -55,6 +55,9 @@ Example: [`players-native`](../../platforms/genesis/sdk/examples/players-native)
 **Widescreen.** Draw `320 + 2 * side` columns, `side` being the frame view's (`SegaGenesisFrameView::side`). They fill the player's part of the window: all of it, its upper or lower half, or its left
 or right one. `side` is what that part needs, so it changes with the player's choice (one above the other in a 16:9 window: as for 32:9) and is 0 where the part is 4:3. In the corner the middle 320 columns are shown. To keep the picture identical where nobody asked for a second one, draw nothing until the second player has pressed a button.
 
+**When the game slows down.** Two players who are apart can be more than the console's processor manages in a frame. `players->processor(140)` in `frame-begin` makes it 140 % as fast until `players->processor(100)`, on both
+computers alike; pictures and music keep their time. Ask only while two are in play, and take the decision from the game's memory. Ask for what you have measured to be enough: a game that counts cycles runs early meanwhile.
+
 **The small picture.** `SEGA_MOD_PLAYERS_SMALL` sets what the corner shows for a player instead, at most 320 wide: without the status display that nobody could read at that size, for example.
 
 Limits: 240 lines; 320 columns, or an even width up to 1664 for widescreen; native mods on Genesis; in a mod set the first member with the capability draws. A wrong size, player or flag is a `range` fault, a call outside `render` a `phase` fault.

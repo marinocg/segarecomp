@@ -22,6 +22,7 @@ struct Binding {
   void (*fault)(const char *cause) = nullptr;
   bool (*callback_ok)() = nullptr;
   bool (*usable)() = nullptr;
+  int (*processor)(std::uint32_t percent) = nullptr;   // ADR 0422: the console's scheduler checks and commits it
 };
 struct Picture { std::vector<std::uint8_t> rgb; std::uint32_t w = 0, h = 0, flags = 0; };
 struct State {
@@ -50,8 +51,9 @@ inline int api_view(std::uint32_t player, std::uint32_t w, std::uint32_t h, cons
   for (std::size_t i = 0; i < n; ++i) { p.rgb[3U * i] = rgba[4U * i]; p.rgb[3U * i + 1U] = rgba[4U * i + 1U]; p.rgb[3U * i + 2U] = rgba[4U * i + 2U]; }
   return SEGA_MOD_OK;
 }
+inline int api_processor(std::uint32_t percent) { return slot() && state().bind.processor != nullptr ? state().bind.processor(percent) : SEGA_MOD_E_PHASE; }
 inline const SegaModPlayersApi *api() {
-  static const SegaModPlayersApi table = {static_cast<std::uint32_t>(sizeof(SegaModPlayersApi)), 0U, api_online, api_view};
+  static const SegaModPlayersApi table = {static_cast<std::uint32_t>(sizeof(SegaModPlayersApi)), 0U, api_online, api_view, api_processor};
   return &table;
 }
 

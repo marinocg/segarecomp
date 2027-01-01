@@ -183,7 +183,7 @@ typedef struct GenesisModScheduler {
   uint32_t phase;
   uint64_t frame;
   uint8_t staged_pad[2], staged_pad_set[2];
-  uint32_t staged_rumble[2][3]; uint8_t staged_rumble_set[2]; /* SEG-153-T085: the latest rumble request per port of the callback in flight (low, high, duration_ms) */
+  uint32_t staged_rumble[2][3]; uint8_t staged_rumble_set[2]; uint32_t staged_cycle_ticks; /* SEG-153-T085: the latest rumble request per port of the callback in flight (low, high, duration_ms) */
   uint64_t rumble_requests; /* committed rumble requests (diagnostics) */
   uint8_t rumble_live[2];   /* a committed non-zero request may still be running on that port: reset, state restore, fault and detach send a stop */
   GenesisModStagedWrite staged[GENESIS_MOD_WRITE_OPS_MAX];
@@ -244,6 +244,8 @@ void genesis_mod_scheduler_supported(uint64_t out[2]);
 /* For a host-side adapter (the Luau binding) running INSIDE a callback: reports that the callback failed for a reason the scheduler did not see (a script error, memory, budget or watchdog
  * fault). `cause` must be a static string. The callback is then handled exactly like any violation: staged effects discarded, mod disabled, E_MOD_FAULT surfaced. No effect outside a callback. */
 void genesis_mod_fault_current(const char *cause);
+/* ADR 0422: SegaModPlayersApi::processor for the mod whose callback runs. */
+int genesis_mod_processor(uint32_t percent);
 
 /* The name of a phase ("reset", "frame-begin", ...); "" for an unknown value. */
 const char *genesis_mod_phase_name(uint32_t phase);

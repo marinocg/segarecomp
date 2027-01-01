@@ -56,6 +56,7 @@ void phase(void *state, const SegaModHost *h) {
   ++m->frames;
   h->input_get(2, &v);
   m->sum = m->sum * 33U + v + m->frames;
+  if (genesis_mod_processor((m->sum & 0x40U) != 0U ? 140U : 100U) != SEGA_MOD_OK) std::abort();   // ADR 0422: changes from frame to frame, so a rollback has to bring it back
   h->input_get(1, &v);
   h->input_set(1, v ^ (m->sum & 0x10U));
 }
@@ -142,7 +143,7 @@ struct Machine {
     c.mod_id = "together";
     c.provider = &provider;
     c.provider_state = &mod_state;
-    c.required[0] = (UINT64_C(1) << SEGA_MOD_CAP_INPUT_READ) | (UINT64_C(1) << SEGA_MOD_CAP_INPUT_INTERCEPT) | (with_state ? UINT64_C(1) << SEGA_MOD_CAP_STATE_MOD : 0U);
+    c.required[0] = (UINT64_C(1) << SEGA_MOD_CAP_INPUT_READ) | (UINT64_C(1) << SEGA_MOD_CAP_INPUT_INTERCEPT) | (UINT64_C(1) << SEGA_MOD_CAP_RENDER_PLAYERS) | (with_state ? UINT64_C(1) << SEGA_MOD_CAP_STATE_MOD : 0U);
     c.state_schema = with_state ? 1U : 0U;
     c.phase_mask = 1U << SEGA_MOD_PHASE_INPUT;
     const char *why = "";
