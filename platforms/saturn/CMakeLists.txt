@@ -60,7 +60,7 @@ endif()
 
 if(SEGARECOMP_ENABLE_SDL3_VIEWER AND BUILD_TESTING)
   add_executable(saturn_display_test ${PROJECT_SOURCE_DIR}/tests/saturn_display_test.cpp)
-  target_link_libraries(saturn_display_test PRIVATE saturn_runtime segarecomp::viewer_host)
+  target_link_libraries(saturn_display_test PRIVATE saturn_runtime segarecomp::media segarecomp::viewer_host)
   add_test(NAME saturn_display_test COMMAND saturn_display_test WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
   # Draws only where there is a graphics processor; the rest is checked everywhere (ADR 0398).
   add_executable(saturn_hardware_test ${PROJECT_SOURCE_DIR}/tests/saturn_hardware_test.cpp)
