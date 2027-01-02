@@ -162,10 +162,25 @@ const GenesisVdpColumnScroll *genesis_vdp_column_scroll(void);               /* 
  * Index 0 is Plane A, 1 is Plane B; rows are output rows (a picture taller than GENESIS_VIEW_SHIFT_ROWS is not shifted there). */
 #define GENESIS_VIEW_SHIFT_ROWS 240U
 #define GENESIS_VIEW_SHIFT_COLUMNS 20U
+/* ADR 0436: the plane cells a finished picture shows beside itself: their name-table words and vertical scroll, by output row. A provider answers for the finished frame only (it compares the scroll it is asked about
+ * with the frame's), so a picture between two frames takes the cells from the records of the two. `run` 0 is left of the picture, 1 right of it; the cells of a run start with the one under its first column. */
+#define GENESIS_VDP_BESIDE_CELLS 176U   /* both runs together: 2 * GENESIS_EXT_MAX_SIDE columns and the cells cut at their ends */
+typedef struct GenesisVdpBeside {
+  uint16_t plane_w, plane_h;
+  int16_t x0[2];                                  /* the first screen column of each run */
+  uint8_t first[2];                               /* where each run starts in `word` and `vscroll` */
+  uint8_t count[2][GENESIS_VIEW_SHIFT_ROWS][2];   /* [plane][row][run]: recorded cells (0 = no scenery there) */
+  int16_t hscroll[2][GENESIS_VIEW_SHIFT_ROWS];
+  uint16_t word[2][GENESIS_VIEW_SHIFT_ROWS][GENESIS_VDP_BESIDE_CELLS];
+  int16_t vscroll[2][GENESIS_VIEW_SHIFT_ROWS][GENESIS_VDP_BESIDE_CELLS];
+} GenesisVdpBeside;
 typedef struct GenesisVdpViewShift {
   int16_t plane_dx[2][GENESIS_VIEW_SHIFT_ROWS];                                /* added to the horizontal scroll: > 0 moves the plane right */
   int16_t plane_dy[2][GENESIS_VIEW_SHIFT_ROWS][GENESIS_VIEW_SHIFT_COLUMNS];    /* added to the vertical scroll of each 2-cell column ([0] only for full-screen scroll): > 0 moves the plane up */
   int16_t sprite_dx[GENESIS_SPRITE_SUPPRESS_ENTRIES], sprite_dy[GENESIS_SPRITE_SUPPRESS_ENTRIES];
+  const uint8_t *before;   /* ADR 0436: GENESIS_VDP_VRAM_BYTES, the VRAM of the frame the picture is on its way from, or NULL. A plane cell that is nowhere on the finished screen is read from it: the game may have
+                            * overwritten that cell the moment it left the screen, while an in-between picture still shows it */
+  const GenesisVdpBeside *beside, *beside_before;   /* the cells beside the finished picture, and beside the one `before` belongs to; NULL = not recorded */
   uint8_t ranks;   /* ADR 0379: 1 = every pixel is written as the depth rank of the layer that won it (GENESIS_VDP_RANK_*, in place of its CRAM index) */
 } GenesisVdpViewShift;
 #define GENESIS_VDP_RANK_BACKDROP 0U
@@ -222,6 +237,7 @@ typedef struct GenesisFrameExtension {
   int (*vsprite_compose)(void *ctx, const GenesisVirtualSpriteSet *set, unsigned host_flags, const uint8_t vram[GENESIS_VDP_VRAM_BYTES], const GenesisRasterFrameState *raster,
                          const GenesisFrameArtifact *native, const uint8_t *surface, const uint8_t *classes, unsigned side, int shift, GenesisVirtualSpriteOutcome *out);   /* surface: the produced extension, (native width + 2 * side) x height RGB24; classes: the winner class of each of its pixels for THIS frame, or NULL (ADR 0312) */
   void *vsprite_ctx;
+  GenesisVdpBeside *beside;         /* ADR 0436: optional, adapter-owned: receives the cells a provider answered for beside the picture (NULL = not recorded) */
   /* Runtime-written. */
   GenesisExtensionResult result;    /* the latest publication's result */
   uint64_t produced;                /* AVAILABLE/PARTIAL results */

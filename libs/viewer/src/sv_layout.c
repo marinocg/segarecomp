@@ -715,7 +715,8 @@ void sv_overlay_plan2(const SvOverlayLayer *layers, int count, int pic_w, int pi
 }
 
 void sv_overlay_compose(uint8_t *rgb, int width, int height, int pitch, const SvOverlayLayer *layers, const SvOverlayPlan *plan) {
-  int k, i, j;
+  int k, j;
+  int64_t i;
   if (rgb == NULL || layers == NULL || plan == NULL || width <= 0 || height <= 0 || pitch < width * 3) return;
   for (k = 0; k < plan->placed; ++k) {
     const SvOverlayPlacement *p = &plan->place[k];
@@ -723,17 +724,15 @@ void sv_overlay_compose(uint8_t *rgb, int width, int height, int pitch, const Sv
     if (p->index < 0 || p->index >= SV_OVL_LAYERS_MAX || p->cx0 < 0 || p->cy0 < 0 || p->cx1 > p->w || p->cy1 > p->h) continue;   /* a hand-built plan cannot reach outside the layer array or its image */
     l = &layers[p->index];
     if (l->rgba == NULL || l->w != p->w || l->h != p->h) continue;
-    for (j = p->cy0; j < p->cy1; ++j)
-      for (i = p->cx0; i < p->cx1; ++i) {
-        const int tx = p->x + i, ty = p->y + j;
-        const uint8_t *c = l->rgba + ((size_t)j * (size_t)l->w + (size_t)i) * 4u;
-        uint8_t *d;
-        if (tx < 0 || ty < 0 || tx >= width || ty >= height || c[3] == 0u) continue;
-        d = rgb + (size_t)ty * (size_t)pitch + (size_t)tx * 3u;
-        { const unsigned a = c[3];
-          d[0] = (uint8_t)((d[0] * (255u - a) + c[0] * a + 127u) / 255u);
-          d[1] = (uint8_t)((d[1] * (255u - a) + c[1] * a + 127u) / 255u);
-          d[2] = (uint8_t)((d[2] * (255u - a) + c[2] * a + 127u) / 255u); }
-      }
+    for (j = p->cy0; j < p->cy1; ++j) {
+      const int64_t ty = (int64_t)p->y + j, left = -(int64_t)p->x, right = (int64_t)width - p->x;
+      const int64_t from = left > p->cx0 ? left : p->cx0, to = right < p->cx1 ? right : p->cx1;   /* what of the row lies inside */
+      const uint8_t *c;
+      uint8_t *d;
+      if (ty < 0 || ty >= height || from >= to) continue;
+      c = l->rgba + ((size_t)j * (size_t)l->w + (size_t)from) * 4u;
+      d = rgb + (size_t)ty * (size_t)pitch + (size_t)(p->x + from) * 3u;
+      for (i = 0; i < to - from; ++i, c += 4, d += 3) sv_overlay_pixel(d, c);
+    }
   }
 }

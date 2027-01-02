@@ -115,6 +115,8 @@ timeline. Reports never contain ROM bytes, addresses, PCs, ROM paths or hashes, 
 - **Host time vs guest time.** `guest.master_ticks`, virtual frames and dispatch counts are deterministic guest quantities. Speed = virtual frames x the console's native
   frame period / host wall time. A headless or unthrottled run shows how much *faster* than real time this computer can emulate; a paced session shows ~100%.
 - **Frequency vs cost.** Counters (`m68k_dispatches`, `z80_epochs`, `audio_frames`, ...) say how often something happened; spans say how much host time a stage took.
+- **Smooth Motion** (ADR 0436). `smooth_pictures_planned`, `_shown` and `_skipped` count the pictures between two game frames. Skipped ones were not ready when they were due, or the display took fewer. A picture presented while the
+  next frame's pictures are made lies inside `emulation` as well as in `present`.
   They are different quantities and are reported separately. A per-address execution profile is not collected (the existing execution-coverage tooling is untouched and
   can be joined to the frame timeline by frame number in future work).
 - **`present` is not GPU time.** It is the host submission call; the report lists `gpu_time` as unavailable.

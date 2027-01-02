@@ -51,6 +51,11 @@ struct GenesisSdl3Viewer {
   int fx_immediate;                   /* tests and captures: every picture is shown at once instead of when it is due */
   int fx_index, fx_count, fx_extended;
   uint64_t fx_start_ns, fx_period_ns, fx_sequence;
+  int fx_showing;                     /* a picture is being presented: no other one from inside it */
+  GenesisSmoothStats fx_stats;
+  SvOverlayLayer fx_layer_desc[GENESIS_COMPAT_LAYERS_MAX];   /* fx_surface's own, like the images they name (GenesisFxPictures) */
+  const uint8_t *fx_layer_base;       /* where the images of fx_surface.layers start */
+  uint8_t fx_authored_rows[(GENESIS_FRAME_MAX_HEIGHT + 7U) / 8U];
   unsigned fx_w, fx_h;
   SvExtendedSurface fx_surface;
   const SvPlayersStore *(*players)(void);   /* ADR 0427 */
@@ -305,17 +310,26 @@ static void sdl_pad_types(void *ctx, const GenesisRuntime *runtime, GenesisPadTy
  * (genesis_vdp_frame_row_rgb888), so the window and captures agree by construction. */
 
 /* ---- ADR 0377: the pictures the effects made of the newest frame ---- */
-static uint64_t fx_due(const GenesisSdl3Viewer *v) { return v->fx_start_ns + ((v->fx_period_ns * v->fx->plan.offset[v->fx_index]) >> 16); }
+static uint64_t fx_due_at(const GenesisSdl3Viewer *v, int index) { return v->fx_start_ns + ((v->fx_period_ns * v->fx->shown->plan.offset[index]) >> 16); }
+static uint64_t fx_due(const GenesisSdl3Viewer *v) { return fx_due_at(v, v->fx_index); }
 
 static int fx_present_view(GenesisSdl3Viewer *v, int index) {
-  const GenesisFxView *view = &v->fx->view[index];
+  const GenesisFxPictures *shown = v->fx->shown;
+  const GenesisFxView *view = &shown->view[index];
   SvExtendedSurface s;
   SvOverlayLayer layers[GENESIS_COMPAT_LAYERS_MAX];
-  sv_host_set_canvas_phase(v->host, (float)v->fx->plan.phase[index] / 65536.0f);   /* ADR 0419: a mod's own picture moves with it */
-  if (v->fx->volume != SV_VOLUME_OFF) sv_host_set_ranks(v->host, view->rank_native, v->fx->have_suppressed ? view->rank_suppressed : NULL, v->fx->have_wide ? view->rank_wide : NULL);
-  if (!v->fx_extended) return sv_host_present(v->host, view->native, (int)v->fx_w, (int)v->fx_h, (int)(v->fx_w * 3U));
+  int rc;
+  v->fx_showing = 1;
+  v->fx_stats.shown += 1U;
+  sv_host_set_canvas_phase(v->host, (float)shown->plan.phase[index] / 65536.0f);   /* ADR 0419: a mod's own picture moves with it */
+  if (shown->have_ranks) sv_host_set_ranks(v->host, view->rank_native, shown->have_suppressed ? view->rank_suppressed : NULL, shown->have_wide ? view->rank_wide : NULL);
+  if (!v->fx_extended) {
+    rc = sv_host_present(v->host, view->native, (int)v->fx_w, (int)v->fx_h, (int)(v->fx_w * 3U));
+    v->fx_showing = 0;
+    return rc;
+  }
   s = v->fx_surface;
-  if (v->fx->have_wide) s.rgb24 = view->wide;
+  if (shown->have_wide) s.rgb24 = view->wide;
   if (s.native_picture != NULL) s.native_picture = view->suppressed;
   s.repeated = index > 0;
   if (s.layers != NULL) {
@@ -323,40 +337,73 @@ static int fx_present_view(GenesisSdl3Viewer *v, int index) {
       layers[i] = s.layers[i];
       layers[i].dx += view->layer_dx[i];
       layers[i].dy += view->layer_dy[i];
-      if (v->fx->use_between && v->fx->plan.phase[index] < 65536U && layers[i].rgba != NULL) layers[i].rgba = v->fx->layers_between + (layers[i].rgba - g_compat_layers);
+      if (shown->use_between && shown->plan.phase[index] < 65536U && layers[i].rgba != NULL) layers[i].rgba = shown->layers_between + (layers[i].rgba - v->fx_layer_base);
     }
     s.layers = layers;
   }
-  return sv_host_present_extended(v->host, view->native, (int)v->fx_w, (int)v->fx_h, (int)(v->fx_w * 3U), v->fx_sequence, &s);
+  rc = sv_host_present_extended(v->host, view->native, (int)v->fx_w, (int)v->fx_h, (int)(v->fx_w * 3U), v->fx_sequence, &s);
+  v->fx_showing = 0;
+  return rc;
 }
 
-/* Shows every picture that is due. One that is more than a frame late (the menu was open, the host stalled) is dropped with the rest of its frame. */
+/* Shows the picture that is due. Of several that are due the newest one is shown and the others are skipped: presented one after another they would each wait for the display and hold up the guest and every later picture.
+ * More than a frame late (the menu was open, the host stalled) the rest of the frame is dropped. */
 static int fx_service(GenesisSdl3Viewer *v) {
-  while (v->fx_index < v->fx_count) {
+  while (v->fx_index < v->fx_count && !v->fx_showing) {
     const uint64_t now = SDL_GetTicksNS();
     if (now < fx_due(v)) return 0;
-    if (now - fx_due(v) > v->fx_period_ns) { v->fx_count = 0; return 0; }
+    if (now - fx_due(v) > v->fx_period_ns) { v->fx_stats.skipped += (uint64_t)(v->fx_count - v->fx_index); v->fx_count = 0; return 0; }
+    while (v->fx_index + 1 < v->fx_count && fx_due_at(v, v->fx_index + 1) <= now) { v->fx_index += 1; v->fx_stats.skipped += 1U; }
     if (fx_present_view(v, v->fx_index++) != 0) { v->fx_count = 0; return -1; }
   }
   return 0;
+}
+static void fx_service_between(void *ctx) { (void)fx_service((GenesisSdl3Viewer *)ctx); }   /* a failed present ends the frame's pictures; the next frame's own present reports it */
+
+/* When the pictures of the frame that is presented now start. The guest's frames are evenly spaced, the moments its loop gets here are not: the schedule follows them slowly, and starts again after a real interruption. */
+static uint64_t fx_schedule(const GenesisSdl3Viewer *v, uint64_t now) {
+  const uint64_t expected = v->fx_start_ns + v->fx_period_ns;
+  const int64_t off = (int64_t)(now - expected);
+  if (v->fx_start_ns == 0U || off > (int64_t)(v->fx_period_ns / 4U) || off < -(int64_t)(v->fx_period_ns / 4U)) return now;
+  return (uint64_t)((int64_t)expected + off / 8);
 }
 
 /* Takes over the presentation of a frame whose pictures are ready; returns 1 when there are none (the caller presents the finished frame itself). */
 static int fx_present(GenesisSdl3Viewer *v, unsigned width, unsigned height, const SvExtendedSurface *surface, uint64_t sequence) {
   GenesisViewerEffects *fx = v->fx;
-  v->fx_count = 0;   /* whatever was left of the previous frame is over */
+  const GenesisFxPictures *shown;
+  v->fx_stats.skipped += (uint64_t)(v->fx_count - v->fx_index);
+  v->fx_index = v->fx_count = 0;   /* whatever was left of the previous frame is over */
   if (fx == NULL || !fx->ready) return 1;
-  fx->ready = 0;
-  if (surface != NULL && surface->native_picture != NULL && !fx->have_suppressed) return 1;
+  if (surface != NULL && surface->native_picture != NULL && !fx->made->have_suppressed) { fx->ready = 0; return 1; }
+  fx_take(fx, surface != NULL && surface->layers != NULL ? g_compat_layers : NULL, surface != NULL ? surface->overlay_rgba : NULL);
+  shown = fx->shown;
   v->fx_extended = surface != NULL;
-  if (surface != NULL) v->fx_surface = *surface;
+  if (surface != NULL) {
+    v->fx_surface = *surface;
+    v->fx_layer_base = g_compat_layers;
+    if (shown->plan.count > 1) {   /* the guest finishes the next frame, and reuses what the surface points to, before the last of these pictures is shown */
+      if (surface->layers != NULL) {
+        v->fx_layer_base = shown->layers;
+        for (int i = 0; i < (int)GENESIS_COMPAT_LAYERS_MAX && i < surface->layer_count; ++i) {
+          v->fx_layer_desc[i] = surface->layers[i];
+          if (v->fx_layer_desc[i].rgba != NULL) v->fx_layer_desc[i].rgba = shown->layers + (v->fx_layer_desc[i].rgba - g_compat_layers);
+        }
+        v->fx_surface.layers = v->fx_layer_desc;
+      }
+      if (surface->overlay_rgba != NULL) v->fx_surface.overlay_rgba = shown->overlay;
+      if (surface->authored_rows != NULL) { memcpy(v->fx_authored_rows, surface->authored_rows, sizeof v->fx_authored_rows); v->fx_surface.authored_rows = v->fx_authored_rows; }
+    }
+  }
   v->fx_w = width;
   v->fx_h = height;
   v->fx_sequence = sequence;
   v->fx_period_ns = genesis_pacer_period_floor_ns();
-  v->fx_start_ns = SDL_GetTicksNS();
+  v->fx_start_ns = fx_schedule(v, SDL_GetTicksNS());
   v->fx_index = 0;
-  v->fx_count = fx->plan.count;
+  v->fx_count = shown->plan.count;
+  v->fx_stats.planned += (uint64_t)v->fx_count;
+  sv_host_mark_canvas(v->host);
   if (v->fx_immediate) {
     while (v->fx_index < v->fx_count) if (fx_present_view(v, v->fx_index++) != 0) return -1;
     return 0;
@@ -378,9 +425,12 @@ static const uint8_t *fx_blend_finished(GenesisSdl3Viewer *v, const uint8_t *nat
 
 static int viewer_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], const GenesisRasterFrameState *raster, const GenesisFrameArtifact *native, const GenesisFrameExtension *target, GenesisExtensionResult *out) {
   GenesisSdl3Viewer *v = (GenesisSdl3Viewer *)target->plan_ctx;
-  const int rc = genesis_vdp_produce_extension(vram, raster, native, target, out);
+  GenesisFrameExtension recorded = *target;
+  int rc;
+  recorded.beside = v->fx != NULL && fx_active(v->fx) ? fx_beside(v->fx) : NULL;
+  rc = genesis_vdp_produce_extension(vram, raster, native, &recorded, out);
   if (v->fx != NULL && fx_active(v->fx)) {
-    fx_produce(v->fx, vram, raster, native, rc == 0 ? target : NULL, rc == 0 ? out : NULL);
+    fx_produce(v->fx, vram, raster, native, rc == 0 ? &recorded : NULL, rc == 0 ? out : NULL);
     fx_keep_layers(v->fx, rc == 0 ? target : NULL, rc == 0 ? out : NULL);
   }
   return rc;
@@ -391,6 +441,9 @@ static void attach_effects(GenesisSdl3Viewer *v, unsigned offered) {
   if (v == NULL || v->fx != NULL) return;
   v->fx = (GenesisViewerEffects *)calloc(1, sizeof *v->fx);
   if (v->fx == NULL) return;   /* no memory for them: the viewer simply offers none */
+  fx_init(v->fx);
+  v->fx->service = fx_service_between;
+  v->fx->service_ctx = v;
   v->fx->guest_mhz = (uint32_t)(UINT64_C(1000000000000) / genesis_pacer_period_floor_ns());
   v->fx_immediate = immediate != NULL && strcmp(immediate, "1") == 0;
   sv_host_set_effects(v->host, offered);
@@ -399,6 +452,11 @@ static void attach_effects(GenesisSdl3Viewer *v, unsigned offered) {
 void genesis_sdl3_viewer_set_canvas(GenesisSdl3Viewer *v, const struct SvCanvasStore *store) { if (v != NULL) sv_host_set_canvas(v->host, store); }
 
 void genesis_sdl3_viewer_attach_effects(GenesisSdl3Viewer *v) { attach_effects(v, SV_FX_STEREO | SV_FX_FPS | SV_FX_BLEND | SV_FX_CPU | SV_FX_VOLUME); }
+void genesis_sdl3_viewer_smooth_stats(const GenesisSdl3Viewer *v, GenesisSmoothStats *out) {
+  if (out == NULL) return;
+  memset(out, 0, sizeof *out);
+  if (v != NULL) *out = v->fx_stats;
+}
 void genesis_sdl3_viewer_attach_blend(GenesisSdl3Viewer *v) { attach_effects(v, SV_FX_BLEND); }
 
 void genesis_sdl3_viewer_frame_rendered(GenesisSdl3Viewer *v, const uint8_t vram[GENESIS_VDP_VRAM_BYTES], const GenesisRasterFrameState *raster, const GenesisFrameArtifact *native) {
@@ -476,7 +534,7 @@ static int present_players(GenesisSdl3Viewer *v, const uint8_t *game, int w, int
     sv_host_set_second(v->host, at.rgb - (size_t)columns * 3U, at.w, at.h, columns, at.pitch, plan.parts);
   }
   if (plan.main == SV_PICTURE_GAME && plan.parts == SV_PARTS_WHOLE) return PLAYERS_OWN;
-  v->fx_count = 0;   /* no in-between pictures of the game's own */
+  v->fx_index = v->fx_count = 0;   /* no in-between pictures of the game's own */
   if (v->fx != NULL) v->fx->ready = 0;
   if (plan.main == SV_PICTURE_GAME) return columns > 0 ? PLAYERS_OWN_WIDE : PLAYERS_OWN_BESIDE;
   players_blend(v, &first, 0U);

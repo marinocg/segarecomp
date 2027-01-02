@@ -60,6 +60,7 @@ static int g_session_on;                         /* a record/replay session is a
 static int g_session_announced;
 static GenesisSessionMachineDigest g_session_machine;
 static GenesisSessionDigest g_session_digest;   /* the whole-machine checkpoint digest (snapshot container) */
+static GenesisSmoothStats g_smooth;              /* ADR 0436: read before the window closes, for the report after it */
 static GenesisSdl3Viewer *g_sdl;                 /* SEG-131: the session's window (the restore hook resets its audio queue) */
 static GenesisViewerOptions g_options;
 static GenesisLiveFrameObserver *g_observer;
@@ -198,6 +199,7 @@ static void perf_write_report(const char *path, const char *status, const char *
                               const GenesisRasterCapture *raster, const char *renderer, int unthrottled, uint32_t slice, const char *privacy) {
   SvPerfMeta meta;
   SvPerfFigure figures[GENESIS_NETPLAY_FIGURES];
+  unsigned n = 6U;
   memset(&meta, 0, sizeof meta);
   meta.platform = "genesis";
   meta.entry = "viewer";
@@ -231,7 +233,14 @@ static void perf_write_report(const char *path, const char *status, const char *
   meta.counter_names[6] = "audio_frames";
   meta.counter_names[7] = "audio_underruns";
   meta.counter_names[8] = "audio_overrun_dropped";
+  n = 9U;
 #endif
+  g_perf.counters[n] = g_smooth.planned;
+  meta.counter_names[n++] = "smooth_pictures_planned";
+  g_perf.counters[n] = g_smooth.shown;
+  meta.counter_names[n++] = "smooth_pictures_shown";
+  g_perf.counters[n] = g_smooth.skipped;
+  meta.counter_names[n++] = "smooth_pictures_skipped";
   meta.unavailable[0][0] = "m68k_time"; meta.unavailable[0][1] = "aggregated in emulation: timing it would need a clock read per instruction";
   meta.unavailable[1][0] = "z80_time"; meta.unavailable[1][1] = "aggregated in emulation: the Z80 is synchronized inside M68K retirement";
   meta.unavailable[2][0] = "dma_interrupt_counts"; meta.unavailable[2][1] = "no existing inexpensive counter";
@@ -410,6 +419,7 @@ static void net_open(const GenesisSnapshotMachine *machine, GenesisDispatchFunct
   if (rc < 0) {
     fprintf(stderr, "netplay: %s\n", error);
     genesis_sdl3_viewer_stop_screen(g_sdl, "Online play did not start", error);
+    genesis_sdl3_viewer_smooth_stats(g_sdl, &g_smooth);
     genesis_sdl3_viewer_close(g_sdl);
     exit(7);
   }
@@ -750,6 +760,7 @@ GenesisControlTransfer genesis_viewer_hook_run(GenesisRuntime *runtime, GenesisD
   }
   genesis_viewer_state_destroy(g_state);
   g_state = NULL;
+  genesis_sdl3_viewer_smooth_stats(sdl, &g_smooth);
   genesis_sdl3_viewer_close(sdl);
 
   const char *name = r.outcome == GENESIS_VIEWER_GUEST_STOP        ? "guest_stop"

@@ -739,6 +739,7 @@ typedef struct GenesisVdpRenderContext {
   const uint8_t *suppress;   /* SEG-148-T015: presentation only: GENESIS_SPRITE_SUPPRESS_BYTES, or NULL (every render of the guest's own picture) */
   struct GenesisVdpSpriteList *sprite_list;   /* ADR 0417: the decoded sprite chain of the whole render, or NULL (decoded per row) */
   unsigned vram_version;     /* ADR 0417: changes whenever the caller changes `vram`; it dates `sprite_list` */
+  int beside_left, beside_right;   /* produced columns beside the picture (0 in every render of the guest's own picture) */
 } GenesisVdpRenderContext;
 
 /* ADR 0417: a pixel of one layer in one byte: bits 3-0 the pattern index (0 = transparent), bits 5-4 the palette line, bit 6 the priority. A transparent plane pixel keeps its
@@ -753,6 +754,16 @@ typedef struct GenesisVdpRenderContext {
 #define GENESIS_VDP_ROW_MARGIN GENESIS_VDP_TILE_WIDTH
 #define GENESIS_VDP_ROW_BUFFER(columns) ((columns) + 2U * GENESIS_VDP_ROW_MARGIN)
 
+/* The first byte is the lowest one. Where that is how the host stores a word, one move; GCC keeps the loops at -O2. */
+#if defined(_MSC_VER) || (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+#define GENESIS_VDP_WORD_ORDER 1
+static inline void genesis_vdp_store8(uint8_t *out, uint64_t v) { memcpy(out, &v, sizeof v); }
+static inline uint64_t genesis_vdp_load8(const uint8_t *in) {
+  uint64_t v;
+  memcpy(&v, in, sizeof v);
+  return v;
+}
+#else
 static inline void genesis_vdp_store8(uint8_t *out, uint64_t v) {
   for (unsigned i = 0U; i < 8U; ++i) out[i] = (uint8_t)(v >> (8U * i));
 }
@@ -761,6 +772,7 @@ static inline uint64_t genesis_vdp_load8(const uint8_t *in) {
   for (unsigned i = 0U; i < 8U; ++i) v |= (uint64_t)in[i] << (8U * i);
   return v;
 }
+#endif
 /* 0xFF in every byte of `v` that is not 0 (bytes below 0x80 only). */
 static inline uint64_t genesis_vdp_nonzero8(uint64_t v) {
   return (((v + GENESIS_VDP_BYTES8(0x7FU)) & GENESIS_VDP_BYTES8(0x80U)) >> 7) * 0xFFU;
@@ -918,6 +930,14 @@ static uint16_t genesis_vdp_plane_nametable_word(const uint8_t *vram, const Gene
   return (uint16_t)genesis_vdp_be16(vram, addr);
 }
 
+/* ADR 0436: where the plane cell that the shifted view shows at column `x` / `row` is on the finished screen, `tile_x` / `tile_y` being the pixel of the cell that is there: 1 when a pixel of the cell is on the
+ * rows of the picture and its columns [first, end). */
+static int genesis_vdp_view_cell_on_screen(const GenesisVdpRenderContext *ctx, const GenesisVdpRowPlane *plane, int64_t x, unsigned row, int group, unsigned tile_x, unsigned tile_y, int first, int end) {
+  const int64_t left = x - g_view_shift->plane_dx[plane->index][row] - (int64_t)tile_x;
+  const int top = (int)row + g_view_shift->plane_dy[plane->index][row][plane->per_column && group > 0 && group < (int)GENESIS_VIEW_SHIFT_COLUMNS ? group : 0] - (int)tile_y;
+  return left + (int64_t)GENESIS_VDP_TILE_WIDTH > first && left < end && top + (int)ctx->geometry.cell_height > 0 && top < (int)ctx->geometry.height;
+}
+
 /* Plane A or B over the screen columns [x0, x1), which may lie outside the picture (SEG-118 samples the same plane beyond it, wrapping through the plane exactly as the visible columns do):
  * `out[x - x0]` is column x. The name-table entry and the tile row change only where the plane column enters another cell, and the 2-cell vertical-scroll groups move with the fine
  * horizontal scroll, so a group too starts only where a cell does: everything is decoded once per cell. `out` has GENESIS_VDP_ROW_MARGIN spare bytes on both sides. */
@@ -929,6 +949,10 @@ static void genesis_vdp_plane_row(const GenesisVdpRenderContext *ctx, const Gene
   uint32_t row_addr = 0U;
   int group = 0;
   int known = 0;
+  const int first = -ctx->beside_left, end = (int)ctx->geometry.width + ctx->beside_right;
+  const int moved = g_view_shift != NULL && g_view_shift->before != NULL && row < GENESIS_VIEW_SHIFT_ROWS;
+  GenesisVdpRenderContext gone = *ctx;
+  if (moved) gone.vram = g_view_shift->before;
   for (int x = x0 - (int)(start % GENESIS_VDP_TILE_WIDTH); x < x1; x += (int)GENESIS_VDP_TILE_WIDTH) {
     const int at = genesis_vdp_plane_group(plane, x < x0 ? x0 : x);
     if (!known || at != group) {
@@ -938,7 +962,10 @@ static void genesis_vdp_plane_row(const GenesisVdpRenderContext *ctx, const Gene
       group = at;
       known = 1;
     }
-    genesis_vdp_store8(&out[x - x0], genesis_vdp_cell_row8(ctx, (uint16_t)genesis_vdp_be16(ctx->vram, row_addr + cell_col * 2U), tile_y));
+    {
+      const GenesisVdpRenderContext *from = moved && !genesis_vdp_view_cell_on_screen(ctx, plane, x, row, at, 0U, tile_y, first, end) ? &gone : ctx;
+      genesis_vdp_store8(&out[x - x0], genesis_vdp_cell_row8(from, (uint16_t)genesis_vdp_be16(from->vram, row_addr + cell_col * 2U), tile_y));
+    }
     if (++cell_col == plane->width_cells) cell_col = 0U;
   }
 }
@@ -1122,50 +1149,73 @@ static int genesis_vdp_build_sprite_row(const GenesisVdpRenderContext *ctx, cons
 
 /* Six-layer priority order, highest to lowest: sprite-high, planeA/window-high, planeB-high, sprite-low,
  * planeA/window-low, planeB-low, then the backdrop -- see the priority citation in vdp_render.h. */
-/* ADR 0417: one whole row per call, without branches, so that a compiler can work on many pixels at once. `mixed` (packed, or GENESIS_VDP_PACKED_BACKDROP | colour) is the winner. */
-#define GENESIS_VDP_OVER(top, below) \
-  ((uint8_t)((((top) & GENESIS_VDP_PACKED_INDEX) != 0U && (((top) & GENESIS_VDP_PACKED_PRIORITY) != 0U || ((below) & GENESIS_VDP_PACKED_PRIORITY) == 0U)) ? (top) : (below)))
-static void genesis_vdp_mix_planes(const uint8_t *restrict a, const uint8_t *restrict b, unsigned count, unsigned backdrop, uint8_t *restrict mixed) {
+/* ADR 0417: one whole row per call, without branches, so that a compiler can work on many pixels at once. ADR 0436: the row goes in blocks of a constant size, because GCC vectorizes
+ * nothing else at -O2, the level programs are built with. `mixed` (packed, or GENESIS_VDP_PACKED_BACKDROP | colour) is the winner. */
+/* `call` for blocks of 16 pixels from `i` on, then for the rest. */
+#define GENESIS_VDP_BLOCKS(count, call) \
+  do { \
+    unsigned i = 0U, n = 16U; \
+    for (; i + 16U <= (count); i += 16U) call; \
+    n = (count) - i; \
+    if (n != 0U) call; \
+  } while (0)
+/* 0xFF or 0 in a byte: selecting with masks keeps the arithmetic in bytes, sixteen to a vector. */
+static inline uint8_t genesis_vdp_mask(int condition) { return (uint8_t)(0U - (unsigned)(condition != 0)); }
+static inline uint8_t genesis_vdp_pick(uint8_t mask, uint8_t yes, uint8_t no) { return (uint8_t)(no ^ ((no ^ yes) & mask)); }
+/* Where `top` covers `below`: it is opaque, and has priority or `below` has none. */
+static inline uint8_t genesis_vdp_over(uint8_t top, uint8_t below) {
+  return (uint8_t)(genesis_vdp_mask((top & GENESIS_VDP_PACKED_INDEX) != 0) & genesis_vdp_mask(((uint8_t)(top | (uint8_t)~below) & GENESIS_VDP_PACKED_PRIORITY) != 0));
+}
+static inline void genesis_vdp_mix_planes_block(const uint8_t *restrict a, const uint8_t *restrict b, unsigned count, unsigned backdrop, uint8_t *restrict mixed) {
   const uint8_t none = (uint8_t)(GENESIS_VDP_PACKED_BACKDROP | backdrop);
   for (unsigned i = 0U; i < count; ++i) {
-    const uint8_t low = (b[i] & GENESIS_VDP_PACKED_INDEX) != 0U ? b[i] : none;
-    mixed[i] = GENESIS_VDP_OVER(a[i], low);
+    const uint8_t low = genesis_vdp_pick(genesis_vdp_mask((b[i] & GENESIS_VDP_PACKED_INDEX) != 0), b[i], none);
+    mixed[i] = genesis_vdp_pick(genesis_vdp_over(a[i], low), a[i], low);
   }
 }
+static void genesis_vdp_mix_planes(const uint8_t *restrict a, const uint8_t *restrict b, unsigned count, unsigned backdrop, uint8_t *restrict mixed) {
+  GENESIS_VDP_BLOCKS(count, genesis_vdp_mix_planes_block(&a[i], &b[i], n, backdrop, &mixed[i]));
+}
+static inline void genesis_vdp_mix_sprites_block(const uint8_t *restrict sprites, unsigned count, uint8_t *restrict mixed) {
+  for (unsigned i = 0U; i < count; ++i) mixed[i] = genesis_vdp_pick(genesis_vdp_over(sprites[i], mixed[i]), sprites[i], mixed[i]);
+}
 static void genesis_vdp_mix_sprites(const uint8_t *restrict sprites, unsigned count, uint8_t *restrict mixed) {
-  for (unsigned i = 0U; i < count; ++i) mixed[i] = GENESIS_VDP_OVER(sprites[i], mixed[i]);
+  GENESIS_VDP_BLOCKS(count, genesis_vdp_mix_sprites_block(&sprites[i], n, &mixed[i]));
 }
 /* SEG-140-T003: which class of native content produced a pixel: backdrop, low-priority or high-priority. */
-static void genesis_vdp_mix_layers(const uint8_t *restrict mixed, unsigned count, uint8_t *restrict layers) {
+static inline void genesis_vdp_mix_layers_block(const uint8_t *restrict mixed, unsigned count, uint8_t *restrict layers) {
   for (unsigned i = 0U; i < count; ++i)
     layers[i] = (uint8_t)((mixed[i] & GENESIS_VDP_PACKED_BACKDROP) != 0U ? GENESIS_VDP_LAYER_BACKDROP : (mixed[i] & GENESIS_VDP_PACKED_PRIORITY) != 0U ? GENESIS_VDP_LAYER_HIGH : GENESIS_VDP_LAYER_LOW);
+}
+static void genesis_vdp_mix_layers(const uint8_t *restrict mixed, unsigned count, uint8_t *restrict layers) {
+  GENESIS_VDP_BLOCKS(count, genesis_vdp_mix_layers_block(&mixed[i], n, &layers[i]));
 }
 
 /* SEG-153-T057: the sprites over the mixed planes with shadow/highlight enabled (register #12 bit 3); `pixels` gets the pixel byte
  * (CRAM index | intensity, see GENESIS_VDP_PIXEL_SHADOW in vdp_render.h; the rules are cited there), `mixed` the layer that is drawn. */
-static void genesis_vdp_mix_sprites_ste(const uint8_t *restrict a, const uint8_t *restrict b, const uint8_t *restrict sprites, unsigned count, uint8_t *restrict mixed, uint8_t *restrict pixels) {
+static inline void genesis_vdp_mix_sprites_ste_block(const uint8_t *restrict a, const uint8_t *restrict b, const uint8_t *restrict sprites, unsigned count, uint8_t *restrict mixed, uint8_t *restrict pixels) {
   for (unsigned i = 0U; i < count; ++i) {
     const uint8_t s = sprites[i], plane = mixed[i];
     const uint8_t colour = (uint8_t)(s & GENESIS_VDP_PACKED_CRAM), plane_colour = (uint8_t)(plane & GENESIS_VDP_PACKED_CRAM);
     /* the planes' priority bits count even where their pixels are transparent */
-    const uint8_t intensity = ((a[i] | b[i]) & GENESIS_VDP_PACKED_PRIORITY) != 0U ? (uint8_t)0U : (uint8_t)GENESIS_VDP_PIXEL_SHADOW;
-    const int over = (s & GENESIS_VDP_PACKED_INDEX) != 0U && ((s & GENESIS_VDP_PACKED_PRIORITY) != 0U || (plane & GENESIS_VDP_PACKED_PRIORITY) == 0U);
+    const uint8_t high = genesis_vdp_mask(((a[i] | b[i]) & GENESIS_VDP_PACKED_PRIORITY) != 0);
+    const uint8_t intensity = (uint8_t)(GENESIS_VDP_PIXEL_SHADOW & (uint8_t)~high);
+    const uint8_t over = genesis_vdp_over(s, plane);
+    const uint8_t brighter = (uint8_t)(over & genesis_vdp_mask(colour == GENESIS_VDP_STE_HIGHLIGHT_OPERATOR)); /* not drawn: the pixel beneath goes one step brighter */
+    const uint8_t darker = (uint8_t)(over & genesis_vdp_mask(colour == GENESIS_VDP_STE_SHADOW_OPERATOR));      /* not drawn: the pixel beneath is shadowed (never twice) */
+    const uint8_t drawn = (uint8_t)(over & (uint8_t)~(brighter | darker));
+    /* colour 14 of palette lines 0-2 is never shadowed; otherwise a sprite is shadowed only when it and both planes are low */
+    const uint8_t full = (uint8_t)(genesis_vdp_mask((s & GENESIS_VDP_PACKED_PRIORITY) != 0) | genesis_vdp_mask((s & GENESIS_VDP_PACKED_INDEX) == 14));
     uint8_t pixel = (uint8_t)(plane_colour | intensity);
-    uint8_t drawn = plane;
-    if (over) {
-      if (colour == GENESIS_VDP_STE_HIGHLIGHT_OPERATOR) { /* not drawn: the pixel beneath goes one step brighter */
-        pixel = (uint8_t)(plane_colour | (intensity != 0U ? 0U : GENESIS_VDP_PIXEL_HIGHLIGHT));
-      } else if (colour == GENESIS_VDP_STE_SHADOW_OPERATOR) { /* not drawn: the pixel beneath is shadowed (never twice) */
-        pixel = (uint8_t)(plane_colour | GENESIS_VDP_PIXEL_SHADOW);
-      } else {
-        /* colour 14 of palette lines 0-2 is never shadowed; otherwise a sprite is shadowed only when it and both planes are low */
-        pixel = (uint8_t)(colour | (((s & GENESIS_VDP_PACKED_PRIORITY) != 0U || (s & GENESIS_VDP_PACKED_INDEX) == 14U) ? 0U : intensity));
-        drawn = s;
-      }
-    }
+    pixel = genesis_vdp_pick(brighter, (uint8_t)(plane_colour | (GENESIS_VDP_PIXEL_HIGHLIGHT & high)), pixel);
+    pixel = genesis_vdp_pick(darker, (uint8_t)(plane_colour | GENESIS_VDP_PIXEL_SHADOW), pixel);
+    pixel = genesis_vdp_pick(drawn, (uint8_t)(colour | (intensity & (uint8_t)~full)), pixel);
     pixels[i] = pixel;
-    mixed[i] = drawn;
+    mixed[i] = genesis_vdp_pick(drawn, s, plane);
   }
+}
+static void genesis_vdp_mix_sprites_ste(const uint8_t *restrict a, const uint8_t *restrict b, const uint8_t *restrict sprites, unsigned count, uint8_t *restrict mixed, uint8_t *restrict pixels) {
+  GENESIS_VDP_BLOCKS(count, genesis_vdp_mix_sprites_ste_block(&a[i], &b[i], &sprites[i], n, &mixed[i], &pixels[i]));
 }
 
 /* ADR 0379: the same six-layer order, answered with the winner's place in it: the ranks are numbered in that order, so the winner is the highest one.
@@ -1644,13 +1694,15 @@ static void genesis_vdp_colours_set(GenesisVdpColours *colours, const uint8_t cr
 
 /* RGB24 of `count` pixel bytes; -1 if one of them has both intensity bits set (the pixels before it are written). */
 static int genesis_vdp_write_rgb(GenesisVdpColours *colours, const uint8_t *restrict pixels, unsigned count, uint8_t *restrict out) {
-  uint8_t bits = 0U;
-  for (unsigned i = 0U; i < count; ++i) bits |= pixels[i];
+  uint64_t bits = 0U;
+  unsigned done = 0U;
+  for (; done + 8U <= count; done += 8U) bits |= genesis_vdp_load8(&pixels[done]);
+  for (; done < count; ++done) bits |= pixels[done];
   if (!colours->normal) {
     genesis_vdp_colours_decode(colours, 0U, GENESIS_VDP_CRAM_ENTRY_COUNT, 1U);
     colours->normal = 1;
   }
-  if ((bits & GENESIS_VDP_PIXEL_INTENSITY_MASK) != 0U) {
+  if ((bits & GENESIS_VDP_BYTES8(GENESIS_VDP_PIXEL_INTENSITY_MASK)) != 0U) {
     if (!colours->intense) {
       genesis_vdp_colours_decode(colours, GENESIS_VDP_CRAM_ENTRY_COUNT, GENESIS_VDP_PIXEL_INTENSITY_MASK, 1U);
       colours->intense = 1;
@@ -1662,7 +1714,16 @@ static int genesis_vdp_write_rgb(GenesisVdpColours *colours, const uint8_t *rest
     return 0;
   }
   if (count == 0U) return 0;
-  for (unsigned i = 0U; i + 1U < count; ++i) memcpy(&out[i * 3U], colours->rgb[pixels[i]], 4U); /* the fourth byte is overwritten by the next pixel */
+  done = 0U;
+#if defined(GENESIS_VDP_WORD_ORDER)
+  for (; done + 2U < count; done += 2U) { /* two pixels in one store; its last two bytes are overwritten by the next one */
+    uint32_t first, second;
+    memcpy(&first, colours->rgb[pixels[done]], 4U);
+    memcpy(&second, colours->rgb[pixels[done + 1U]], 4U);
+    genesis_vdp_store8(&out[done * 3U], (uint64_t)(first & 0xFFFFFFU) | ((uint64_t)second << 24));
+  }
+#endif
+  for (; done + 1U < count; ++done) memcpy(&out[done * 3U], colours->rgb[pixels[done]], 4U); /* the fourth byte is overwritten by the next pixel */
   memcpy(&out[(count - 1U) * 3U], colours->rgb[pixels[count - 1U]], 3U);
   return 0;
 }
@@ -1706,14 +1767,20 @@ static int genesis_ext_sprite_state_ok(const GenesisRasterFrameState *raster, co
 }
 
 /* The sprite pixels of the row that win over the two planes (the same order genesis_vdp_compose_row applies). With shadow/highlight an operator pixel is never drawn, so it is not a visible sprite pixel (ADR 0347). */
-static uint32_t genesis_ext_count_sprite_pixels(const uint8_t *a, const uint8_t *b, const uint8_t *sprites, unsigned count, int ste) {
-  const unsigned operators = ste ? GENESIS_VDP_STE_HIGHLIGHT_OPERATOR : 0x100U;
-  uint32_t shown = 0U;
+static inline uint32_t genesis_ext_count_sprite_pixels_block(const uint8_t *a, const uint8_t *b, const uint8_t *sprites, unsigned count, int ste) {
+  const uint8_t operators = ste ? (uint8_t)GENESIS_VDP_STE_HIGHLIGHT_OPERATOR : (uint8_t)0xFFU;
+  uint8_t shown = 0U;   /* a block holds at most 16 */
   for (unsigned i = 0U; i < count; ++i) {
-    const unsigned s = sprites[i];
-    const unsigned covered = ((a[i] & GENESIS_VDP_PACKED_INDEX) != 0U && (a[i] & GENESIS_VDP_PACKED_PRIORITY) != 0U) || ((b[i] & GENESIS_VDP_PACKED_INDEX) != 0U && (b[i] & GENESIS_VDP_PACKED_PRIORITY) != 0U);
-    shown += s != 0U && ((s & GENESIS_VDP_PACKED_PRIORITY) != 0U || !covered) && (s & GENESIS_VDP_PACKED_CRAM) < operators;
+    const uint8_t s = sprites[i], pa = a[i], pb = b[i];
+    const uint8_t covered = (uint8_t)((genesis_vdp_mask((pa & GENESIS_VDP_PACKED_INDEX) != 0) & pa) | (genesis_vdp_mask((pb & GENESIS_VDP_PACKED_INDEX) != 0) & pb));
+    const uint8_t seen = (uint8_t)(genesis_vdp_mask(s != 0) & genesis_vdp_mask(((uint8_t)(s | (uint8_t)~covered) & GENESIS_VDP_PACKED_PRIORITY) != 0) & genesis_vdp_mask((uint8_t)(s & GENESIS_VDP_PACKED_CRAM) < operators));
+    shown = (uint8_t)(shown + (seen & 1U));
   }
+  return shown;
+}
+static uint32_t genesis_ext_count_sprite_pixels(const uint8_t *a, const uint8_t *b, const uint8_t *sprites, unsigned count, int ste) {
+  uint32_t shown = 0U;
+  GENESIS_VDP_BLOCKS(count, shown += genesis_ext_count_sprite_pixels_block(&a[i], &b[i], &sprites[i], n, ste));
   return shown;
 }
 
@@ -1722,6 +1789,74 @@ typedef struct GenesisExtAnswers {
   uint32_t exact, approximate, faults;
 } GenesisExtAnswers;
 
+static int64_t genesis_vdp_cell_of(int64_t v) { return v >= 0 ? v / (int64_t)GENESIS_VDP_TILE_WIDTH : -((-v + (int64_t)GENESIS_VDP_TILE_WIDTH - 1) / (int64_t)GENESIS_VDP_TILE_WIDTH); }
+/* `v` brought into the half turn around 0 of a circle of `span`. */
+static int64_t genesis_vdp_shortest(int64_t v, unsigned span) {
+  const int64_t m = (int64_t)genesis_vdp_wrap_coordinate(v, span);
+  return m > (int64_t)(span / 2U) ? m - (int64_t)span : m;
+}
+
+static void genesis_ext_record_begin(GenesisVdpBeside *b, unsigned width, unsigned left_cols) {
+  memset(b->count, 0, sizeof b->count);
+  b->plane_w = b->plane_h = 0U;
+  b->x0[0] = (int16_t)-(int)left_cols;
+  b->x0[1] = (int16_t)width;
+  b->first[0] = 0U;
+  b->first[1] = (uint8_t)(left_cols / GENESIS_VDP_TILE_WIDTH + 2U);
+}
+static void genesis_ext_record_cell(GenesisVdpBeside *b, const GenesisVdpRowPlane *plane, unsigned row, int x0, int64_t x, int32_t v, uint16_t word) {
+  const unsigned run = x0 == (int)b->x0[0] && x0 < 0 ? 0U : 1U;
+  const int64_t k = genesis_vdp_cell_of(x - plane->hscroll) - genesis_vdp_cell_of((int64_t)x0 - plane->hscroll);
+  if (row >= GENESIS_VIEW_SHIFT_ROWS || k < 0 || (uint64_t)k + b->first[run] >= (run == 0U ? b->first[1] : GENESIS_VDP_BESIDE_CELLS)) return;
+  b->plane_w = (uint16_t)plane->width_px;
+  b->plane_h = (uint16_t)plane->height_px;
+  b->hscroll[plane->index][row] = (int16_t)plane->hscroll;
+  b->word[plane->index][row][b->first[run] + (unsigned)k] = word;
+  b->vscroll[plane->index][row][b->first[run] + (unsigned)k] = (int16_t)v;
+  b->count[plane->index][row][run] = (uint8_t)(k + 1);
+}
+/* The recorded word of the plane cell that a shifted view shows at column `x` / `row` under vertical scroll `v`; 0 when the recorded picture did not show that cell beside itself. */
+static int genesis_ext_recorded_word(const GenesisVdpBeside *b, const GenesisVdpRowPlane *plane, unsigned row, int64_t x, int32_t v, uint16_t *word) {
+  const unsigned p = plane->index;
+  int64_t r = (int64_t)row;
+  if (b == NULL || b->plane_w != plane->width_px || b->plane_h != plane->height_px) return 0;
+  for (unsigned step = 0U; step < 4U && r >= 0 && r < (int64_t)GENESIS_VIEW_SHIFT_ROWS; ++step) {   /* the row the cell was on; its scroll is known once the row is */
+    const int64_t h = b->hscroll[p][r], at = x + genesis_vdp_shortest(h - plane->hscroll, b->plane_w);
+    const unsigned run = at < b->x0[1] ? 0U : 1U;
+    const int64_t k = genesis_vdp_cell_of(at - h) - genesis_vdp_cell_of(b->x0[run] - h);
+    int64_t next;
+    if (k < 0 || k >= (int64_t)b->count[p][r][run]) return 0;
+    next = (int64_t)row + genesis_vdp_shortest((int64_t)v - b->vscroll[p][r][b->first[run] + k], b->plane_h);
+    if (next == r) { *word = b->word[p][r][b->first[run] + k]; return 1; }
+    r = next;
+  }
+  return 0;
+}
+/* ADR 0436: the columns beside a picture between two frames. Every cell is shown as the frame had it that showed it: the finished frame (in the picture or beside it), else the one before. */
+static void genesis_ext_view_columns(const GenesisVdpRenderContext *ctx, const GenesisVdpRowPlane *plane, unsigned row, int x0, unsigned count, uint8_t *out) {
+  GenesisVdpRenderContext gone = *ctx;
+  if (g_view_shift->before != NULL) gone.vram = g_view_shift->before;
+  for (unsigned i = 0U; i < count;) {
+    const int64_t x = (int64_t)x0 + (int64_t)i;
+    const int group = genesis_vdp_plane_group(plane, x);
+    const int32_t v = genesis_vdp_plane_group_scroll(plane, group, 0);
+    const unsigned tile_x = genesis_vdp_wrap_coordinate(x - (int64_t)plane->hscroll, GENESIS_VDP_TILE_WIDTH);
+    const unsigned tile_y = genesis_vdp_plane_y(row, v, plane->height_px) % ctx->geometry.cell_height;
+    const GenesisVdpRenderContext *from = ctx;
+    unsigned run = GENESIS_VDP_TILE_WIDTH - tile_x;
+    uint16_t word = 0U;
+    if (run > count - i) run = count - i;
+    if (genesis_vdp_view_cell_on_screen(ctx, plane, x, row, group, tile_x, tile_y, 0, (int)ctx->geometry.width)) {
+      word = genesis_vdp_plane_nametable_word(ctx->vram, ctx, plane, x, v, row);
+    } else if (!genesis_ext_recorded_word(g_view_shift->beside, plane, row, x, v, &word)) {
+      from = &gone;
+      if (!genesis_ext_recorded_word(g_view_shift->beside_before, plane, row, x, v, &word)) word = genesis_vdp_plane_nametable_word(gone.vram, ctx, plane, x, v, row);
+    }
+    genesis_vdp_plane_cell_from_word(from, plane, x, v, row, word, run, &out[i]);
+    i += run;
+  }
+}
+
 /* One plane over `count` columns beside the picture from screen column `x0` on. Without a provider it is the plane itself. With one, every cell is asked for: the host's own adapter (`compat_private_words`)
  * answers from the cell alone, so one question serves the cell's columns and counts once for each; any other provider is asked per column, in column order. */
 static void genesis_ext_plane_columns(const GenesisVdpRenderContext *ctx, const GenesisFrameExtension *target, int scenery, const uint8_t *frame_start_vram, const GenesisVdpRowPlane *plane,
@@ -1729,6 +1864,11 @@ static void genesis_ext_plane_columns(const GenesisVdpRenderContext *ctx, const 
   if (count == 0U) return;
   if (!scenery) {
     genesis_vdp_plane_row(ctx, plane, row, x0, x0 + (int)count, 0, out);
+    return;
+  }
+  if (g_view_shift != NULL && g_view_shift->beside != NULL && row < GENESIS_VIEW_SHIFT_ROWS) {
+    genesis_ext_view_columns(ctx, plane, row, x0, count, out);
+    answers->exact += count;
     return;
   }
   for (unsigned i = 0U; i < count;) {
@@ -1755,6 +1895,7 @@ static void genesis_ext_plane_columns(const GenesisVdpRenderContext *ctx, const 
       if (answer != GENESIS_COMPAT_WORD_GENERIC) answers->faults += run;   /* ADR 0314: a plane left to the generic extension is not a failure */
       word = genesis_vdp_plane_nametable_word(ctx->vram, ctx, plane, x, v, row);
     }
+    if (target->beside != NULL && g_view_shift == NULL) genesis_ext_record_cell(target->beside, plane, row, x0, x, v, word);
     genesis_vdp_plane_cell_from_word(ctx, plane, x, v, row, word, run, &out[i]);
     i += run;
   }
@@ -1900,6 +2041,9 @@ int genesis_vdp_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], co
     right_cols = 2U * side - left_cols;
     placement_shift = (int)left_cols - (int)side;
   }
+  ctx.beside_left = (int)left_cols;
+  ctx.beside_right = (int)right_cols;
+  if (target->beside != NULL && g_view_shift == NULL) genesis_ext_record_begin(target->beside, width, left_cols);
   /* ADR 0318: a window-plane HUD band is the run of rows at the bottom of the picture on which the window plane owns BOTH picture edges. The window plane does not exist off-screen, so beside the band there is nothing
    * to show: the band's extension columns are the backdrop (no Plane A, no Plane B), never tiles of the level. Rows above the run, and a window that owns only one edge, keep the behaviour of ADR 0262. */
   while (hud_rows < height) {

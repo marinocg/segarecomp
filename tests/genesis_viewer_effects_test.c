@@ -73,6 +73,7 @@ static void run(const Scene *s) { fx_produce(&fx, s->vram, &s->raster, &s->nativ
 static void reset(uint32_t target, SvStereoMode stereo) {
   fx_free(&fx);
   memset(&fx, 0, sizeof fx);
+  fx_init(&fx);
   fx.guest_mhz = 59920U;
   fx.target_mhz = target;
   fx.stereo = stereo;
@@ -83,13 +84,13 @@ static void between_is_exact(const Place *p, const Place *c, const Place *m, int
   build(&a, p, line_mode); build(&b, c, line_mode); build(&half, m, line_mode);
   reset(119840U, SV_STEREO_OFF);
   run(&a);
-  CHECK(fx.ready && fx.plan.count == 2, "two pictures per frame at twice the console's rate");
-  CHECK(memcmp(fx.view[0].native, rgb_of(&a), sizeof g_rgb) == 0 && memcmp(fx.view[1].wide, a.wide, sizeof a.wide) == 0, "the first frame has nothing to move from: it is shown as it is");
+  CHECK(fx.ready && fx.made->plan.count == 2, "two pictures per frame at twice the console's rate");
+  CHECK(memcmp(fx.made->view[0].native, rgb_of(&a), sizeof g_rgb) == 0 && memcmp(fx.made->view[1].wide, a.wide, sizeof a.wide) == 0, "the first frame has nothing to move from: it is shown as it is");
   run(&b);
-  CHECK(fx.ready && fx.plan.phase[0] == HALF && fx.plan.phase[1] == 65536U, "the phases");
-  CHECK(memcmp(fx.view[0].native, rgb_of(&half), sizeof g_rgb) == 0, what);
-  CHECK(memcmp(fx.view[0].wide, half.wide, sizeof half.wide) == 0, what);
-  CHECK(memcmp(fx.view[1].native, rgb_of(&b), sizeof g_rgb) == 0 && memcmp(fx.view[1].wide, b.wide, sizeof b.wide) == 0, "the last picture is the finished frame");
+  CHECK(fx.ready && fx.made->plan.phase[0] == HALF && fx.made->plan.phase[1] == 65536U, "the phases");
+  CHECK(memcmp(fx.made->view[0].native, rgb_of(&half), sizeof g_rgb) == 0, what);
+  CHECK(memcmp(fx.made->view[0].wide, half.wide, sizeof half.wide) == 0, what);
+  CHECK(memcmp(fx.made->view[1].native, rgb_of(&b), sizeof g_rgb) == 0 && memcmp(fx.made->view[1].wide, b.wide, sizeof b.wide) == 0, "the last picture is the finished frame");
 }
 
 static void test_between(void) {
@@ -112,7 +113,7 @@ static void test_cut(void) {
   build(&a, &p, 0); build(&b, &c, 0);
   reset(119840U, SV_STEREO_OFF);
   run(&a); run(&b);
-  CHECK(fx.ready && fx.plan.count == 2 && memcmp(fx.view[0].native, rgb_of(&b), sizeof g_rgb) == 0 && memcmp(fx.view[0].wide, b.wide, sizeof b.wide) == 0, "a camera jump is a cut: the new frame at once, nothing half way");
+  CHECK(fx.ready && fx.made->plan.count == 2 && memcmp(fx.made->view[0].native, rgb_of(&b), sizeof g_rgb) == 0 && memcmp(fx.made->view[0].wide, b.wide, sizeof b.wide) == 0, "a camera jump is a cut: the new frame at once, nothing half way");
 }
 
 static void test_stereo(void) {
@@ -123,14 +124,14 @@ static void test_stereo(void) {
   memcpy(left_rgb, rgb_of(&a), sizeof left_rgb);
   reset(0U, SV_STEREO_RED_CYAN);
   run(&a);
-  CHECK(fx.ready && fx.plan.count == 1, "one stereo picture per frame");
+  CHECK(fx.ready && fx.made->plan.count == 1, "one stereo picture per frame");
   (void)rgb_of(&b);
   for (i = 0U; i < sizeof g_rgb; i += 3U) {
     const unsigned luma = (77U * left_rgb[i] + 150U * left_rgb[i + 1U] + 29U * left_rgb[i + 2U] + 128U) >> 8;
-    wrong += fx.view[0].native[i] != luma || fx.view[0].native[i + 1U] != g_rgb[i + 1U] || fx.view[0].native[i + 2U] != g_rgb[i + 2U];
+    wrong += fx.made->view[0].native[i] != luma || fx.made->view[0].native[i + 1U] != g_rgb[i + 1U] || fx.made->view[0].native[i + 2U] != g_rgb[i + 2U];
   }
   CHECK(wrong == 0U, "red carries the frame, green and blue the frame with Plane B 4 pixels farther and the sprites 1 pixel nearer");
-  for (wrong = 0U, i = 0U; i < sizeof a.wide; i += 3U) wrong += fx.view[0].wide[i + 1U] != b.wide[i + 1U] || fx.view[0].wide[i + 2U] != b.wide[i + 2U];
+  for (wrong = 0U, i = 0U; i < sizeof a.wide; i += 3U) wrong += fx.made->view[0].wide[i + 1U] != b.wide[i + 1U] || fx.made->view[0].wide[i + 2U] != b.wide[i + 2U];
   CHECK(wrong == 0U, "the widescreen columns are stereo too");
 }
 
@@ -175,27 +176,28 @@ static void test_provider(void) {
     suppressed = *genesis_vdp_sprite_suppressed_native();
     run(s[i]);
     fx_keep_layers(&fx, e, &s[i]->result);
-    CHECK(fx.ready && fx.have_suppressed, "the effects cover the provider's frame");
+    CHECK(fx.ready && fx.made->have_suppressed, "the effects cover the provider's frame");
     if (i == 1) {   /* smooth motion alone: the last picture is the finished frame, also in the version without the left-out sprite */
       static GenesisViewerEffects saved;
       static uint8_t want[sizeof g_rgb];
       saved = fx;
       memset(&fx, 0, sizeof fx);
+      fx_init(&fx);
       fx.guest_mhz = 59920U; fx.target_mhz = 119840U;
       CHECK(fx_rgb(&suppressed, want) == 0, "rgb");
       fx.motion[0] = saved.motion[saved.current ^ 1U];
       run(s[1]);
-      CHECK(fx.ready && fx.plan.phase[1] == 65536U && memcmp(fx.view[1].suppressed, want, sizeof want) == 0, "the finished picture without the left-out sprite is the finished frame's, not the in-between picture's");
-      CHECK(memcmp(fx.view[0].suppressed, want, sizeof want) != 0, "and the in-between one moved");
+      CHECK(fx.ready && fx.made->plan.phase[1] == 65536U && memcmp(fx.made->view[1].suppressed, want, sizeof want) == 0, "the finished picture without the left-out sprite is the finished frame's, not the in-between picture's");
+      CHECK(memcmp(fx.made->view[0].suppressed, want, sizeof want) != 0, "and the in-between one moved");
       fx_free(&fx);
       fx = saved;
     }
     CHECK(genesis_vdp_sprite_suppressed_native() != NULL && memcmp(suppressed.pixels, genesis_vdp_sprite_suppressed_native()->pixels, sizeof suppressed.pixels) == 0, "the presenter still finds the finished frame's own picture");
   }
   CHECK(mock.prepared == 2U && mock.drawn == 2U, "the provider is asked once per frame, whatever is rendered again");
-  CHECK(fx.use_between, "the panel became narrower");
+  CHECK(fx.made->use_between, "the panel became narrower");
   for (i = 0; i < 224; ++i) {
-    const uint8_t *now = layers + (size_t)i * 128U, *mid = fx.layers_between + (size_t)i * 128U;
+    const uint8_t *now = layers + (size_t)i * 128U, *mid = fx.made->layers_between + (size_t)i * 128U;
     if (now[7U * 4U + 3U] != 0xFFU || now[8U * 4U + 3U] != 0U || mid[11U * 4U + 3U] != 0xFFU || mid[12U * 4U + 3U] != 0U) { CHECK(0, "an in-between picture keeps the wider panel, the finished one its own"); break; }
   }
 }
@@ -224,9 +226,9 @@ static void test_window_band(void) {
     CHECK(genesis_vdp_produce_frame_raster_undigested(s[i]->vram, &s[i]->raster, &s[i]->native) == 0 && genesis_vdp_produce_extension(s[i]->vram, &s[i]->raster, &s[i]->native, e, &s[i]->result) == 0 && s[i]->result.shift == -10, "the band renders beside the middle");
     if (i < 2U) run(s[i]);
   }
-  CHECK(fx.ready && fx.plan.phase[0] == HALF && memcmp(fx.view[0].wide, half.wide, sizeof half.wide) == 0, "the band of an in-between picture is where the finished frames have it");
+  CHECK(fx.ready && fx.made->plan.phase[0] == HALF && memcmp(fx.made->view[0].wide, half.wide, sizeof half.wide) == 0, "the band of an in-between picture is where the finished frames have it");
   half.ext.vsprite_set = NULL;
-  CHECK(genesis_vdp_produce_extension(half.vram, &half.raster, &half.native, &half.ext, &half.result) == 0 && memcmp(fx.view[0].wide, half.wide, sizeof half.wide) != 0, "a provider without virtual sprites has it in the middle of the view");
+  CHECK(genesis_vdp_produce_extension(half.vram, &half.raster, &half.native, &half.ext, &half.result) == 0 && memcmp(fx.made->view[0].wide, half.wide, sizeof half.wide) != 0, "a provider without virtual sprites has it in the middle of the view");
 }
 
 /* ADR 0380: per-column vertical scroll in a wide view. Every 16-pixel column of the plane has a height of its own that moves from frame to frame; VSRAM holds those of the picture, the provider those beside it. The whole
@@ -295,8 +297,8 @@ static void test_columns(void) {
       CHECK(columned_wrong(s, &at, i * 2, s->wide, -(int)SIDE, all) == 0U, "every column of the wide view has its own height, the partly visible one too");
       run(s);
       if (i == 1) {
-        CHECK(columned_wrong(s, &mid, 1, fx.view[0].wide, -(int)SIDE, all) == 0U, "in between, every column is half way");
-        CHECK(memcmp(fx.view[1].wide, s->wide, sizeof s->wide) == 0, "the last picture is the finished frame");
+        CHECK(columned_wrong(s, &mid, 1, fx.made->view[0].wide, -(int)SIDE, all) == 0U, "in between, every column is half way");
+        CHECK(memcmp(fx.made->view[1].wide, s->wide, sizeof s->wide) == 0, "the last picture is the finished frame");
       }
     }
   }
@@ -380,20 +382,20 @@ static void test_ranks(void) {
   fx.volume = SV_VOLUME_STRONG;
   CHECK(fx_active(&fx), "the volume effect alone needs the views");
   run(&a);
-  CHECK(fx.ready && fx.plan.count == 1 && memcmp(fx.view[0].native, rgb_of(&a), sizeof g_rgb) == 0 && memcmp(fx.view[0].wide, a.wide, sizeof a.wide) == 0, "the colours are the finished frame's");
+  CHECK(fx.ready && fx.made->plan.count == 1 && memcmp(fx.made->view[0].native, rgb_of(&a), sizeof g_rgb) == 0 && memcmp(fx.made->view[0].wide, a.wide, sizeof a.wide) == 0, "the colours are the finished frame's");
   memcpy(colours, g_rgb, sizeof colours);
   memcpy(wide_colours, a.wide, sizeof wide_colours);
   for (k = 0U; k < 3U; ++k) {
     (void)rgb_of(&only[k]);
-    for (i = 0U; i < sizeof g_rgb / 3U; ++i) { const unsigned r = fx.view[0].rank_native[i]; if (r > 6U) ++wrong; else if (layer_of[r] == (int)k) wrong += memcmp(colours + i * 3U, g_rgb + i * 3U, 3U) != 0; }
-    for (i = 0U; i < sizeof a.wide / 3U; ++i) { const unsigned r = fx.view[0].rank_wide[i]; if (r > 6U) ++wrong_wide; else if (layer_of[r] == (int)k) wrong_wide += memcmp(wide_colours + i * 3U, only[k].wide + i * 3U, 3U) != 0; }
+    for (i = 0U; i < sizeof g_rgb / 3U; ++i) { const unsigned r = fx.made->view[0].rank_native[i]; if (r > 6U) ++wrong; else if (layer_of[r] == (int)k) wrong += memcmp(colours + i * 3U, g_rgb + i * 3U, 3U) != 0; }
+    for (i = 0U; i < sizeof a.wide / 3U; ++i) { const unsigned r = fx.made->view[0].rank_wide[i]; if (r > 6U) ++wrong_wide; else if (layer_of[r] == (int)k) wrong_wide += memcmp(wide_colours + i * 3U, only[k].wide + i * 3U, 3U) != 0; }
   }
   CHECK(wrong == 0U && wrong_wide == 0U, "every rank names the layer the colour came from");
-  for (wrong = 0U, i = 0U; i < sizeof classes; ++i) { const unsigned x = (unsigned)(i % (320U + 2U * SIDE)); if (x < SIDE || x >= SIDE + 320U) wrong += class_of[fx.view[0].rank_wide[i]] != classes[i]; }
+  for (wrong = 0U, i = 0U; i < sizeof classes; ++i) { const unsigned x = (unsigned)(i % (320U + 2U * SIDE)); if (x < SIDE || x >= SIDE + 320U) wrong += class_of[fx.made->view[0].rank_wide[i]] != classes[i]; }
   CHECK(wrong == 0U, "and its priority");
-  for (i = 0U; i < 320U * 224U; ++i) ++seen[fx.view[0].rank_native[i]];
+  for (i = 0U; i < 320U * 224U; ++i) ++seen[fx.made->view[0].rank_native[i]];
   CHECK(seen[0] > 0U && seen[1] > 0U && seen[2] > 0U && seen[3] > 0U && seen[4] > 0U && seen[5] > 0U && seen[6] > 0U, "the scene has every rank");
-  for (wrong = 0U, i = 0U; i < 8U; ++i) wrong += fx.view[0].rank_native[i] != 0U;
+  for (wrong = 0U, i = 0U; i < 8U; ++i) wrong += fx.made->view[0].rank_native[i] != 0U;
   CHECK(wrong == 0U, "the masked left column is the backdrop");
   /* between two frames the ranks are those of the frame that really stands there */
   build(&a, &p, 0); build(&b, &c, 0); build(&half, &m, 0);
@@ -401,9 +403,171 @@ static void test_ranks(void) {
   fx.volume = SV_VOLUME_SUBTLE;
   run(&a); run(&b);
   { static uint8_t between[sizeof classes], centre[320U * 224U];
-    memcpy(between, fx.view[0].rank_wide, sizeof between); memcpy(centre, fx.view[0].rank_native, sizeof centre);
+    memcpy(between, fx.made->view[0].rank_wide, sizeof between); memcpy(centre, fx.made->view[0].rank_native, sizeof centre);
     reset(0U, SV_STEREO_OFF); fx.volume = SV_VOLUME_SUBTLE; run(&half);
-    CHECK(memcmp(between, fx.view[0].rank_wide, sizeof between) == 0 && memcmp(centre, fx.view[0].rank_native, sizeof centre) == 0, "the ranks of an in-between picture"); }
+    CHECK(memcmp(between, fx.made->view[0].rank_wide, sizeof between) == 0 && memcmp(centre, fx.made->view[0].rank_native, sizeof centre) == 0, "the ranks of an in-between picture"); }
+}
+
+/* ADR 0436: the guest finishes a frame while pictures of the one before it are still to be shown, so making the next frame's pictures may not touch them. */
+static unsigned serviced, serviced_wrong;
+static uint8_t taken_native[sizeof g_rgb], taken_wide[sizeof a.wide], taken_layers[GENESIS_COMPAT_LAYER_BYTES], taken_overlay[GENESIS_COMPAT_OVERLAY_BYTES];
+static int taken_intact(void) {
+  return fx.shown->plan.count == 4 && fx.shown->plan.phase[1] == HALF && memcmp(fx.shown->view[1].native, taken_native, sizeof taken_native) == 0 && memcmp(fx.shown->view[1].wide, taken_wide, sizeof taken_wide) == 0 &&
+         memcmp(fx.shown->layers, taken_layers, sizeof taken_layers) == 0 && memcmp(fx.shown->overlay, taken_overlay, sizeof taken_overlay) == 0;
+}
+static void on_service(void *ctx) { (void)ctx; ++serviced; if (!taken_intact()) ++serviced_wrong; }
+static void test_pending_pictures(void) {
+  static uint8_t layers[GENESIS_COMPAT_LAYER_BYTES], overlay[GENESIS_COMPAT_OVERLAY_BYTES];
+  const Place p = {16, 24, 0, 0, {40, 96, 300}, {24, 40, 60}, 1U}, q = {24, 28, 0, 0, {48, 100, 308}, {24, 48, 60}, 1U}, r = {40, 32, 0, 0, {64, 108, 300}, {24, 64, 60}, 1U};
+  build(&a, &p, 0); build(&b, &q, 0); build(&half, &r, 0);
+  reset(4U * 59920U, SV_STEREO_OFF);
+  run(&a); fx_take(&fx, NULL, NULL);
+  run(&b);
+  CHECK(fx.ready && fx.made->plan.count == 4, "four pictures per frame at four times the console's rate");
+  memset(layers, 0x35, sizeof layers); memset(overlay, 0x5A, sizeof overlay);
+  memcpy(taken_layers, layers, sizeof layers); memcpy(taken_overlay, overlay, sizeof overlay);
+  memcpy(taken_native, fx.made->view[1].native, sizeof taken_native); memcpy(taken_wide, fx.made->view[1].wide, sizeof taken_wide);
+  fx_take(&fx, layers, overlay);
+  CHECK(!fx.ready && taken_intact(), "the taken pictures are the ones just made");
+  memset(layers, 0, sizeof layers); memset(overlay, 0, sizeof overlay);   /* the producer reuses its storage */
+  serviced = serviced_wrong = 0U;
+  fx.service = on_service;
+  run(&half);
+  CHECK(fx.ready && serviced >= 4U && serviced_wrong == 0U, "the pending pictures can be shown between two renders of the next frame");
+  CHECK(taken_intact() && memcmp(fx.made->view[1].native, taken_native, sizeof taken_native) != 0, "making the next frame's pictures leaves the pending ones alone");
+}
+
+/* A map wider than the plane: the VRAM holds only the cells the picture shows (the rest is `junk`, as when a game overwrites what has left the screen), the provider knows the others, and only for the very scroll the
+ * finished frame has. */
+typedef struct World { int h[2], v[2]; unsigned refused; } World;
+static uint16_t world_cell(unsigned plane, int cx, int cy) {
+  const unsigned n = ((unsigned)(cx + 512) * 2654435761U) ^ ((unsigned)(cy + 512) * 40503U) ^ (plane * 977U);
+  return (uint16_t)((n >> 7 & 3U) << 13 | (n >> 9 & 0x1800U) | (n >> 12) % 400U);
+}
+static int world_word(void *state, unsigned plane, unsigned row, int x, int hs, int vs, uint16_t *word) {
+  World *w = (World *)state;
+  if (((hs - w->h[plane]) & 1023) != 0 || ((vs - w->v[plane]) & 1023) != 0 || (x >= 0 && x < 320)) { ++w->refused; return 0; }
+  *word = world_cell(plane, (x - w->h[plane]) >> 3, ((int)row + w->v[plane]) >> 3);
+  return 1;
+}
+static int no_hud(void *state, GenesisCompatOverlay *out) { (void)state; (void)out; return 0; }
+static void world_scene(Scene *s, World *w, const GenesisNativeCompat *compat, GenesisVdpBeside *beside, unsigned junk) {
+  const Place at = {w->h[0], w->h[1], w->v[0], w->v[1], {400, 400, 400}, {0, 0, 0}, 48U};
+  unsigned plane, i;
+  int x, y;
+  build(s, &at, 0);
+  for (plane = 0U; plane < 2U; ++plane) {
+    const unsigned base = plane == 0U ? 0xC000U : 0xE000U;
+    for (i = 0U; i < 0x1000U; i += 2U) put(s->vram, base + i, junk);
+    for (y = w->v[plane] >> 3; y <= (w->v[plane] + 223) >> 3; ++y)
+      for (x = -w->h[plane] >> 3; x <= (319 - w->h[plane]) >> 3; ++x) put(s->vram, base + (((unsigned)y & 31U) * 64U + ((unsigned)x & 63U)) * 2U, world_cell(plane, x, y));
+  }
+  memcpy(s->raster.vram_start, s->vram, sizeof s->vram);
+  s->ext.compat = compat; s->ext.compat_state = w; s->ext.compat_components = compat->components; s->ext.compat_caps = GENESIS_CAP_FRAME_VDP | GENESIS_CAP_SCENERY_WORDS; s->ext.beside = beside;
+  w->refused = 0U;
+  CHECK(genesis_vdp_produce_frame_raster_undigested(s->vram, &s->raster, &s->native) == 0 && genesis_vdp_produce_extension(s->vram, &s->raster, &s->native, &s->ext, &s->result) == 0, "the scene renders");
+  CHECK(w->refused == 0U, "the provider knows every cell beside the finished picture");
+}
+static void test_scenery(void) {
+  static const World from[4] = {{{-100, -60}, {16, 8}, 0U}, {{-120, -66}, {16, 8}, 0U}, {{-100, -60}, {16, 8}, 0U}, {{-100, -60}, {30, 14}, 0U}};
+  static const World to[4] = {{{-120, -66}, {16, 8}, 0U}, {{-100, -60}, {16, 8}, 0U}, {{-100, -60}, {30, 14}, 0U}, {{-100, -60}, {16, 8}, 0U}};
+  static World now;
+  GenesisNativeCompat compat;
+  unsigned k, i;
+  memset(&compat, 0, sizeof compat);
+  compat.abi_version = GENESIS_NATIVE_COMPAT_ABI; compat.components = GENESIS_COMPAT_SCENERY; compat.prepare = columns_prepare; compat.scenery_word = world_word; compat.hud = no_hud;
+  memset(&g_given, 0, sizeof g_given);
+  for (k = 0U; k < 4U; ++k) {
+    for (i = 0U; i < 2U; ++i) { now.h[i] = (from[k].h[i] + to[k].h[i]) / 2; now.v[i] = (from[k].v[i] + to[k].v[i]) / 2; }
+    world_scene(&half, &now, &compat, NULL, 7U);
+    reset(119840U, SV_STEREO_OFF);
+    now = from[k];
+    world_scene(&a, &now, &compat, fx_beside(&fx), 300U);
+    run(&a);
+    now = to[k];
+    world_scene(&b, &now, &compat, fx_beside(&fx), 301U);
+    run(&b);
+    CHECK(fx.ready && now.refused == 0U, "an in-between picture asks the provider nothing it cannot answer");
+    CHECK(memcmp(fx.made->view[0].native, rgb_of(&half), sizeof g_rgb) == 0, "what has just left the screen is shown as the frame before had it");
+    CHECK(memcmp(fx.made->view[0].wide, half.wide, sizeof half.wide) == 0, "the columns beside the picture, its edges and the far edges are the map's");
+    CHECK(memcmp(fx.made->view[1].wide, b.wide, sizeof b.wide) == 0, "the last picture is the finished frame");
+  }
+}
+
+/* Three touching or separate sprites with any tiles, in otherwise equal scenes. */
+static void posed(Scene *s, const Place *p, unsigned t0, unsigned t1, unsigned t2) {
+  build(s, p, 0);
+  put(s->vram, 0xF804U, 0x8000U | t0); put(s->vram, 0xF80CU, 0x8000U | t1); put(s->vram, 0xF814U, 0x8000U | t2);
+  memcpy(s->raster.vram_start, s->vram, sizeof s->vram);
+  CHECK(genesis_vdp_produce_frame_raster_undigested(s->vram, &s->raster, &s->native) == 0 && genesis_vdp_produce_extension(s->vram, &s->raster, &s->native, &s->ext, &s->result) == 0, "the scene renders");
+}
+static void test_figures(void) {
+  {   /* a new pose that uses an old part in another place */
+    const Place p = {0, 0, 0, 0, {100, 116, 250}, {60, 60, 100}, 48U}, c = {0, 0, 0, 0, {100, 96, 250}, {60, 84, 100}, 48U};
+    posed(&a, &p, 40U, 48U, 56U); posed(&b, &c, 200U, 48U, 56U);
+    reset(119840U, SV_STEREO_OFF);
+    run(&a); run(&a); run(&b);
+    CHECK(fx.ready && memcmp(fx.made->view[0].native, rgb_of(&b), sizeof g_rgb) == 0, "a figure that only changes its pose stays where it is");
+  }
+  {   /* a figure drawn anew in the same tiles: where its parts are says how far it came, when all say the same */
+    const Place p = {0, 0, 0, 0, {100, 116, 250}, {60, 60, 100}, 48U}, c = {0, 0, 0, 0, {100, 116, 250}, {50, 50, 100}, 48U}, m = {0, 0, 0, 0, {100, 116, 250}, {55, 55, 100}, 48U};
+    const Place bent = {0, 0, 0, 0, {100, 90, 250}, {50, 64, 100}, 48U};
+    unsigned k;
+    for (k = 0U; k < 2U; ++k) {
+      build(&a, &p, 0); build(&b, k == 0U ? &c : &bent, 0); build(&half, k == 0U ? &m : &bent, 0);
+      b.vram[40U * 32U + 5U] ^= 0x11U; b.vram[48U * 32U + 5U] ^= 0x11U;
+      half.vram[40U * 32U + 5U] ^= 0x11U; half.vram[48U * 32U + 5U] ^= 0x11U;
+      memcpy(b.raster.vram_start, b.vram, sizeof b.vram); memcpy(half.raster.vram_start, half.vram, sizeof half.vram);
+      CHECK(genesis_vdp_produce_frame_raster_undigested(b.vram, &b.raster, &b.native) == 0 && genesis_vdp_produce_frame_raster_undigested(half.vram, &half.raster, &half.native) == 0, "the scenes render");
+      reset(119840U, SV_STEREO_OFF);
+      run(&a); run(&a); run(&b);
+      CHECK(fx.ready && memcmp(fx.made->view[0].native, rgb_of(&half), sizeof g_rgb) == 0, k == 0U ? "a runner going uphill is half way up" : "parts that went different ways say nothing about the figure");
+    }
+  }
+  {   /* a whole figure with new tiles keeps the speed it had */
+    const Place p = {0, 0, 0, 0, {100, 116, 250}, {60, 60, 100}, 48U}, q = {0, 0, 0, 0, {104, 120, 250}, {60, 60, 100}, 48U}, c = {0, 0, 0, 0, {108, 124, 250}, {60, 60, 100}, 48U}, m = {0, 0, 0, 0, {106, 122, 250}, {60, 60, 100}, 48U};
+    posed(&a, &p, 40U, 48U, 56U); posed(&b, &q, 40U, 48U, 56U);
+    reset(119840U, SV_STEREO_OFF);
+    run(&a); run(&b);
+    posed(&a, &c, 200U, 210U, 56U); posed(&half, &m, 200U, 210U, 56U);
+    run(&a);
+    CHECK(fx.ready && memcmp(fx.made->view[0].native, rgb_of(&half), sizeof g_rgb) == 0, "a figure whose every tile changed goes on as it went");
+  }
+  {   /* a game that moves things every second frame; the parts are all alike and exactly one step apart */
+    const Place p = {0, 0, 0, 0, {100, 120, 140}, {60, 60, 60}, 48U}, c = {0, 0, 0, 0, {120, 140, 160}, {60, 60, 60}, 48U}, d = {0, 0, 0, 0, {140, 160, 180}, {60, 60, 60}, 48U}, m = {0, 0, 0, 0, {130, 150, 170}, {60, 60, 60}, 48U};
+    posed(&a, &p, 48U, 200U, 210U); posed(&b, &c, 48U, 200U, 210U);
+    reset(119840U, SV_STEREO_OFF);
+    run(&a); run(&a); run(&b); run(&b);
+    CHECK(fx.ready && memcmp(fx.made->view[0].native, rgb_of(&b), sizeof g_rgb) == 0, "a repeated frame stands still");
+    posed(&a, &d, 48U, 200U, 210U); posed(&half, &m, 48U, 200U, 210U);
+    run(&a);
+    CHECK(fx.ready && memcmp(fx.made->view[0].native, rgb_of(&half), sizeof g_rgb) == 0, "the next step of a movement that was seen two frames ago is believed");
+  }
+  {   /* the camera starts at full speed: what stands in the scenery goes with it, and only that */
+    const Place p = {100, 60, 10, 4, {100, 200, 250}, {60, 60, 100}, 48U}, c = {112, 66, 18, 8, {112, 200, 262}, {52, 74, 100}, 48U}, m = {106, 63, 14, 6, {106, 200, 262}, {56, 74, 100}, 48U};
+    build(&a, &p, 0); build(&b, &c, 0); build(&half, &m, 0);
+    reset(119840U, SV_STEREO_OFF);
+    run(&a); run(&a); run(&b);
+    CHECK(fx.ready && memcmp(fx.made->view[0].native, rgb_of(&half), sizeof g_rgb) == 0, "what moves as a plane does is believed at once");
+  }
+  {   /* a ring that turns while the camera speeds up */
+    const Place o = {100, 60, 10, 4, {100, 200, 250}, {60, 60, 100}, 48U}, p = {96, 58, 10, 4, {96, 200, 250}, {60, 60, 100}, 48U}, c = {84, 52, 10, 4, {84, 200, 250}, {60, 60, 100}, 48U}, m = {90, 55, 10, 4, {90, 200, 250}, {60, 60, 100}, 48U};
+    build(&a, &o, 0); build(&b, &p, 0);
+    reset(119840U, SV_STEREO_OFF);
+    run(&a); run(&b);
+    posed(&a, &c, 200U, 48U, 56U); posed(&half, &m, 200U, 48U, 56U);
+    run(&a);
+    CHECK(fx.ready && memcmp(fx.made->view[0].native, rgb_of(&half), sizeof g_rgb) == 0, "what stood in the scenery stays there while its picture changes");
+  }
+  {   /* two equal parts that came towards each other stop: each is where the other was going */
+    const Place o = {0, 0, 0, 0, {94, 130, 250}, {60, 60, 100}, 48U}, p = {0, 0, 0, 0, {100, 122, 250}, {60, 60, 100}, 48U}, c = {0, 0, 0, 0, {106, 114, 250}, {60, 60, 100}, 48U};
+    reset(119840U, SV_STEREO_OFF);
+    posed(&a, &o, 48U, 48U, 56U);
+    run(&a);
+    posed(&a, &p, 48U, 48U, 56U); posed(&b, &c, 48U, 48U, 56U);
+    run(&a); run(&b); run(&b);
+    CHECK(fx.ready && memcmp(fx.made->view[0].native, rgb_of(&b), sizeof g_rgb) == 0, "parts that look alike do not change places while nothing moves");
+  }
 }
 
 int main(void) {
@@ -416,6 +580,9 @@ int main(void) {
   test_window_band();
   test_inert();
   test_virtual_sprites();
+  test_pending_pictures();
+  test_scenery();
+  test_figures();
   fx_free(&fx);
   if (failures == 0) puts("genesis_viewer_effects_test: ok");
   return failures != 0;

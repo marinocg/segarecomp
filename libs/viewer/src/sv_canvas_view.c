@@ -8,7 +8,11 @@
 #define FADE_NS 180000000.0f   /* one picture to the other */
 
 void sv_host_set_canvas(SvHost *h, const struct SvCanvasStore *store) { if (h != NULL) h->canvas_store = store; }
-void sv_host_set_canvas_phase(SvHost *h, float phase) { if (h != NULL) h->canvas_phase = phase; }
+void sv_host_mark_canvas(SvHost *h) { if (h != NULL) h->canvas_scene = h->canvas_store != NULL ? h->canvas_store->scene.serial : 0U; }
+void sv_host_set_canvas_phase(SvHost *h, float phase) {
+  if (h == NULL) return;
+  h->canvas_phase = h->canvas_store != NULL && h->canvas_scene != 0U && h->canvas_store->scene.serial != h->canvas_scene ? 0.0f : phase;
+}
 int sv_host_canvas_state(const SvHost *h) {
   if (h == NULL || h->canvas_store == NULL) return SV_CANVAS_NONE;
   return h->gpu == NULL ? SV_CANVAS_NO_GPU : h->canvas_broken ? SV_CANVAS_FAILED : SV_CANVAS_READY;

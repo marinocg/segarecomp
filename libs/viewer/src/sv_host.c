@@ -1539,19 +1539,33 @@ static const uint8_t *overlay_bg(const SvHost *h, SvSideTreatment t, const ExtVi
                                                    : h->side_buf + (size_t)v->vl * (size_t)hgt * 3u + ((size_t)ty * (size_t)v->vr + (size_t)(tx - v->left - w)) * 3u;
 }
 
+/* `n` of them side by side, from (tx, ty) on. Within a stretch that no edge of the picture crosses they lie next to each other in one buffer, or are all the backdrop (ADR 0436). */
+static void overlay_bg_row(const SvHost *h, SvSideTreatment t, const ExtView *v, int w, int hgt, int tx, int ty, int n, uint8_t *out) {
+  const int edge[4] = {v->left, v->left + w, h->ext_side, h->ext_side + w};
+  const int end = tx + n;
+  while (tx < end) {
+    const uint8_t *first, *last;
+    int stop = end, k;
+    for (k = 0; k < 4; ++k) if (edge[k] > tx && edge[k] < stop) stop = edge[k];
+    first = overlay_bg(h, t, v, w, hgt, tx, ty);
+    last = overlay_bg(h, t, v, w, hgt, stop - 1, ty);
+    if (stop - tx > 1 && last == first) memset(out, 0, (size_t)(stop - tx) * 3u);
+    else memcpy(out, first, (size_t)(stop - tx) * 3u);
+    out += (size_t)(stop - tx) * 3u;
+    tx = stop;
+  }
+}
+
 static int draw_overlay(SvHost *h, SvSideTreatment t, const ExtView *v, int w, int hgt) {
   int ox, oy, cw, ch, i, j;
   SDL_Rect o;
   if (!legacy_overlay_rect(h, v, hgt, &ox, &oy, &cw, &ch)) return 1;
-  for (j = 0; j < ch; ++j)
-    for (i = 0; i < cw; ++i) {
-      const int tx = ox + i, ty = oy + j;
-      const uint8_t *c = h->ovl_rgba + ((size_t)j * (size_t)h->ovl_w + (size_t)i) * 4u;
-      uint8_t *d = h->ovl_scratch + ((size_t)j * (size_t)cw + (size_t)i) * 3u;
-      const uint8_t *bg = overlay_bg(h, t, v, w, hgt, tx, ty);
-      if (c[3] == 0u) { d[0] = bg[0]; d[1] = bg[1]; d[2] = bg[2]; }
-      else { const unsigned a = c[3]; d[0] = (uint8_t)((bg[0] * (255u - a) + c[0] * a + 127u) / 255u); d[1] = (uint8_t)((bg[1] * (255u - a) + c[1] * a + 127u) / 255u); d[2] = (uint8_t)((bg[2] * (255u - a) + c[2] * a + 127u) / 255u); }
-    }
+  for (j = 0; j < ch; ++j) {
+    const uint8_t *c = h->ovl_rgba + (size_t)j * (size_t)h->ovl_w * 4u;
+    uint8_t *d = h->ovl_scratch + (size_t)j * (size_t)cw * 3u;
+    overlay_bg_row(h, t, v, w, hgt, ox, oy + j, cw, d);
+    for (i = 0; i < cw; ++i, c += 4, d += 3) sv_overlay_pixel(d, c);
+  }
   o.x = ox; o.y = oy; o.w = cw; o.h = ch;
   return tex_put(h, &o, h->ovl_scratch, cw * 3) ? 1 : 0;
 }
@@ -1590,22 +1604,15 @@ static int draw_layers(SvHost *h, SvSideTreatment t, const ExtView *v, int w, in
   bh = y1 - y0;
   px0 = x0;          /* the working rectangle's left edge in presentation coordinates */
   x0 += origin;      /* to texture coordinates */
-  for (j = 0; j < bh; ++j)
-    for (i = 0; i < bw; ++i) {
-      const uint8_t *bg = overlay_bg(h, t, v, w, hgt, x0 + i, y0 + j);
-      uint8_t *d = h->lay_scratch + ((size_t)j * (size_t)bw + (size_t)i) * 3u;
-      d[0] = bg[0]; d[1] = bg[1]; d[2] = bg[2];
-    }
+  for (j = 0; j < bh; ++j) overlay_bg_row(h, t, v, w, hgt, x0, y0 + j, bw, h->lay_scratch + (size_t)j * (size_t)bw * 3u);
   /* the fixed HUD is below the layers: apply it inside the working rectangle first, with the same placement and blend as draw_overlay */
   if (legacy_overlay_rect(h, v, hgt, &hx, &hy, &hw, &hh)) {
     for (j = 0; j < hh; ++j)
       for (i = 0; i < hw; ++i) {
         const int tx = hx + i, ty = hy + j;
         const uint8_t *c = h->ovl_rgba + ((size_t)j * (size_t)h->ovl_w + (size_t)i) * 4u;
-        uint8_t *d;
-        if (tx < x0 || tx >= x0 + bw || ty < y0 || ty >= y0 + bh || c[3] == 0u) continue;
-        d = h->lay_scratch + ((size_t)(ty - y0) * (size_t)bw + (size_t)(tx - x0)) * 3u;
-        { const unsigned a = c[3]; d[0] = (uint8_t)((d[0] * (255u - a) + c[0] * a + 127u) / 255u); d[1] = (uint8_t)((d[1] * (255u - a) + c[1] * a + 127u) / 255u); d[2] = (uint8_t)((d[2] * (255u - a) + c[2] * a + 127u) / 255u); }
+        if (tx < x0 || tx >= x0 + bw || ty < y0 || ty >= y0 + bh) continue;
+        sv_overlay_pixel(h->lay_scratch + ((size_t)(ty - y0) * (size_t)bw + (size_t)(tx - x0)) * 3u, c);
       }
   }
   {   /* compose the planned layers with their placements moved into working-buffer coordinates */

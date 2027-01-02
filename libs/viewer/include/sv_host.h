@@ -224,6 +224,9 @@ struct SvCanvasStore;
 enum { SV_CANVAS_NONE = 0, SV_CANVAS_NO_GPU, SV_CANVAS_FAILED, SV_CANVAS_READY };
 void sv_host_set_canvas(SvHost *host, const struct SvCanvasStore *store);
 void sv_host_set_canvas_phase(SvHost *host, float phase);
+/* The newest scene belongs to the pictures shown from now on. When the mod has made another one before the last of them is shown, sv_host_set_canvas_phase keeps them at the scene they were moving to: the store
+ * holds two scenes, and the same moment between the newer two would be a step back (ADR 0436). */
+void sv_host_mark_canvas(SvHost *host);
 int sv_host_canvas_state(const SvHost *host);
 /* The photo mode: the game stands still, the camera is the player's. A modal loop like the pause menu; 0 when there is no such picture. */
 int sv_host_open_photo(SvHost *host);

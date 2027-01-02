@@ -11,6 +11,7 @@
 #include "sv_host.h"
 #include "sv_layout.h"
 #include "../src/sv_internal.h"
+#include "sv_canvas_store.h"
 
 static int failures = 0;
 #define CHECK(cond, what) do { if (!(cond)) { ++failures; printf("FAIL: %s (line %d)\n", what, __LINE__); } } while (0)
@@ -348,8 +349,51 @@ static void through_host(void) {
       }
     }
   }
+  {   /* ADR 0436: the pictures still to be shown when the mod has made its next scene stay at the one they were moving to */
+    static SvCanvasStore store;
+    store.scene.serial = 7U;
+    sv_host_set_canvas(h, &store);
+    sv_host_mark_canvas(h);
+    sv_host_set_canvas_phase(h, 0.25f);
+    CHECK(h->canvas_phase == 0.25f, "the marked scene is the newest one: on the way to it");
+    store.scene.serial = 8U;
+    sv_host_set_canvas_phase(h, 0.5f);
+    CHECK(h->canvas_phase == 0.0f, "a newer scene: the older of the two, not a step back from it");
+    sv_host_mark_canvas(h);
+    sv_host_set_canvas_phase(h, 0.5f);
+    CHECK(h->canvas_phase == 0.5f, "and its own pictures move to it");
+    sv_host_set_canvas(h, NULL);
+  }
   sv_host_close(h);
   remove(g_settings);
+}
+
+/* A plan that reaches over every edge draws exactly what a pixel by pixel blend of its inside draws, for every kind of alpha. */
+static void compose_over_the_edges(void) {
+  static uint8_t image[16 * 16 * 4], got[40 * 30 * 3], want[40 * 30 * 3];
+  static const int at[6][2] = {{-9, -7}, {30, 22}, {-20, 3}, {5, 40}, {12, 9}, {-3, 25}};
+  int n, i, j, k;
+  for (i = 0; i < 16 * 16 * 4; ++i) image[i] = (uint8_t)(i * 37 + i / 64);
+  for (i = 0; i < 16 * 16; ++i) image[i * 4 + 3] = (uint8_t)(i % 4 == 0 ? 0 : i % 4 == 1 ? 255 : i);
+  for (n = 0; n < 6; ++n) {
+    SvOverlayLayer l;
+    SvOverlayPlan p;
+    memset(&l, 0, sizeof l); memset(&p, 0, sizeof p);
+    l.rgba = image; l.w = l.h = 16;
+    p.placed = 1;
+    p.place[0].x = at[n][0]; p.place[0].y = at[n][1]; p.place[0].w = p.place[0].h = 16;
+    p.place[0].cx0 = 1; p.place[0].cy0 = 2; p.place[0].cx1 = 15; p.place[0].cy1 = 16;
+    for (i = 0; i < 40 * 30 * 3; ++i) got[i] = want[i] = (uint8_t)(i * 11);
+    for (j = 2; j < 16; ++j)
+      for (i = 1; i < 15; ++i) {
+        const int x = at[n][0] + i, y = at[n][1] + j;
+        const unsigned a = image[(j * 16 + i) * 4 + 3];
+        if (x < 0 || y < 0 || x >= 40 || y >= 30) continue;
+        for (k = 0; k < 3; ++k) want[(y * 40 + x) * 3 + k] = (uint8_t)((want[(y * 40 + x) * 3 + k] * (255u - a) + image[(j * 16 + i) * 4 + k] * a + 127u) / 255u);
+      }
+    sv_overlay_compose(got, 40, 30, 120, &l, &p);
+    CHECK(memcmp(got, want, sizeof got) == 0, "a layer over the edge of the picture");
+  }
 }
 
 int main(void) {
@@ -360,6 +404,7 @@ int main(void) {
   plan_anchors();
   plan_rejections();
   plan_order_and_blend();
+  compose_over_the_edges();
   through_host();
   printf(failures == 0 ? "sv_overlay_layers_test: all checks passed\n" : "sv_overlay_layers_test: %d FAILED\n", failures);
   return failures == 0 ? 0 : 1;

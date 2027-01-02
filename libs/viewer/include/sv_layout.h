@@ -348,6 +348,15 @@ void sv_overlay_plan2(const SvOverlayLayer *layers, int count, int pic_w, int pi
 /* Blends the planned layers, in plan order, over the RGB24 presentation surface `rgb` (width x height, row pitch `pitch` bytes) whose width is pic_w + 2 * visible_side. Source-over with
  * the same rounding as the fixed overlay; fully transparent pixels leave the surface unchanged. */
 void sv_overlay_compose(uint8_t *rgb, int width, int height, int pitch, const SvOverlayLayer *layers, const SvOverlayPlan *plan);
+/* One of its pixels: the RGBA colour `c` over the RGB colour `d`. */
+static inline void sv_overlay_pixel(uint8_t *d, const uint8_t *c) {
+  const unsigned a = c[3];
+  if (a == 0u) return;
+  if (a == 255u) { d[0] = c[0]; d[1] = c[1]; d[2] = c[2]; return; }   /* what the blend gives, without the divisions */
+  d[0] = (uint8_t)((d[0] * (255u - a) + c[0] * a + 127u) / 255u);
+  d[1] = (uint8_t)((d[1] * (255u - a) + c[1] * a + 127u) / 255u);
+  d[2] = (uint8_t)((d[2] * (255u - a) + c[2] * a + 127u) / 255u);
+}
 
 /* Barrel distortion of a normalized coordinate pair in [-1, 1] (curvature 0..100). Maps the undistorted position of a mesh vertex to its
  * position on the curved tube; 0 is the identity. `vignette` receives a 0..1 brightness factor for the corner falloff. */

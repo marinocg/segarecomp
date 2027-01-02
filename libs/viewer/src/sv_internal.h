@@ -90,6 +90,7 @@ struct SvHost {
   struct SvCanvas *canvas;     /* the renderer, made with the first picture */
   struct SDL_GPUTexture *canvas_gpu_tex;
   SDL_Texture *canvas_tex;     /* its last picture */
+  uint64_t canvas_scene;                      /* the scene sv_host_mark_canvas saw; 0 = not marked */
   float canvas_mix, canvas_phase;             /* 0 = the game's own picture .. 1 = the mod's; the moment between two scenes */
   Uint64 canvas_drawn_ns;
   uint64_t picture_serial;     /* counts the presented pictures' contents */
