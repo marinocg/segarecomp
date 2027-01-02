@@ -514,8 +514,15 @@ bool moves(const Instruction &i, unsigned reg) {
                         i.effect == Effect::add_constant || i.effect == Effect::bit_and ||
                         i.effect == Effect::extu_w);
 }
-// Reads `reg`, and writes no general register but the place or the count it computes from it.
+// Loads `reg` with the edge itself, as the game keeps it in memory: what was loaded moves.
+bool loads_edge(const Instruction &i, unsigned reg) {
+  return i.n == reg && (i.effect == Effect::load || i.effect == Effect::literal) && i.width > 1;
+}
+// Reads `reg`, and writes no general register but the place or the count it computes from it; or
+// loads it.
 bool uses_edge(const Instruction &i, unsigned reg) {
+  if (loads_edge(i, reg))
+    return true;
   switch (i.effect) {
   case Effect::cmp_hs:
   case Effect::cmp_hi:
@@ -692,8 +699,12 @@ class BlockWriter {
     } else if (i.effect == E::byte_test)
       o << "sr=(sr&~1u)|((v&" << i.immediate << "u)==0u);";
     else {
-      if (!write)
-        o << n << "=v;";
+      if (!write) {
+        o << n << "=v";
+        if (const auto *w = wide(at))
+          o << "+" << side_of(*w);
+        o << ";";
+      }
       const auto &base = write ? n : m;
       if (i.mode == AddressMode::predecrement)
         o << base << "-=" << width << "u;";
@@ -948,9 +959,8 @@ Emission emit(std::ostream &out, const ExecutableImageSet &images,
               w.reg) ||
           std::any_of(image.variants.begin(), image.variants.end(),
                       [&](const auto &v) { return v.first == w.offset; }))
-        return {
-            "a screen edge at an instruction that neither compares, multiplies, adds, masks nor "
-            "extends its register"};
+        return {"a screen edge at an instruction that neither compares, multiplies, adds, masks, "
+                "extends nor loads its register"};
       wide = true;
     }
   // Numeric constants must not depend on the caller's formatting flags.
@@ -1044,20 +1054,23 @@ Emission emit(std::ostream &out, const ExecutableImageSet &images,
     if (!image.wide.empty()) {
       out << "static sh2_stop sh2_d" << image.id
           << "_e(sh2_state *s,uint32_t o){unsigned n,keep=1;uint32_t more;switch(o){\n";
-      for (const auto &w : image.wide)
+      for (const auto &w : image.wide) {
+        const auto i =
+            decode(static_cast<uint16_t>(image.bytes[w.offset] << 8 | image.bytes[w.offset + 1]),
+                   w.offset, w.offset);
         out << "case " << w.offset << "u:n=" << static_cast<unsigned>(w.reg)
             << ";more=" << side_of(w)
-            << (moves(decode(static_cast<uint16_t>(image.bytes[w.offset] << 8 |
-                                                   image.bytes[w.offset + 1]),
-                             w.offset, w.offset),
-                      w.reg)
-                    ? ";keep=0"
-                    : "")
+            << (loads_edge(i, w.reg) ? ";keep=2"
+                : moves(i, w.reg)    ? ";keep=0"
+                                     : "")
             << ";break;\n";
+      }
       out << "default:return sh2_words[sh2_d" << image.id
-          << "_w[o/2u]](s);}\nconst uint32_t kept=s->r[n];s->r[n]+=more;const sh2_stop "
+          << "_w[o/2u]](s);}\nconst uint32_t kept=s->r[n];if(keep<2)s->r[n]+=more;const sh2_stop "
              "r=sh2_words[sh2_d"
-          << image.id << "_w[o/2u]](s);if(keep||r!=SH2_OK)s->r[n]=kept;return r;}\n";
+          << image.id
+          << "_w[o/2u]](s);if(keep==1||(!keep&&r!=SH2_OK))s->r[n]=kept;else "
+             "if(keep==2&&r==SH2_OK)s->r[n]+=more;return r;}\n";
     }
     // A rewritten word: the body of its placed value has refused without any effect.
     if (!image.variants.empty()) {

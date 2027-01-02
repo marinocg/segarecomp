@@ -290,7 +290,7 @@ Map read(const Value &doc) {
     }
   }
   if (const Value *machine = doc.find("machine")) {
-    closed(*machine, {"region", "va2_low_mirror", "defer_slot_irq", "analog_pad", "ram_cartridge", "side"}, "\"machine\"");
+    closed(*machine, {"region", "va2_low_mirror", "defer_slot_irq", "analog_pad", "ram_cartridge", "side", "room"}, "\"machine\"");
     map.machine.region = hex(*machine, "region", "the machine region");
     if (!map.machine.region || map.machine.region > 15) fail("the machine region is not 0x1 to 0xf");
     if (machine->find("va2_low_mirror") != nullptr) map.machine.va2_low_mirror = member(*machine, "va2_low_mirror", Kind::boolean).flag;
@@ -300,6 +300,18 @@ Map read(const Value &doc) {
     if (machine->find("side") != nullptr) {
       map.machine.side = hex(*machine, "side", "the machine's side");
       if (!map.machine.side || map.machine.side > 512) fail("the machine's side is not 0x1 to 0x200 dots");
+    }
+    if (machine->find("room") != nullptr) {
+      const Value &item = member(*machine, "room", Kind::object);
+      closed(item, {"layer", "position", "left", "right"}, "the room");
+      const std::string &layer = text(item, "layer");
+      if (layer.size() != 1 || layer[0] < '0' || layer[0] > '3') fail("the room's layer is not 0 to 3");
+      const auto place = [&](const char *name) {
+        const std::uint32_t at = hex(item, name, "the room");
+        if ((at & 1U) || ((at & ~0xfffffU) != 0x00200000U && (at & ~0xfffffU) != 0x06000000U)) fail("the room's places are not even addresses in work RAM");
+        return at;
+      };
+      map.machine.room = Room{static_cast<std::uint32_t>(layer[0] - '0'), place("position"), place("left"), place("right")};
     }
   }
   if (const Value *dsp = doc.find("dsp")) {

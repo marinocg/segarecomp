@@ -59,11 +59,14 @@ public:
     changed.wait(hold, [this] { return !busy; });
     return *picture;
   }
-  void next(sat_video &video, const Recorder *recorder = nullptr) {
+  // `room` is that of sat_scene, as the title has it now.
+  void next(sat_video &video, const Recorder *recorder = nullptr, const int *room = nullptr) {
     last();
     drawing = recorder && recorder->wanted ? recorder->shown(video) : nullptr;
     picture->scene = drawing ? scene.get() : nullptr;
     sat_video_take(&video, picture.get());
+    for (int k = 0; k < 4; ++k)
+      scene->room[k] = room ? room[k] : 0;
     const std::lock_guard hold(lock);
     busy = true;
     changed.notify_all();

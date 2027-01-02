@@ -739,9 +739,10 @@ def wide_edges(aot, out, cc, cxx, root, board, flags, objects, firmware, documen
     h = lambda b: sha256(bytes(b)).hexdigest()
     # R4 is the edge, R5 and R7 places: @R6 = (R4 > R5) | (R4 > R7) << 1 | (R4 == 176) << 2.
     # Then @(4,R6) = (32 + 3) + R7 where the constant is added, @(8,R6) = R4 + R5 (ADR 0404)
-    # and @(12,R6) = R4 - R5, an edge kept from a centre (ADR 0433).
+    # and @(12,R6) = R4 - R5, an edge kept from a centre (ADR 0433). @(16,R6) = @(4,R6), an edge
+    # that is loaded (ADR 0434).
     program = bytes.fromhex("3457" "0129" "3477" "0229" "322c" "212b" "6043" "88b0" "0229" "4208" "212b" "2612"
-                            "e320" "7303" "337c" "1631" "6343" "335c" "1632" "6343" "3358" "1633" "000b" "0009")
+                            "e320" "7303" "337c" "1631" "6343" "335c" "1632" "6343" "3358" "1633" "5461" "1644" "000b" "0009")
     media = bytearray(track)
     media[0x400:0x480] = program + bytes(range(0x80 - len(program)))
     doc = copy.deepcopy(document)
@@ -760,21 +761,22 @@ def wide_edges(aot, out, cc, cxx, root, board, flags, objects, firmware, documen
     work.mkdir(exist_ok=True)
     exe = out / "wide.exe"
 
-    def make(code, expected=(0, 131, 176, 0xfffffff0)):
+    def make(code, expected=(0, 131, 176, 0xfffffff0, 131)):
         doc["code"] = [code]
         doc["derived"] = [{"id": "edge", "stage": 0, "entry": "0x6003800", "registers": registers, "sr": "0xf0", "gbr": "0x0",
                            "inputs": [{"address": "0x6003800", "source": "ip", "offset": "0x4c0", "length": "0x4"},
                                       {"address": "0x6003000", "source": "ip", "offset": "0x400", "length": "0x80"}],
-                           "output": {"address": "0x6008000", "length": "0x10"}, "budget": "0x100", "sha256": h(words(expected))}]
+                           "output": {"address": "0x6008000", "length": "0x14"}, "budget": "0x100", "sha256": h(words(expected))}]
         path.write_text(json.dumps(doc))
         return subprocess.run([aot, "--map", path, firmware, disc], capture_output=True, timeout=15)
 
     words = lambda v: b"".join(w.to_bytes(4, "big") for w in v)
     plain = {"source": "ip", "roots": ["0x400"]}
     edge = {**plain, "wide": [{"offset": "0x400", "register": "r4", "scale": "+1"}, {"offset": "0x41a", "register": "r3", "scale": "-2", "per": "8"},
-                              {"offset": "0x422", "register": "r5", "scale": "+1"}, {"offset": "0x428", "register": "r3", "scale": "+1"}]}
+                              {"offset": "0x422", "register": "r5", "scale": "+1"}, {"offset": "0x428", "register": "r3", "scale": "+1"},
+                              {"offset": "0x42c", "register": "r4", "scale": "+1"}]}
     # 80 + 17 > 96 there, and still 80 at the second comparison. The sum keeps two for each of three started steps of eight; R5 is itself again after its own.
-    for side, expected in ((0, (0, 131, 176, 0xfffffff0)), (16, (0, 127, 192, 0)), (17, (1, 125, 193, 1))):
+    for side, expected in ((0, (0, 131, 176, 0xfffffff0, 131)), (16, (0, 127, 192, 0, 143)), (17, (1, 125, 193, 1, 142))):
         made = make(edge, expected)
         if made.returncode or made.stdout.count(b"extern int32_t sh2_side;") != 1:
             raise AssertionError(f"a screen edge was refused: {made.stderr}")
@@ -798,12 +800,23 @@ def wide_edges(aot, out, cc, cxx, root, board, flags, objects, firmware, documen
             raise AssertionError(f"{why} was admitted as a screen edge")
     if make({**plain, "wide": [{"offset": "0x418", "register": "r3", "scale": "+1"}]}).returncode != 2:
         raise AssertionError("a move was admitted as a screen edge")
+    if make({**plain, "wide": [{"offset": "0x42c", "register": "r6", "scale": "+1"}]}).returncode != 2:
+        raise AssertionError("the address of a load was admitted as a screen edge")
     for side, code in (("0x40", 0), ("0x0", 2), ("0x201", 2), ("64", 2)):
         doc["machine"] = {"region": "0x4", "side": side}
         made = make(edge)
         del doc["machine"]
         if made.returncode != code or (not code and b"sat_profile[]={4u,0u,0u,0u,64u,0u}" not in made.stdout):
             raise AssertionError(f"a limit of {side} dots beside the picture")
+    if b"sat_room[]={0u,0u,0u,0u}" not in make(edge).stdout:
+        raise AssertionError("a map without a room has one")
+    room = {"layer": "1", "position": "0x6000010", "left": "0x200002", "right": "0x60ffffe"}
+    for change, code in (({}, 0), ({"layer": "4"}, 2), ({"layer": 1}, 2), ({"left": "0x200001"}, 2), ({"right": "0x6100000"}, 2), ({"position": "0x10"}, 2), ({"top": "0x200000"}, 2)):
+        doc["machine"] = {"region": "0x4", "room": {**room, **change}}
+        made = make(edge)
+        del doc["machine"]
+        if made.returncode != code or (not code and b"sat_room[]={2u,100663312u,2097154u,101711870u}" not in made.stdout):
+            raise AssertionError(f"a room with {change}")
     if make({**plain, "wide": [good, good]}).returncode != 2 or make({**plain, "wide": []}).returncode != 2:
         raise AssertionError("a repeated screen edge, or none, was admitted")
 

@@ -257,7 +257,7 @@ int main(int argc, char **argv) {
       code.offsets.push_back(2 * k);
     }
     // Every other comparison reads its register further out (ADR 0401), and so do additions
-    // (ADR 0404), some of them in whole steps.
+    // (ADR 0404) and loads (ADR 0434), some of them in whole steps.
     for (uint32_t at = 0; at < code.bytes.size(); at += 4) {
       using segarecomp::sh2::Effect;
       const auto i =
@@ -270,7 +270,8 @@ int main(int argc, char **argv) {
                          i.effect == Effect::bit_and) &&
                         i.n != i.m);
       if (two || i.effect == Effect::cmp_pl || i.effect == Effect::cmp_pz ||
-          i.effect == Effect::add_constant || i.effect == Effect::extu_w)
+          i.effect == Effect::add_constant || i.effect == Effect::extu_w ||
+          ((i.effect == Effect::load || i.effect == Effect::literal) && i.width > 1))
         code.wide.push_back(
             {at, static_cast<uint8_t>((two && at % 8) || i.effect == Effect::extu_w ? i.m : i.n),
              at % 16 ? 1 : -65536, at % 24 ? 1u : 32u});

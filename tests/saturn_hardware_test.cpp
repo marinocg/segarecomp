@@ -2,6 +2,7 @@
 // and, where a graphics processor is found, that its picture at the console's size is the software
 // renderer's.
 #include "hardware.hpp"
+#include <array>
 #include <cstdio>
 
 static int failures;
@@ -35,15 +36,24 @@ static void command(unsigned index, unsigned control, unsigned mode, unsigned co
 }
 
 // Clears both buffers, draws the list and shows it: the way a title draws one picture.
-static std::shared_ptr<Drawing> drawn(Recorder &recorder) {
+// `over`: the title leaves the clearing to its list; all lines hold that colour before, but for
+// some dots of the first and the lines from `ground` on.
+static std::shared_ptr<Drawing> drawn(Recorder &recorder, int over = -1, int stains = 0,
+                                      size_t ground = 224) {
   uint32_t one = 1;
   video.width = 320, video.height = video.output_height = 224;
   video.clear_from = 0, video.clear_to = 40 << 9 | 223, video.clear_fill = 0;
   std::memset(video.fb, 0, sizeof video.fb);
+  for (size_t i = 0; over > 0 && i < sizeof video.fb[0]; i += 2)
+    put(video.fb[0] + i, static_cast<unsigned>(over));
+  for (int i = 0; i < stains; ++i)
+    put(video.fb[0] + 2 * 77 * i, 1);
+  for (size_t i = ground * 1024; i < 224 * 1024; ++i)
+    video.fb[0][i] = static_cast<uint8_t>(i * 7);
   video.front = 0;
   recorder.wanted = true;
   recorder.attach(video);
-  video.buffers(video.buffers_context, &video, SAT_BUFFER_CLEAR);
+  video.buffers(video.buffers_context, &video, over < 0 ? SAT_BUFFER_CLEAR : SAT_BUFFER_LOST);
   video.front = 1;
   sat_video_bus(&video, 0, SAT_PTMR, 2, 1, &one);
   video.edge = UINT64_MAX / 2;
@@ -95,6 +105,17 @@ static void something() {
   command(6, 0x8000, 0, 0, {});
 }
 
+// A list that begins with a rectangle over what was there, as some titles clear a buffer: it leaves
+// the first 12 lines out. Two sprites follow, one cut at the edge of the picture.
+static void repainted(int left = 0) {
+  something();
+  command(1, 10, 0, 0, {});
+  command(2, 4, 0xe8, 0, {left, 12, 319, 12, 319, 239, left, 239});
+  command(3, 4, 0xc0, 0x83ff, {100, 50, 180, 50, 180, 100, 100, 100});
+  command(4, 4, 0xc0, 0xfc00, {300, 60, 350, 60, 350, 90, 300, 90});
+  command(5, 0x8000, 0, 0, {});
+}
+
 int main() {
   // The list as the hardware renderer gets it.
   Recorder recorder;
@@ -114,6 +135,43 @@ int main() {
   sat_video_bus(&video, 0, SAT_FB, 2, 1, &dot);
   CHECK(!drawing->whole, "a buffer the program wrote to is not drawn again");
   video.front = 0;
+  {
+    repainted();
+    const auto over = drawn(recorder, 0x8000);
+    CHECK(over && over->whole && over->fill == 0x8000 && over->sprites.size() == 3 &&
+              over->sprites[0].x[0] < -300 && over->sprites[0].x[1] > 620,
+          "a list that paints all over is as good as a clear");
+    something();
+    CHECK(!drawn(recorder, 0x8000)->whole, "one that does not is not");
+    // One that paints only the sky over, within a window, and a ground from column `from` on.
+    const auto sky = [&](int from, unsigned mode) {
+      something();
+      command(1, 8, 0, 0, {0, 0, 0, 0, 319, 223, 0, 0});
+      command(2, 10, 0, 0, {});
+      command(3, 4, 0x4e8, 0, {0, 12, 320, 12, 320, 110, 0, 110});
+      command(4, 4, mode, 0x83ff, {from, 111, 400, 111, 400, 250, from, 250});
+      command(5, 0x8000, 0, 0, {});
+    };
+    sky(0, 0x4c0);
+    CHECK(drawn(recorder, 0, 0, 111)->whole, "ground that the list draws over");
+    sky(40, 0x4c0);
+    CHECK(drawn(recorder, 0, 0, 111)->whole, "ground with a hole");
+    sky(240, 0x4c0);
+    CHECK(!drawn(recorder, 0, 0, 111)->whole, "ground that is mostly kept");
+    CHECK(drawn(recorder, 0)->whole, "or is empty");
+    sky(0, 0xc3);
+    CHECK(!drawn(recorder, 0, 0, 111)->whole, "ground that shines through");
+    repainted(1);
+    CHECK(!drawn(recorder, 0x8000)->whole, "nor one that leaves a column out");
+    repainted();
+    const auto bar = drawn(recorder, 0);
+    CHECK(bar->whole && !bar->fill, "the bar may have any colour");
+    repainted();
+    CHECK(drawn(recorder, 0x8000, 2)->whole, "with a stray dot");
+    CHECK(!drawn(recorder, 0x8000, 3)->whole, "but not with more");
+    something();
+    drawing = drawn(recorder);
+  }
 
   // The scene.
   drawing = drawn(recorder);
@@ -275,6 +333,21 @@ int main() {
     CHECK(hardware.draw(1, 800, 448, look) && hardware.pixels().size() == 1433600, "all options");
     CHECK(hardware.draw(1, 1000, 700, {}) != nullptr && hardware.pixels().size() == 2800000,
           "any size");
+    repainted();
+    drawing = drawn(recorder, 0x8000);
+    scene = described();
+    hardware.next(scene, drawing, false);
+    look = {};
+    look.side = 40;
+    CHECK(hardware.draw(1, 400, 224, look) && !differ(40), "a list that clears by itself");
+    const auto cleared = hardware.pixels();
+    const auto at = [&](int x, int y) { return &cleared[static_cast<size_t>(y * 400 + x) * 4]; };
+    CHECK(!at(5, 5)[0] && !at(5, 5)[1] && !at(5, 5)[2], "its bar goes on beside the picture");
+    unsigned shown = 0;
+    for (int y = 12; y < 224; ++y)
+      shown += at(5, y)[0] || at(5, y)[1] || at(5, y)[2];
+    CHECK(shown > 100, "and so does what it uncovers");
+    CHECK(at(380, 70)[2] > 200 && at(380, 70)[0] < 50, "with the sprites in front");
   }
   if (device && !std::strstr(name, "llvmpipe")) {
     // A white mesh over red, both sprites, with nothing else on: alternate dots, or a blend.
@@ -376,6 +449,46 @@ int main() {
     CHECK(at(70) == '.' && at(15) == 'r', "one keeps to the left edge");
     CHECK(at(110) == '.' && at(165) == 'r', "one to the right edge");
     CHECK(at(142) == 'b' && at(157) == 'g', "an image, mirrored as the texture was");
+
+    // A room that ends 20 dots left of the picture and 8 right of it (ADR 0434): its layers and
+    // sprites end there, what is pinned to the window does not. The layer has scrolled by three
+    // dots since the title noted its position, and once around.
+    something();
+    command(1, 10, 0, 0, {});
+    command(2, 4, 0xc0, 0x801f, {-40, 50, -11, 50, -11, 69, -40, 69}); // beside the picture
+    command(3, 4, 0xc0, 0x801f, {10, 80, 39, 80, 39, 99, 10, 99});     // and there once pinned
+    command(4, 0x8000, 0, 0, {});
+    drawing = drawn(recorder);
+    scene = described();
+    edited = std::make_shared<Drawing>(*drawing);
+    edited->sprites[1].flags |= SAT_SPRITE_PIN_LEFT;
+    const int sx = static_cast<int>(scene->line[112].layer[0].sx >> 16);
+    const auto room = [&](int layer, int position, int left, int right) {
+      something(), drawn(recorder), scene = described();
+      const int of[] = {layer, position, left, right};
+      std::copy(of, of + 4, scene->room);
+      hardware.next(scene, edited, false);
+      CHECK(hardware.draw(1, 420, 224, look) != nullptr, "a room");
+      const auto dots = hardware.pixels();
+      int from = 420, to = -1;
+      for (int y = 150; y < 224; ++y)
+        for (int x = 0; x < 420; ++x)
+          if (const uint8_t *p = &dots[static_cast<size_t>(y * 420 + x) * 4]; p[0] | p[1] | p[2])
+            from = std::min(from, x), to = std::max(to, x);
+      const auto red = [&](int x, int y) {
+        const uint8_t *p = &dots[static_cast<size_t>(y * 420 + x) * 4];
+        return p[0] > 200 && p[1] < 50 && p[2] < 50;
+      };
+      CHECK(red(12, 90) && red(37, 90), "a pinned sprite stays whole");
+      return std::array<int, 4>{from, to, red(25, 60), red(35, 60)};
+    };
+    CHECK((room(0, 0, 0, 0) == std::array<int, 4>{0, 419, 1, 1}), "without one all is filled");
+    CHECK((room(1, sx + 1021, sx + 1004, sx + 1352) == std::array<int, 4>{30, 377, 0, 1}),
+          "a room ends where the title says");
+    CHECK((room(1, sx, sx, sx + 320) == std::array<int, 4>{50, 369, 0, 0}),
+          "a room of one screen has nothing beside it");
+    CHECK((room(1, sx + 200, 0, 4096) == std::array<int, 4>{50, 369, 0, 0}),
+          "nor has a layer that shows something else");
   }
   if (device)
     SDL_DestroyGPUDevice(device);

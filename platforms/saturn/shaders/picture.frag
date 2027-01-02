@@ -13,14 +13,16 @@ READ_WORDS(6, Palettes, palettes);
 READ_WORDS(7, Memory, memory); // VRAM, then colour RAM, then the frame buffer
 UNIFORMS(0) Place {
   uint width, height, target_width, target_height; // of the picture, in console dots and here
-  uint own_sprites, smoothing, side, spare; // the sprites are in the images; 0 to 2;
-                                         // dots shown beside the picture, left and right
+  uint own_sprites, smoothing, side, ends; // the sprites are in the images; 0 to 2; dots shown
+                                         // beside the picture, left and right; and how many of
+                                         // them the layers fill, the left ones in the high half
 } place;
 layout(location = 0) out vec4 result;
 
 const uint LINE = 184u, SURFACE = 40u, CLEAR = 1u << 24, CRAM = 524288u, BUFFER = 528384u;
 uint line_at;
 ivec2 dot_at;
+bool beyond; // past the end of the room the layers show (ADR 0434)
 vec2 sub;
 uint L(uint i) { return lines.words[line_at + i]; }
 int LI(uint i) { return int(L(i)); }
@@ -258,7 +260,7 @@ uint screened(uint l, vec2 off, vec2 fine_step, inout uint priority) {
 uint layer_color(uint n, bool sprite, out uint priority) {
   uint l = 64u + 24u * n;
   priority = L(l + 1u);
-  if (L(l) == 0u || !shows(l + 16u, dot_at.x, sprite))
+  if (beyond || L(l) == 0u || !shows(l + 16u, dot_at.x, sprite))
     return CLEAR;
   uint blocks = L(l + 7u), x = uint(dot_at.x);
   vec2 part = sub;
@@ -399,7 +401,7 @@ uint composed(uint pixel, uint own_color) {
   bool window = (sp & 16u) != 0u && type >= 2u && type < 8u && (pixel & 0x8000u) != 0u;
   for (int i = 0; i < 4; ++i)
     dots[i] = Dot(0u, 0u, 5u, 0u, false, false);
-  dots[0] = Dot(L(1u), 0u, 5u, L(4u), false, true);
+  dots[0] = Dot(beyond ? 0u : L(1u), 0u, 5u, L(4u), false, true);
   uint casts = 0u; // the priority of a sprite that is only a shadow
   bool dark = false, any = false;
   if (pixel != 0u && !window && shows(24u, dot_at.x, false)) {
@@ -456,6 +458,7 @@ void main() {
   uvec2 fine = uvec2(gl_FragCoord.xy), size = uvec2(place.target_width, place.target_height);
   uvec2 along = fine * uvec2(shown_size());
   dot_at = ivec2(along / size) - ivec2(int(place.side), 0);
+  beyond = dot_at.x < -int(place.ends >> 16) || dot_at.x >= int(place.width + (place.ends & 65535u));
   sub = vec2(along % size) / vec2(size);
   line_at = uint(dot_at.y) * LINE;
   uint color = 0u;

@@ -47,6 +47,10 @@ Releases are published on the [Releases](../../releases) page. This file records
   on Genesis. It needs the Japanese BIOS 1.00 or the US BIOS 1.01a. The build runs the game for a moment to meet programs it unpacks from its disc; when you reach one it did not meet, the game stops, and the next build knows it. A map is still looked for first and used when there is one.
 * **Saturn games on several discs as one game (experimental).** (ADR 0433) A recompilation map can name all discs of a game. The launcher asks for the ones that are missing, and the program holds them all. A mod can change
   the disc when the game asks for it (`sega.disc`, native ABI 2 minor 10); saves, save states and rewind go across the change.
+* **Widescreen for Saturn games with rooms.** (ADR 0434) A recompilation map can say where a 2D game keeps the ends of the room it shows. In widescreen the scenery goes on to the end of the room and is black beyond it,
+  where leftovers of the last room used to show. The game itself is not changed.
+* **The Saturn hardware renderer draws more games.** (ADR 0434) Games that paint a rectangle over the last picture instead of clearing it, such as Daytona USA, stayed with the software picture, without widescreen. They are drawn now. Backgrounds
+  cleared to another colour than black are right too.
 * **Saturn accuracy:** window tables whose lines switch a window off, sound drivers that clear or blank out their own code, `MAC` operands outside memory, timer flags that an interrupt writes back, and playing on past the end of a disc range now behave. This repairs the background of a name entry screen and games that stopped or got out of step during play.
 * **Smooth Motion at high rates** costs a half to a third of what it did: 480 pictures a second in widescreen now also fits the heaviest case measured.
 * **Adding games with a controller:** after the file chooser closed, the focus could be lost and the buttons of the Add game review could not be reached. Fixed.

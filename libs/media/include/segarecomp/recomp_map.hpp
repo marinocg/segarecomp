@@ -143,12 +143,19 @@ struct DspProgram {
 
 // The console the title is run on: the area it reports, and the runtime's two opt-in assumptions (neither is
 // hardware-qualified) when the title needs them.
+// Where the title keeps the room it shows (ADR 0434): 16-bit numbers in work RAM, in dots.
+struct Room {
+  std::uint32_t layer{}; // the scroll screen that shows it, 0 to 3
+  std::uint32_t position{}, left{}, right{};
+};
+
 struct Machine {
   std::uint32_t region{};  // SMPC area code, 1 to 15; 0 = not stated
   bool va2_low_mirror{}, defer_slot_irq{};
   bool analog_pad{}; // the title reads the 3D Control Pad
   bool ram_cartridge{}; // the title uses the 4 MiB Extended RAM Cartridge
   std::uint32_t side{}; // dots beside the picture the title can fill at most; 0 = not stated
+  std::optional<Room> room; // what lies beyond its ends is not shown beside the picture
 };
 
 enum class Evidence { static_proven, runtime_observed, decompiler_proposed, mixed };
