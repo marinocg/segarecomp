@@ -28,6 +28,8 @@ extern const uint32_t sat_dynamic_ids[], sat_dynamic_sizes[], sat_dynamic_track[
 extern const uint8_t *const sat_dynamic_data[];
 extern const unsigned sat_profile[6]; // the map's region, va2_low_mirror, defer_slot_irq,
                                       // analog_pad, side, ram_cartridge
+extern const unsigned sat_room[4];    // the layer that shows the room, and where the title has
+                                      // its position, left and right ends (ADR 0434)
 extern const unsigned sat_wide_edges; // comparisons that `sh2_side` moves
 extern const unsigned sat_derivation_count;
 extern const uint32_t sat_derivation_words[];
@@ -480,7 +482,13 @@ int main(int argc, char **argv) {
         break;
 #ifdef SATURN_DISPLAY
       const bool shown = display.present(painter.last(), &painter);
-      painter.next(video, &display.recorder);
+      int room[4] = {static_cast<int>(sat_room[0])};
+      for (int k = 1; sat_room[0] && k < 4; ++k) {
+        const uint8_t *at =
+            (sat_room[k] >> 24 == 6 ? board.high : board.low) + sat_room[k] % SAT_SIZE;
+        room[k] = at[0] << 8 | at[1];
+      }
+      painter.next(video, &display.recorder, room);
       display.sound(synth.out, synth.count);
       states.field();
       const uint64_t here = board.now;

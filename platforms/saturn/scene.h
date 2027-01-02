@@ -49,6 +49,9 @@ typedef struct sat_scene {
   unsigned lines; // so many were described; without all of them there is no picture
   int native;     // the frame buffer's format is one only `fb` shows
   unsigned odd;   // interlaced: the rows of this field
+  // The room the title shows (ADR 0434): 1 and the number of its layer, or 0, where the title has
+  // its picture, and the ends of the room, in dots.
+  int room[4];
   sat_scene_line line[SAT_SCENE_LINES];
   sat_scene_surface surface[SAT_SCENE_SURFACES];
   uint32_t palette[SAT_SCENE_PALETTES][2048];

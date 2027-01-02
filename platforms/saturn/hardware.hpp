@@ -7,6 +7,7 @@
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -477,6 +478,7 @@ class Hardware {
   };
   struct Run {
     unsigned kind, first, count;
+    bool pinned; // at the edge of the window, whatever the room does
   };
   // A storage or vertex buffer that grows, and what is waiting to be copied to it.
 public:
@@ -789,10 +791,11 @@ private:
       const auto first = static_cast<unsigned>(vertices.size());
       corners(list[i], static_cast<uint32_t>(i), shift.empty() ? nullptr : &shift[i], back);
       const auto count = static_cast<unsigned>(vertices.size()) - first;
-      if (!runs.empty() && runs.back().kind == kind)
+      const bool pinned = list[i].flags & (SAT_SPRITE_PIN_LEFT | SAT_SPRITE_PIN_RIGHT);
+      if (!runs.empty() && runs.back().kind == kind && runs.back().pinned == pinned)
         runs.back().count += count;
       else
-        runs.push_back({kind, first, count});
+        runs.push_back({kind, first, count, pinned});
     }
   }
 
@@ -871,6 +874,7 @@ public:
     else
       palettes.clear();
     aside = static_cast<float>(std::max(look.side, 0) / (s.width > 352 ? 2 : 1));
+    const auto [left, right] = ends(s, lines, look.side);
     gather(back, look.blend);
     SDL_GPUCommandBuffer *commands = SDL_AcquireGPUCommandBuffer(device);
     if (!commands)
@@ -902,7 +906,11 @@ public:
     const uint16_t fill = now.drawing->fill;
     SDL_GPUColorTargetInfo target[4]{};
     target[0].texture = codes;
-    target[0].clear_color.r = static_cast<float>(fill);
+    // For whole numbers Vulkan takes the bits as they are, Metal converts the value.
+    const char *driver = SDL_GetGPUDeviceDriver(device);
+    target[0].clear_color.r = driver && !std::strcmp(driver, "vulkan")
+                                  ? std::bit_cast<float>(uint32_t{fill})
+                                  : static_cast<float>(fill);
     target[1].texture = colors;
     const auto channel = [&](unsigned at) { return static_cast<float>(fill >> at & 31) * 8 / 255; };
     target[1].clear_color = {channel(0), channel(5), channel(10), fill & 0x8000 ? 0.5f : 0.0f};
@@ -932,7 +940,12 @@ public:
     SDL_GPUBuffer *const reads[] = {store[SPRITES].buffer, store[CHARACTERS].buffer,
                                     store[LINES].buffer, store[PALETTES].buffer,
                                     store[IMAGES].buffer};
+    const int across = static_cast<int>(s.width) + 2 * static_cast<int>(beside);
+    const int from_x = (static_cast<int>(beside) - static_cast<int>(left)) * w * n / across;
+    const int to_x = (static_cast<int>(beside + s.width + right)) * w * n / across;
+    const SDL_Rect whole{0, 0, w * n, h * n}, room{from_x, 0, to_x - from_x, h * n};
     for (const Run &run : runs) {
+      SDL_SetGPUScissor(pass, run.pinned ? &whole : &room);
       SDL_BindGPUGraphicsPipeline(pass, sprites[run.kind]);
       SDL_BindGPUVertexBuffers(pass, 0, &from, 1);
       SDL_BindGPUFragmentStorageBuffers(pass, 0, reads, 5);
@@ -951,7 +964,7 @@ public:
                                1,
                                static_cast<uint32_t>(look.layers),
                                beside,
-                               0};
+                               left << 16 | right};
     SDL_GPUBuffer *const tables[] = {store[LINES].buffer, store[SURFACES].buffer,
                                      store[PALETTES].buffer, store[MEMORY].buffer};
     SDL_GPUTexture *const images[] = {codes, colors, mesh_codes, mesh_colors};
@@ -972,6 +985,24 @@ public:
       SDL_EndGPURenderPass(pass);
     }
     return SDL_SubmitGPUCommandBuffer(commands) ? picture : nullptr;
+  }
+
+  // How many of the dots beside the picture its layers fill, left and right: as far as the room
+  // goes on (ADR 0434). The layer's own scroll tells where the picture stands; the title's position
+  // only tells which of its repeats, and that the layer does show the room.
+  static std::pair<uint32_t, uint32_t> ends(const sat_scene &s,
+                                            const std::vector<sat_scene_line> &lines, int side) {
+    const int most = std::clamp(side, 0, 65535), width = static_cast<int>(s.width);
+    const auto all = static_cast<uint32_t>(most);
+    if (!s.room[0] || lines.empty())
+      return {all, all};
+    const sat_scene_layer &layer = lines[lines.size() / 2].layer[s.room[0] - 1];
+    const int place = static_cast<int>(layer.sx >> 16) - s.room[1];
+    const int off = ((place + 512) & 1023) - 512, at = s.room[1] + off;
+    if (!layer.on || std::abs(off) > 64 || at < s.room[2] || at + width > s.room[3])
+      return {0, 0};
+    return {static_cast<uint32_t>(std::min(at - s.room[2], most)),
+            static_cast<uint32_t>(std::min(s.room[3] - at - width, most))};
   }
 
   // The last drawing, for tests: RGBA8.

@@ -581,7 +581,10 @@ inline bool firmware_emit(const std::vector<uint8_t> &rom, std::string_view dige
   const auto machine = map ? map->machine : recomp_map::Machine{};
   out << "0};\nconst unsigned sat_profile[]={" << machine.region << "u," << machine.va2_low_mirror
       << "u," << machine.defer_slot_irq << "u," << machine.analog_pad << "u," << machine.side
-      << "u," << machine.ram_cartridge << "u};\n";
+      << "u," << machine.ram_cartridge << "u};\nconst unsigned sat_room[]={"
+      << (machine.room ? machine.room->layer + 1 : 0);
+  const auto room = machine.room.value_or(recomp_map::Room{});
+  out << "u," << room.position << "u," << room.left << "u," << room.right << "u};\n";
   return out.good();
 }
 
