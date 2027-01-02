@@ -9,6 +9,9 @@
  *   SEGARECOMP_MATERIALIZE_FRAMES  observation window in virtual frames (> 0, required)
  *   SEGARECOMP_MATERIALIZE_KEEP_ISOLATED  set: an unregistered image uploaded while the sound CPU is isolated is not reported (ADR 0376: the
  *                                  image bound is spent; the CPU simply stays isolated, as in the product)
+ * ADR 0434: a cartridge that waits for a button with one image (a menu before the game) uploads its real driver only afterwards. When the window ends
+ * with a single image seen, the pass goes on for the same time again with Start pressed now and then, and stops there as soon as anything but an
+ * unknown image ends it. What the extension finds is added; what ends it is not reported as the window's outcome.
  * Files written to the directory: pass.report (line oriented, see below) and, only for an unknown image, unknown.ram (8,192 bytes)
  * and unknown.written (1,024 bytes). pass.report:
  *   outcome <window_complete|guest_stop|guest_complete|budget_exhausted|unknown_image|z80_code_mismatch|z80_stop|io_error>
@@ -131,7 +134,21 @@ static int pass_write_stop_record(const GenesisRuntime *runtime, uint32_t stop_c
   return pass_write("stop.ram", record, sizeof(record));
 }
 
-static int pass_write_report(const char *outcome, uint64_t frames, uint64_t dispatches, const GenesisZ80Machine *machine) {
+/* ADR 0434 */
+#define PASS_START_EVERY 90U     /* frames from one press to the next */
+#define PASS_START_HELD 6U
+#define PASS_START_MAX_IMAGES 4U /* half of what a registry holds */
+static uint32_t pass_distinct_images(void) {
+  uint32_t i, k, n = 0U;
+  for (i = 0U; i < g_pass.count; ++i) {
+    if (g_pass.epochs[i].extents == 0U && i != 0U) continue; /* a plain restart */
+    for (k = 0U; k < i && memcmp(g_pass.epochs[k].signature, g_pass.epochs[i].signature, 32U) != 0; ++k) { }
+    if (k == i) ++n;
+  }
+  return n;
+}
+
+static int pass_write_report(const char *outcome, uint64_t frames, uint64_t dispatches, const GenesisZ80Machine *machine, int report_fault) {
   char path[1024];
   FILE *file;
   uint32_t index, byte;
@@ -140,10 +157,10 @@ static int pass_write_report(const char *outcome, uint64_t frames, uint64_t disp
   file = fopen(path, "wb");
   if (file == NULL) return 1;
   fprintf(file, "outcome %s\nframes %llu\ndispatches %llu\n", outcome, (unsigned long long)frames, (unsigned long long)dispatches);
-  if (genesis_z80_machine_sound_faulted(machine))  /* the sound CPU was isolated (contract section 18, ADR 0291); the run continued */
+  if (report_fault && genesis_z80_machine_sound_faulted(machine))  /* the sound CPU was isolated (contract section 18, ADR 0291); the run continued */
     fprintf(file, "sound_fault %s %u %llu\n", machine->sound_fault == GENESIS_DIAG_Z80_NATIVE_DRIVER_FAULT ? "z80_native_driver_fault" : "z80_code_mismatch",
             (unsigned)machine->sound_fault_epoch, (unsigned long long)machine->sound_fault_master_ticks);
-  if (machine->first_recovered_epoch != 0U)  /* ADR 0376: an isolated sound CPU that a later upload of another image started again */
+  if (report_fault && machine->first_recovered_epoch != 0U)  /* ADR 0376: an isolated sound CPU that a later upload of another image started again */
     fprintf(file, "sound_recovered %u %u %llu\n", (unsigned)machine->sound_recoveries, (unsigned)machine->first_recovered_epoch,
             (unsigned long long)machine->first_recovered_master_ticks);
   if (machine->native_driver != NULL && machine->native_activations != 0U) {
@@ -163,6 +180,7 @@ static int pass_write_report(const char *outcome, uint64_t frames, uint64_t disp
 
 GenesisControlTransfer genesis_sound_hook_run(GenesisRuntime *runtime, GenesisDispatchFunction dispatch, uint32_t dispatch_allowance) {
   uint64_t frames = 0U, dispatches = 0U, window_ticks;
+  int extended = 0;
   const char *outcome = "budget_exhausted";
   GenesisControlTransfer transfer;
   GenesisZ80Machine *machine;
@@ -200,16 +218,29 @@ GenesisControlTransfer genesis_sound_hook_run(GenesisRuntime *runtime, GenesisDi
                   : diagnostic == (int)GENESIS_DIAG_Z80_CODE_MISMATCH ? "z80_code_mismatch" : "z80_stop";
       } else {
         outcome = "guest_stop";
-        if (pass_write_stop_record(runtime, (uint32_t)transfer.stop.stop_class) != 0) g_pass.io_error = 1;
+        if (!extended && pass_write_stop_record(runtime, (uint32_t)transfer.stop.stop_class) != 0) g_pass.io_error = 1;
       }
       break;
     }
-    if (runtime->scheduler.master_ticks >= window_ticks) { outcome = "window_complete"; break; }
+    if (extended) {
+      const uint64_t since = runtime->scheduler.master_ticks / GENESIS_NTSC_MASTER_TICKS_PER_FRAME - frames;
+      runtime->pad1 = since % PASS_START_EVERY < PASS_START_HELD ? (uint16_t)GENESIS_PAD_START : 0U;
+      if (since >= frames || pass_distinct_images() >= PASS_START_MAX_IMAGES || genesis_z80_machine_sound_faulted(machine)) break;
+    } else if (runtime->scheduler.master_ticks >= window_ticks) {
+      outcome = "window_complete";
+      if (g_pass.count == 0U || pass_distinct_images() != 1U || genesis_z80_machine_sound_faulted(machine)) break;
+      extended = 1;
+    }
+  }
+  if (extended && strcmp(outcome, "unknown_image") != 0) {
+    outcome = "window_complete";
+    memset(&transfer, 0, sizeof(transfer));
   }
   runtime->z80_epoch.on_epoch = NULL;
   machine->on_unknown_image = NULL;
   if (g_pass.io_error || g_pass.overflow) outcome = "io_error";
-  if (pass_write_report(outcome, runtime->scheduler.master_ticks / GENESIS_NTSC_MASTER_TICKS_PER_FRAME, dispatches, machine) != 0) exit(4);
+  if (pass_write_report(outcome, runtime->scheduler.master_ticks / GENESIS_NTSC_MASTER_TICKS_PER_FRAME, dispatches, machine,
+                        !extended) != 0) exit(4);
 #if defined(SEGARECOMP_Z80_EXECUTION_COVERAGE)
   if (getenv("SEGARECOMP_Z80_COVERAGE_DIR") != NULL && pass_write_z80_coverage(getenv("SEGARECOMP_Z80_COVERAGE_DIR")) != 0) exit(4);
 #endif

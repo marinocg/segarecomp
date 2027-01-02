@@ -412,6 +412,17 @@ enum class M68kStaticMemoryFactRole { source_read, destination_read, destination
 struct M68kStaticMemoryFact { InstructionProvenance operation{}; M68kStaticMemoryFactRole role{M68kStaticMemoryFactRole::source_read}; M68kProgramAddress address{}; M68kMemoryAccessWidth width{M68kMemoryAccessWidth::long_word}; M68kMemoryAccessDirection direction{M68kMemoryAccessDirection::read}; InstructionProvenance source_provenance{}; M68kAbsoluteOperandRegion region{}; std::uint32_t immutable_value{}; };
 struct M68kMovemAdjacentLeaFact { InstructionProvenance producer{}; InstructionProvenance consumer{}; std::uint8_t address_register{}; std::uint32_t resolved_base{}; std::vector<std::uint32_t> transfer_values; };
 struct M68kOwnedCartridgeRegionFact { MappingClaim claim{}; std::vector<std::uint8_t> resolved_bytes; };
+// ADR 0433: a static store whose whole width lies in exactly one cartridge mapping. It has no effect on the immutable image: the runtime's own
+// store route discards it (ADR 0354), so its retained fact is a routed operand without a value.
+[[nodiscard]] inline bool genesis_static_store_in_cartridge(const std::vector<MappingClaim> &mapping_claims, std::uint32_t address, std::uint32_t width) {
+  const MappingClaim *owner = nullptr;
+  for (const auto &claim : mapping_claims) {
+    if (address < claim.target_begin.value || address >= claim.target_end.value) continue;
+    if (owner != nullptr) return false;
+    owner = &claim;
+  }
+  return owner != nullptr && static_cast<std::uint64_t>(address) + width <= owner->target_end.value;
+}
 struct FrontendAnalysis { M68kFrontendProfile profile{M68kFrontendProfile::direct_flow}; std::vector<M68kDecodedInstruction> decoded; std::vector<M68kIrOperation> ir; DirectFlowAnalysis direct_flow; std::vector<MappingClaim> mapping_claims; std::vector<StaticEmissionUnit> units; std::vector<M68kStaticBlock> static_blocks; std::vector<M68kStaticEdge> static_edges; std::vector<M68kStaticFrame> static_frames; std::vector<M68kStaticMemoryFact> static_memory_facts; std::vector<M68kMovemAdjacentLeaFact> movem_adjacent_lea_facts; std::vector<M68kOwnedCartridgeRegionFact> owned_cartridge_region_facts; std::vector<M68kIndirectTargetEaSet> indirect_target_ea_sets;
   struct ImmutableRomAotEntry {
     M68kDecodedInstruction decoded;
@@ -431,6 +442,11 @@ struct FrontendAnalysis { M68kFrontendProfile profile{M68kFrontendProfile::direc
     // representative (zero) operand that is never a fixed successor, never a guard byte and never an exact-PC obligation.
     // Such an entry is also `execution_alias` (a RAM-keyed identity, mandatory for admission) but is not `materialized_ram_thunk`.
     bool ram_jmp_live_operand{false};
+    // ADR 0435: one instruction of a routine that a closed, counted loop of the cartridge writes into work RAM from constants (an unrolled
+    // copy routine). `decoded.raw_bytes` are the constructed bytes the run-time guard must find, except that the displacement word of a
+    // `d16(An)` source (`live_displacement`) is read live. Also `execution_alias`, without a cartridge source of its own.
+    bool constructed_ram_routine{false};
+    bool live_displacement{false};
     // SEG-153-T044 (ADR 0339/0340): the finite set of ALTERNATE exact encodings of THIS one instruction word of an immutable-copy alias,
     // proven syntactically by constant `MOVE.W #imm,(xxx)` stores executed by code inside the same alias to this address. Each alternate
     // is the same instruction span (same length, same extension words) decoded and lifted by the one existing decoder/lifter; `decoded`

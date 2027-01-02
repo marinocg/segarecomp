@@ -168,6 +168,38 @@ int main() {
           "lock-on declaration with another image size declares nothing");
   }
 
+  // ADR 0433: the header-declared gap between the two pieces of a cartridge.
+  {
+    const auto put = [](std::vector<std::uint8_t> &rom, std::size_t at, std::uint32_t value) {
+      for (std::size_t i = 0; i < 4; ++i) rom[at + i] = static_cast<std::uint8_t>(value >> (24U - 8U * i));
+    };
+    const auto pieces = [&](std::uint32_t piece, std::uint32_t last, std::uint32_t begin, std::uint32_t end_last) {
+      std::vector<std::uint8_t> rom(2U * piece, 0x11U);
+      std::fill(rom.begin() + piece, rom.end(), static_cast<std::uint8_t>(0x22U));
+      const char name[] = "SEGA GENESIS";
+      std::copy(name, name + sizeof name - 1U, rom.begin() + 0x100);
+      put(rom, 0x1A0, 0U); put(rom, 0x1A4, last); put(rom, 0x1E0, begin); put(rom, 0x1E4, end_last);
+      return rom;
+    };
+    const auto good = pieces(0x10000U, 0x4FFFFU, 0x10000U, 0x3FFFFU);
+    const auto gap = genesis_header_rom_gap(good);
+    check(gap && gap->begin == 0x10000U && gap->end == 0x40000U, "two pieces: the gap of the header");
+    const auto linear = genesis_linear_cartridge(good);
+    check(linear.size() == 0x50000U && std::equal(good.begin(), good.end() - 0x10000, linear.begin() + 0x30000) && linear[0x1FFFFU] == 0x11U &&
+              linear[0x40000U] == 0x22U && linear[0x4FFFFU] == 0x22U,
+          "two pieces: each at its address, the first one repeated between them");
+    auto other = good;
+    other[0x100] = 'X';
+    check(!genesis_header_rom_gap(other) && genesis_linear_cartridge(other) == other, "no console name: no gap, the image as it is");
+    check(!genesis_header_rom_gap(pieces(0x10000U, 0x5FFFFU, 0x10000U, 0x3FFFFU)), "a ROM end that does not fit the image is no gap");
+    check(!genesis_header_rom_gap(pieces(0x10000U, 0x4FFFFU, 0x20000U, 0x3FFFFU)), "a gap that does not begin after the first piece is no gap");
+    check(!genesis_header_rom_gap(pieces(0x10000U, 0x4FFFFU, 0x10000U, 0x3FFFEU)), "a gap that ends inside a step is no gap");
+    check(!genesis_header_rom_gap(pieces(0x30000U, 0xBFFFFU, 0x30000U, 0x8FFFFU)), "pieces that are no power of two are no gap");
+    check(!genesis_header_rom_gap(pieces(0x10000U, 0x1FFFFU, 0U, 0U)), "an ordinary header is no gap");
+    check(!genesis_header_rom_gap(pieces(0x10000U, 0x4FFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU)), "reserved words full of ones are no gap");
+    check(!genesis_header_rom_gap(std::vector<std::uint8_t>(0x80U, 0U)), "an image shorter than the header has no gap");
+  }
+
   std::printf("%d failure(s)\n", failures);
   return failures == 0 ? 0 : 1;
 }

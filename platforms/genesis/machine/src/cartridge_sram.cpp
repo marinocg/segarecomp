@@ -78,6 +78,31 @@ GenesisCartridgeSramHeader parse_genesis_cartridge_sram_header(std::span<const s
   return result;
 }
 
+std::optional<GenesisRomGap> genesis_header_rom_gap(std::span<const std::uint8_t> image) noexcept {
+  constexpr std::uint32_t step = 0x10000U, window = 0x400000U;
+  if (image.size() < 2U * step || image.size() >= window || image[0x100U] != UINT8_C('S') || image[0x101U] != UINT8_C('E') ||
+      image[0x102U] != UINT8_C('G') || image[0x103U] != UINT8_C('A'))
+    return std::nullopt;
+  const std::uint32_t rom_begin = be32(image, 0x1A0U), rom_last = be32(image, 0x1A4U), gap_begin = be32(image, 0x1E0U), gap_last = be32(image, 0x1E4U);
+  const auto size = static_cast<std::uint32_t>(image.size());
+  if (rom_begin != 0U || rom_last >= window || gap_last >= rom_last || gap_begin == 0U || gap_begin > gap_last) return std::nullopt;
+  const std::uint32_t gap_end = gap_last + 1U;
+  if (gap_begin % step != 0U || gap_end % step != 0U || size != 2U * gap_begin || (gap_begin & (gap_begin - 1U)) != 0U ||
+      gap_end % gap_begin != 0U || rom_last + 1U != gap_end + gap_begin)
+    return std::nullopt;
+  return GenesisRomGap{gap_begin, gap_end};
+}
+
+std::vector<std::uint8_t> genesis_linear_cartridge(std::span<const std::uint8_t> image) {
+  const auto gap = genesis_header_rom_gap(image);
+  if (!gap) return {image.begin(), image.end()};
+  std::vector<std::uint8_t> out;
+  out.reserve(gap->end + gap->begin);
+  while (out.size() < gap->end) out.insert(out.end(), image.begin(), image.begin() + gap->begin);
+  out.insert(out.end(), image.begin() + gap->begin, image.end());
+  return out;
+}
+
 bool genesis_cartridge_sram_touches(const GenesisCartridgeSramDescriptor &descriptor, std::uint32_t address,
                                      std::uint32_t width_bytes) noexcept {
   return segarecomp_genesis_cartridge_sram_classify(descriptor.start, descriptor.end, descriptor.odd_lane ? 1U : 0U, address,

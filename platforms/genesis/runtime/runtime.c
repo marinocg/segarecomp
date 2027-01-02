@@ -1886,6 +1886,10 @@ static GenesisAccessResultKind genesis_route_access_unrecorded(GenesisRuntime *r
       segarecomp_genesis_idle_control_write_admitted(address, (uint32_t)width, *value) != 0) {
     return GENESIS_ACCESS_OK; /* idle-state control register written with its idle value: no state to change */
   }
+  if (direction == GENESIS_ACCESS_READ && width == GENESIS_ACCESS_BYTE && segarecomp_genesis_serial_control_register(address) != 0) {
+    *value = 0U; /* ADR 0433: read back as the idle value, the only one it can hold (a 68000 byte clear reads before it writes) */
+    return GENESIS_ACCESS_OK;
+  }
   if (genesis_is_device(address)) {
     uint32_t routed_value = (direction == GENESIS_ACCESS_WRITE) ? *value : 0U;
     if (genesis_controller_io_access(runtime, address, width, direction, &routed_value)) {

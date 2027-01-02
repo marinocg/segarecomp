@@ -24,7 +24,8 @@ separate entries in parallel (tests/CMakeLists.txt registers one per group; the 
   epochs   multi-epoch convergence, raw/computed upload, determinism across repeats and worker counts, supported-audio status
   bound    the real image-bound failure (bound + 1 distinct images) and the instruction-budget exhaustion; the converging "exactly the
            bound" and the registry-level bound logic are proved by genesis_z80_materialization_test against scripted pass runners
-  smc      self-modifying code, the sound-fault isolation and degraded status, and the epoch after the observation window
+  smc      self-modifying code, the sound-fault isolation and degraded status, and the epoch after the observation window,
+           the driver behind a Start press (ADR 0434)
   falsify  removal / mutation / relink / rebuild falsification of the produced program
   prepare  prepare() failure diagnostics (POSIX wrapper compiler)
   region   the build-time Z80 observation runs under the ROM header's region (a Japan-only, region-gated title registers its driver), the
@@ -122,7 +123,7 @@ def main():
         by_group = {
             "epochs": {"multi": (multi, None), "multi_j1": (multi, 1), "decoded": (decoded, None)},
             "bound": {"over": (many_over, None), "budget": (spin_no_time, None)},
-            "smc": {"smc": (smc, None), "smc_fault": (smc_fault, None), "smc_fault2": (smc_fault, 1), "late": (late, None)},
+            "smc": {"smc": (smc, None), "smc_fault": (smc_fault, None), "smc_fault2": (smc_fault, 1), "late": (late, None), "start": (fx.build("sound_start_epoch"), None)},
             "falsify": {"raw": (raw, 2)},
             "prepare": {},
             "region": {"domestic": (fx.build("sound_domestic_gated"), None), "overseas_header": (fx.build("sound_domestic_gated_overseas_header"), None)},
@@ -216,9 +217,19 @@ def main():
             done, status = results["late"]
             check(done.returncode == 0 and status.get("z80", {}).get("images") == 1 and status["z80"].get("epochs") == 1,
                   "an epoch after the observation window is not materialized (1 image)")
-            ran, summary = run_program(executable(tmp / "late"), budget=12_000_000)  # past the 600-frame observation window
+            ran, summary = run_program(executable(tmp / "late"), budget=30_000_000)  # past the observation window and its extension
             check('"stop_class":"unsupported_z80_execution"' in ran.stdout and '"diagnostic_category":"z80_unknown_image"' in ran.stdout,
                   "the late epoch stops at run time with the typed z80_unknown_image (no decoding, no fallback)")
+            # ---- ADR 0434: a menu that waits for Start with one image ----
+            done, status = results["start"]
+            z = status.get("z80", {})
+            check(done.returncode == 0 and z.get("images") == 2 and status.get("genesis_audio") == "supported" and z.get("frames_reached", 0) > z.get("window_frames", 0),
+                  "the driver behind a Start press is materialized, in the frames after the window (2 images)")
+            done = subprocess.run([str(executable(tmp / "start")), "--instruction-budget", "3000000"], text=True, capture_output=True, timeout=300,
+                                  env={"SEGARECOMP_SOUND_SUMMARY": "1", "SEGARECOMP_CAPTURE_DIR": str(tmp), "SEGARECOMP_CAPTURE_FIRST": "60", "SEGARECOMP_CAPTURE_COUNT": "1", "SEGARECOMP_PAD_SCRIPT": "30:1:0x80,40:1:0", "PATH": "/usr/bin:/bin"})
+            summary = json.loads(re.search(r"SOUND_SUMMARY (\{.*\})", done.stderr).group(1))
+            check(summary.get("result_kind") == 3 and summary.get("bound_image") == 2 and summary.get("sound_fault") == 0,
+                  "the program runs the second driver once Start is pressed")
 
         if "falsify" in GROUPS:
             # ---- falsification of the produced program: removal, mutation, rebuild ----

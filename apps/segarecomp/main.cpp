@@ -608,10 +608,12 @@ int run_cli(int argc, char **argv) {
         const auto parsed = segarecomp::cartridge_map::parse(text);
         if (!parsed.map) return refuse(parsed.error);
         std::vector<std::uint32_t> roots = parsed.map->roots, changed;
+        if (const auto gap = segarecomp::genesis_header_rom_gap(bytes))   // ADR 0433: a map names offsets in the image, the second piece of such a cartridge stands after the gap
+          for (auto &root : roots) if (root >= gap->begin) root += gap->end - gap->begin;
         if (recompilation_map_original_path) {   // a mod changed the cartridge: the map must be the original's, and still describes what the mod left alone
           const auto original = segarecomp::read_binary(std::filesystem::path(std::string(*recompilation_map_original_path)));
           if (parsed.map->cartridge != segarecomp::sha256_hex(original)) return refuse("other_cartridge");
-          auto rebased = segarecomp::genesis_recompilation_map_rebase(roots, original, bytes);
+          auto rebased = segarecomp::genesis_recompilation_map_rebase(roots, segarecomp::genesis_linear_cartridge(original), segarecomp::genesis_linear_cartridge(bytes));
           roots = std::move(rebased.kept);
           changed = std::move(rebased.candidates);
         } else if (parsed.map->cartridge != digest_value) return refuse("other_cartridge");

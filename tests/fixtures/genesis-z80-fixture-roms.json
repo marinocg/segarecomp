@@ -25,7 +25,7 @@
       "size": 16384
     },
     "sound_late_epoch": {
-      "sha256": "f63df333a14cba9afb5fe4802f9d30d275a68e09ec5170c774e231e41b71cb60",
+      "sha256": "cf321145aa65ecadc5178ffed5701c8272babf3cfbdd1007477355f02e7de605",
       "size": 16384
     },
     "sound_multi_epoch": {
@@ -54,6 +54,10 @@
     },
     "sound_smc_second_image": {
       "sha256": "56f64a1238ccf193cbd0ee61e0bed9b6756521f0207c5fef1062d3d458a5499e",
+      "size": 16384
+    },
+    "sound_start_epoch": {
+      "sha256": "e0544b24f38d9c7817dba0aa971b8b7537254e41da289629e21d65ca064f7cab",
       "size": 16384
     },
     "sound_tone": {

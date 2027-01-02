@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <vector>
 
 #include "segarecomp/machine/genesis/address_space_contract.h"
 
@@ -49,6 +50,17 @@ struct GenesisCartridgeSramHeader {
 
 // Parses the extra-memory descriptor of a whole cartridge image (header at $1B0).
 [[nodiscard]] GenesisCartridgeSramHeader parse_genesis_cartridge_sram_header(std::span<const std::uint8_t> image) noexcept;
+
+// ADR 0433: a cartridge whose ROM does not lie in one piece. Its header declares a ROM range that ends past the image ($1A0) and, in the
+// reserved words at $1E0, the range of addresses between the two pieces; the image holds the pieces one after the other. Both must agree
+// with the image's size to the byte, in 64 KiB steps, with pieces of the same power-of-two size. Any other image has no gap.
+struct GenesisRomGap {
+  std::uint32_t begin{};  // the first address after the first piece, and that piece's size
+  std::uint32_t end{};    // the address the second piece begins at
+};
+[[nodiscard]] std::optional<GenesisRomGap> genesis_header_rom_gap(std::span<const std::uint8_t> image) noexcept;
+// The image as the 68000 sees it from address 0: the two pieces at their addresses, and the first one's mirrors in the gap. An image without a gap is returned as it is.
+[[nodiscard]] std::vector<std::uint8_t> genesis_linear_cartridge(std::span<const std::uint8_t> image);
 
 // ADR 0268: the extra memory of a declared lock-on composite (`--mapper lock_on`): a 2 MiB base cartridge at $000000 and,
 // for a 4 MiB image, the attached cartridge's 2 MiB image at $200000 (the pass-through slot). The base header's declaration

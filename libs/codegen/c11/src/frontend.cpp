@@ -1598,10 +1598,17 @@ bool c4_read_then_write_destination_admitted(const M68kStaticMemoryFact *write, 
          write->region == M68kAbsoluteOperandRegion::routed_device;
 }
 
+// ADR 0433: a static store into the cartridge, which the runtime's store route discards.
+bool c4_cartridge_store_fact(const M68kStaticMemoryFact &fact, const std::vector<MappingClaim> &mapping_claims) {
+  return fact.direction == M68kMemoryAccessDirection::write &&
+         genesis_static_store_in_cartridge(mapping_claims, fact.address.value, static_cast<std::uint32_t>(fact.width));
+}
+
 bool valid_c4_static_memory_fact(
     const M68kStaticMemoryFact &fact,
     const std::map<Address, const M68kDecodedInstruction *> &decoded,
-    const std::optional<GenesisCartridgeSramDescriptor> &cartridge_sram) {
+    const std::optional<GenesisCartridgeSramDescriptor> &cartridge_sram,
+    const std::vector<MappingClaim> &mapping_claims) {
   const auto instruction = decoded.find(fact.operation.source.address.value);
   if (instruction == decoded.end() ||
       !same_provenance(fact.operation, instruction->second->provenance) ||
@@ -1860,6 +1867,7 @@ bool valid_c4_static_memory_fact(
     // same direction; nothing else is a valid routed_device fact.
     // SEG-021-T036: or it is an admitted discarded destination read (c4_discarded_read_fact).
     if (c4_discarded_read_fact(fact, instruction->second->kind)) return true;
+    if (c4_cartridge_store_fact(fact, mapping_claims)) return true;
     const auto *routed_access = std::get_if<M68kDeviceRoutedAccess>(&routed);
     return routed_access != nullptr && routed_access->direction == fact.direction;
   }
@@ -2091,6 +2099,23 @@ validated_immutable_rom_aot_entries(const FrontendAnalysis &analysis) {
           entry.decoded.raw_bytes[0] != 0x4EU || entry.decoded.raw_bytes[1] != 0xF9U ||
           entry.decoded.kind != M68kInstructionKind::jmp || entry.decoded.source_ea.mode != M68kEaMode::absolute_long ||
           entry.operation.kind != M68kIrKind::jump_general ||
+          !m68k_operation_is_immutable_rom_aot_safe(entry.operation, return_target_authority_available) ||
+          !m68k_operation_has_complete_c_emission(entry.operation) ||
+          !independently_decoded_and_lifted(entry.decoded, entry.operation))
+        return std::nullopt;
+      const auto [found, inserted] = result.emplace(address, &entry);
+      if (!inserted && (!same_decoded(found->second->decoded, entry.decoded) ||
+                        !same_ir(found->second->operation, entry.operation)))
+        return std::nullopt;
+      continue;
+    }
+    if (entry.constructed_ram_routine) {
+      // ADR 0435: an instruction a counted loop of the cartridge constructs in work RAM. Wholly inside work RAM, its complete constructed
+      // bytes present for the guard; a live displacement only for the extension word of a four-byte instruction with a d16(An) source.
+      const auto span = entry.decoded.provenance.length.value;
+      if (entry.materialized_ram_thunk || !entry.execution_alias || !entry.variants.empty() || address < UINT32_C(0x00FF0000) || (address & 1U) != 0U ||
+          static_cast<std::uint64_t>(address) + span > UINT64_C(0x01000000) || entry.decoded.raw_bytes.size() != span ||
+          (entry.live_displacement && (span != 4U || entry.operation.source_ea.mode != M68kEaMode::address_disp16)) ||
           !m68k_operation_is_immutable_rom_aot_safe(entry.operation, return_target_authority_available) ||
           !m68k_operation_has_complete_c_emission(entry.operation) ||
           !independently_decoded_and_lifted(entry.decoded, entry.operation))
@@ -2360,7 +2385,9 @@ std::string emit_immutable_rom_aot_core(const FrontendAnalysis::ImmutableRomAotE
   memory.continuation = address + entry.decoded.provenance.length.value;
   memory.factored_route_failure = factoring.route_failure;
   memory.runtime_source_symbol = factoring.source_symbol;
-  out << emit_m68k_operation_c(entry.operation, "runtime->d", "runtime->sr", "  ", &memory)
+  auto operation = entry.operation;
+  if (entry.live_displacement) operation.source_ea.live_displacement_offset = address + 2U - UINT32_C(0x00FF0000);  // ADR 0435
+  out << emit_m68k_operation_c(operation, "runtime->d", "runtime->sr", "  ", &memory)
       << "  runtime->pc = pc;\n";
   if (!unrepresented_exact_pcs.empty()) {
     const auto &claim = entry.source_mapping;
@@ -2436,7 +2463,8 @@ std::string emit_immutable_rom_aot_body(const FrontendAnalysis::ImmutableRomAotE
   const auto byte_match_condition = [&](const FrontendAnalysis::ImmutableRomAotEntry::Variant *variant, bool negate) {
     const auto &raw = variant == nullptr ? entry.decoded.raw_bytes : variant->decoded.raw_bytes;
     // ADR 0271: a live-operand RAM JMP guards only its structural bytes (the opcode word); the operand is read live by the body.
-    const std::size_t guarded_bytes = entry.ram_jmp_live_operand ? 2U : raw.size();
+    // ADR 0435: likewise the displacement word of a constructed routine's d16(An) source.
+    const std::size_t guarded_bytes = entry.ram_jmp_live_operand || entry.live_displacement ? 2U : raw.size();
     std::ostringstream condition;
     for (std::size_t index = 0; index < guarded_bytes; ++index) {
       if (index != 0U) condition << (negate ? " || " : " && ");
@@ -3227,7 +3255,7 @@ M68kC4Preflight preflight_m68k_general_startup_c4(const FrontendPartialProgram &
 
   std::set<std::pair<Address, M68kStaticMemoryFactRole>> facts;
   for (const auto &fact : prefix.static_memory_facts) {
-    if (!valid_c4_static_memory_fact(fact, decoded, prefix.cartridge_sram) ||
+    if (!valid_c4_static_memory_fact(fact, decoded, prefix.cartridge_sram, prefix.mapping_claims) ||
         !facts.emplace(fact.operation.source.address.value, fact.role).second)
       return result;
   }
@@ -3754,6 +3782,7 @@ std::string emit_m68k_general_startup_runtime_c_to(std::ostream &out, std::strin
             M68kMemoryAccessRequest{fact.address, fact.width, fact.direction, fact.source_provenance});
         const auto *routed_access = std::get_if<M68kDeviceRoutedAccess>(&routed);
         if (!c4_discarded_read_fact(fact, instruction->second->kind) &&
+            !c4_cartridge_store_fact(fact, partial.accepted_prefix.mapping_claims) &&
             (routed_access == nullptr || routed_access->direction != fact.direction))
           return "/* translation rejected: invalid C4 static memory fact */\n";
       } else {
@@ -6911,11 +6940,15 @@ std::string emit_m68k_general_startup_bridge_c_to(std::ostream &sink, const Fron
       // data array, so no data is duplicated and the runtime's bounds-checked read path is unchanged. Any other
       // shape (non-power-of-two size, non-zero base) gets no mirror and keeps failing closed.
       const std::uint64_t chip_size = fact.claim.target_end.value - fact.claim.target_begin.value;
+      // ADR 0433: a cartridge in two pieces repeats its first piece only up to the second one.
+      std::uint64_t mirror_end = UINT64_C(0x00400000);
+      for (const auto &other : partial.accepted_prefix.mapping_claims)
+        if (other.target_begin.value > fact.claim.target_begin.value) mirror_end = std::min<std::uint64_t>(mirror_end, other.target_begin.value);
       // ADR 0268: a declared lock-on composite is never mirrored: $200000-$3FFFFF is the pass-through slot (the attached
       // cartridge, or an empty slot), not a decode alias of the base chip.
       if (!partial.accepted_prefix.genesis_lock_on && fact.claim.target_begin.value == 0U && chip_size >= UINT64_C(0x10000) &&
           (chip_size & (chip_size - 1U)) == 0U && fact.resolved_bytes.size() == chip_size)
-        for (std::uint64_t mirror = chip_size; mirror < UINT64_C(0x00400000); mirror += chip_size) {
+        for (std::uint64_t mirror = chip_size; mirror < mirror_end; mirror += chip_size) {
           owned_region_table << ",\n  { UINT32_C(" << hex(mirror, 8) << "), UINT32_C(" << hex(mirror + chip_size, 8)
                               << "), " << array_name << ", UINT32_C(" << hex(chip_size, 8) << ") }";
           ++owned_region_count;

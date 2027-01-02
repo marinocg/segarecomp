@@ -93,14 +93,14 @@ GenesisMlAdmissionOutcome genesis_ml_admission(const GenesisMlProducer &producer
   // same proposal. The unchanged validator below still decides; any failure stays the broad fallback, classified as a prune rejection.
   std::string prune_detail = pruned.failure_class;
   if (!plan && producer.family == GenesisMlModelFamily::gen2 &&
-      std::any_of(entries.begin(), entries.end(), [](const auto &entry) { return entry.materialized_ram_thunk || entry.ram_jmp_live_operand; })) {
+      std::any_of(entries.begin(), entries.end(), [](const auto &entry) { return entry.materialized_ram_thunk || entry.ram_jmp_live_operand || entry.constructed_ram_routine; })) {
     GenesisRegionCloseCounts counts;
     plan = plan_genesis_region_admission(program, rom_sha256, entries, *proposal.proposal, pruned, closure_max_rounds, GenesisRegionAdmissionClosure::close, &counts);
     if (plan) {
       out.closure_used = true;
       out.added = counts.added_count;
       out.roots_added = counts.root_added_count;
-      out.thunks = static_cast<std::size_t>(std::count_if(entries.begin(), entries.end(), [](const auto &entry) { return entry.materialized_ram_thunk || entry.ram_jmp_live_operand; }));
+      out.thunks = static_cast<std::size_t>(std::count_if(entries.begin(), entries.end(), [](const auto &entry) { return entry.materialized_ram_thunk || entry.ram_jmp_live_operand || entry.constructed_ram_routine; }));
     } else {
       prune_detail = "closure_rejected";
     }

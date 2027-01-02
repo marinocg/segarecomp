@@ -128,8 +128,12 @@ struct M68kRuntimeEaAddress { std::string prelude; std::string address_expr; std
   }
   case M68kEaMode::address_disp16: {
     std::ostringstream expr;
-    expr << "(uint32_t)(" << address_registers << '[' << reg << "] + (int32_t)(int16_t)"
-         << static_cast<int>(ea.displacement) << ")";
+    expr << "(uint32_t)(" << address_registers << '[' << reg << "] + (int32_t)(int16_t)";
+    if (ea.live_displacement_offset != 0U)  // ADR 0435: an operand of a work-RAM instruction that the program rewrites; only routed emission sets it
+      expr << "(uint16_t)((runtime->work_ram[UINT32_C(" << ea.live_displacement_offset << ")] << 8U) | runtime->work_ram[UINT32_C("
+           << ea.live_displacement_offset + 1U << ")]))";
+    else
+      expr << static_cast<int>(ea.displacement) << ")";
     out.address_expr = expr.str();
     break;
   }

@@ -516,6 +516,14 @@ def build_sound(plan, programs, domestic_gate=False, region=b"U  ", prelude=None
         if kind == "delay":
             m.delay(arg, "delay_%d" % len(m.words))
             continue
+        if kind == "start":  # wait for Start on the first pad: the select line is an output and low, bit 5 is then Start, low while held
+            m.move_b_imm(0x40, 0xA10009)
+            m.move_b_imm(0x00, 0xA10003)
+            m.label("start_%d" % len(m.words))
+            m.w(0x0839, 0x0005)
+            m.l(0xA10003)
+            m.branch(0x66, "start_%d" % (len(m.words) - 4))
+            continue
         m.move_w_imm(0x0100, Z80_BUSREQ)
         m.move_w_imm(0x0100, Z80_RESET)
         waits += 1
@@ -641,9 +649,14 @@ def fixture_sound_smc_second_image():
 
 
 def fixture_sound_late_epoch():
-    """A second, different driver is uploaded only after the observation window: the build sees one image, the second epoch
-    surfaces at run time as the typed z80_unknown_image."""
-    return build_sound([("raw", "a"), ("delay", 0x600000), ("raw", "b")], {"a": sound_driver(1), "b": sound_driver(2)})
+    """A second, different driver is uploaded only after the observation window and its extension (ADR 0434, about 1,200 frames in all): the
+    build sees one image, the second epoch surfaces at run time as the typed z80_unknown_image."""
+    return build_sound([("raw", "a"), ("delay", 0xA00000), ("raw", "b")], {"a": sound_driver(1), "b": sound_driver(2)})
+
+
+def fixture_sound_start_epoch():
+    """A menu before the game: the second driver is uploaded once Start is pressed (ADR 0434)."""
+    return build_sound([("raw", "a"), ("start", None), ("raw", "b")], {"a": sound_driver(1), "b": sound_driver(2)})
 
 
 # --- ADR 0277: static-first Z80 producer fixtures ------------------------------------------------------------------------------
@@ -724,7 +737,7 @@ def fixture_static_kos_beyond_ram():
 FIXTURES = {"multi_epoch_dirty": fixture_multi_epoch_dirty, "bus_reset_probe": fixture_bus_reset_probe, "bus_reset_control": fixture_bus_reset_control,
             "sound_raw": fixture_sound_raw, "sound_multi_epoch": fixture_sound_multi_epoch, "sound_decoded": fixture_sound_decoded,
             "sound_smc": fixture_sound_smc, "sound_smc_fault": fixture_sound_smc_fault, "sound_smc_second_image": fixture_sound_smc_second_image, "sound_smc_dynamic": fixture_sound_smc_dynamic,
-            "sound_smc_dynamic_second_image": fixture_sound_smc_dynamic_second_image, "sound_tone": fixture_sound_tone, "sound_late_epoch": fixture_sound_late_epoch,
+            "sound_smc_dynamic_second_image": fixture_sound_smc_dynamic_second_image, "sound_tone": fixture_sound_tone, "sound_late_epoch": fixture_sound_late_epoch, "sound_start_epoch": fixture_sound_start_epoch,
             "sound_domestic_gated": fixture_sound_domestic_gated, "sound_domestic_gated_overseas_header": fixture_sound_domestic_gated_overseas_header,
             "static_kos": fixture_static_kos, "static_stub_driver": fixture_static_stub_driver, "static_kos_unrecognised": fixture_static_kos_unrecognised,
             "static_kos_work_ram": fixture_static_kos_work_ram, "static_ram_count": fixture_static_ram_count,

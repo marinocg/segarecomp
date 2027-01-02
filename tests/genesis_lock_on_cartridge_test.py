@@ -99,10 +99,13 @@ def main() -> int:
         assert r.returncode == 0 and "genesis_cartridge_sram_install" in source.read_text(), r.stderr[-500:]
         stop, full = t.run_program(str(compiler), root, source, work, "attached_sram", 4000)
         assert full and full["runtime"]["d"][1].endswith("a5"), (stop, full and full["runtime"]["d"])
-        # without the declaration the attached header is not consulted: the absolute store is an ordinary ROM write (rejected)
+        # without the declaration the attached header is not consulted: the absolute store is an ordinary ROM write, discarded (ADR 0354, 0433)
+        source = work / "undeclared.c"
         r = subprocess.run([str(binary), "emit-general-startup-bridge-c", "--rom", str(sram_image), "--reset-entry", "--rom-sha256",
-                            hashlib.sha256(bytes(rom)).hexdigest(), "--generated-c-output", str(work / "undeclared.c")], text=True, capture_output=True)
-        assert r.returncode != 0 and "rom_write_prohibited" in (r.stdout + r.stderr), (r.returncode, r.stdout[-300:])
+                            hashlib.sha256(bytes(rom)).hexdigest(), "--generated-c-output", str(source)], text=True, capture_output=True)
+        assert r.returncode == 0 and "genesis_cartridge_sram_install" not in source.read_text(), r.stderr[-500:]
+        stop, full = t.run_program(str(compiler), root, source, work, "undeclared", 4000)
+        assert full and full["runtime"]["d"][1].endswith("00"), (stop, full and full["runtime"]["d"])
     print("genesis_lock_on_cartridge_test: ok")
     return 0
 

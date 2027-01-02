@@ -295,7 +295,7 @@ GenesisRegionPruneResult prune_genesis_region_admission(const FrontendProgram &p
   // materialized RAM thunk has no cartridge source (`alias_source_address` is its own RAM address) and so stays keyed by that RAM address.
   const auto in_region = [&](std::uint32_t address, const FrontendAnalysis::ImmutableRomAotEntry &entry) {
     if (genesis_hybrid_admission_contains(regions, address)) return true;
-    return entry.execution_alias && !entry.materialized_ram_thunk && !entry.ram_jmp_live_operand && genesis_hybrid_admission_contains(regions, entry.alias_source_address & bus_mask);
+    return entry.execution_alias && !entry.materialized_ram_thunk && !entry.ram_jmp_live_operand && !entry.constructed_ram_routine && genesis_hybrid_admission_contains(regions, entry.alias_source_address & bus_mask);
   };
   for (const auto &[address, entry] : broad)
     if (in_region(address, *entry)) {
@@ -388,7 +388,7 @@ GenesisRegionPruneResult close_genesis_region_admission(const FrontendProgram &p
   result.universe_count = broad.size();
   const auto in_region = [&](std::uint32_t address, const FrontendAnalysis::ImmutableRomAotEntry &entry) {
     if (genesis_hybrid_admission_contains(regions, address)) return true;
-    return entry.execution_alias && !entry.materialized_ram_thunk && !entry.ram_jmp_live_operand && genesis_hybrid_admission_contains(regions, entry.alias_source_address & bus_mask);
+    return entry.execution_alias && !entry.materialized_ram_thunk && !entry.ram_jmp_live_operand && !entry.constructed_ram_routine && genesis_hybrid_admission_contains(regions, entry.alias_source_address & bus_mask);
   };
   std::set<std::uint32_t> admitted;
   std::vector<std::uint32_t> wave;

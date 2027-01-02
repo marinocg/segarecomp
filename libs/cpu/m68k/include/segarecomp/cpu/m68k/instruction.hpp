@@ -127,6 +127,9 @@ struct M68kEffectiveAddress {
   // rederive a PC base from an emitter-local instruction length or host
   // pointer.
   std::uint32_t pc_base_address{};
+  // ADR 0435: emission only, never set by decode or lift. Nonzero: the work-RAM offset of this `address_disp16` operand's own
+  // extension word, which the emitted body reads live instead of folding `displacement`.
+  std::uint32_t live_displacement_offset{};
 };
 // Per-instruction/per-operand-position legal-EA-mode bitmasks (decode-stage
 // legality only; see the contract's per-mnemonic "Legal EA-mode set" facts).

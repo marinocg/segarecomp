@@ -445,11 +445,19 @@ std::optional<FrontendProgram> make_genesis_bridge_startup_program(
   program.profile = M68kFrontendProfile::general_startup;
   program.image = {"bridge-generation-input", std::move(bytes), 0U};
   program.image.byte_length = program.image.bytes.size();
-  program.mapping_claims.push_back(
-      {"raw_cartridge_rom", {TargetAddressSpace::m68k_program, mapping_base},
-       {TargetAddressSpace::m68k_program,
-         static_cast<std::uint32_t>(mapping_end)},
-       {0U}, {program.image.bytes.size()}});
+  if (const auto gap = mapping_base == 0U && entry < program.image.bytes.size() / 2U ? genesis_header_rom_gap(program.image.bytes) : std::nullopt) {
+    // ADR 0433: the two pieces of a cartridge whose header declares the gap between them.
+    program.mapping_claims.push_back({"raw_cartridge_rom", {TargetAddressSpace::m68k_program, 0U},
+                                      {TargetAddressSpace::m68k_program, gap->begin}, {0U}, {gap->begin}});
+    program.mapping_claims.push_back({"raw_cartridge_rom", {TargetAddressSpace::m68k_program, gap->end},
+                                      {TargetAddressSpace::m68k_program, gap->end + gap->begin}, {gap->begin}, {program.image.bytes.size()}});
+  } else {
+    program.mapping_claims.push_back(
+        {"raw_cartridge_rom", {TargetAddressSpace::m68k_program, mapping_base},
+         {TargetAddressSpace::m68k_program,
+           static_cast<std::uint32_t>(mapping_end)},
+         {0U}, {program.image.bytes.size()}});
+  }
   // Reserve the first RAM longword for a nested JSR predecrement; a declared
   // synthetic-completion sentinel occupies the initial SSP slot above it.
   program.startup_ingress = M68kStartupIngress{

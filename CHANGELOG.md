@@ -43,6 +43,8 @@ Releases are published on the [Releases](../../releases) page. This file records
   software driver was tested.
 * **Freeze and Inspect** (F10, every console; ADR 0420) holds the game, goes on one picture at a time with **N**, and magnifies the pixels under the mouse with their colours. With CRT Television on it also shows what the filter made of
   them and why, and **Shift+F10** colours the whole picture by what blends and what does not while you play.
+* **More Genesis games build.** Cartridges in two pieces whose header says so (ADR 0433), games that upload their sound driver only after a menu (ADR 0434) and games that write a copy routine into work RAM (ADR 0435) used to be refused or
+  stopped. Nothing has to be chosen; choose **Update** on a game that did not work.
 * **Saturn games without a recompilation map (experimental).** (ADR 0424) A disc nobody made a map for can now be tried: Segarecomp finds the code on it by itself and builds it in **Compatibility** (the default) or **Optimized**, as
   on Genesis. It needs the Japanese BIOS 1.00 or the US BIOS 1.01a. The build runs the game for a moment to meet programs it unpacks from its disc; when you reach one it did not meet, the game stops, and the next build knows it. A map is still looked for first and used when there is one.
 * **Smooth Motion at high rates** costs a half to a third of what it did: 480 pictures a second in widescreen now also fits the heaviest case measured.

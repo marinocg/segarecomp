@@ -937,6 +937,11 @@ add_test(NAME genesis_cartridge_sram_generated_test COMMAND ${Python3_EXECUTABLE
 add_test(NAME genesis_rom_write_policy_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/genesis_rom_write_policy_test.py ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
 set_property(TEST genesis_rom_write_policy_test APPEND PROPERTY LABELS full fast)
+# ADR 0433: a cartridge in two pieces, with static stores into ROM, the licence register and a serial control read on its way.
+add_test(NAME genesis_two_piece_cartridge_generated_test COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/genesis_two_piece_cartridge_generated_test.py
+  $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST genesis_two_piece_cartridge_generated_test APPEND PROPERTY LABELS full fast)
 # SEG-153-T048 / ADR 0345: `MOVE.L #imm,-(A7)` manual-call return authority (production emit route, project-authored images, strict C11).
 add_test(NAME genesis_pushed_immediate_return_generated_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/genesis_pushed_immediate_return_generated_test.py
@@ -2076,6 +2081,11 @@ add_test(NAME genesis_static_ram_jmp_thunk_constructor_generated_test COMMAND ${
   $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
 set_property(TEST genesis_static_ram_jmp_thunk_constructor_generated_test APPEND PROPERTY LABELS full fast)
 set_property(TEST genesis_static_ram_jmp_thunk_constructor_generated_test PROPERTY TIMEOUT 600)
+# ADR 0435: a routine constructed in work RAM from constants, with live displacement operands.
+add_test(NAME genesis_constructed_ram_routine_generated_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/genesis_constructed_ram_routine_generated_test.py
+  $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST genesis_constructed_ram_routine_generated_test APPEND PROPERTY LABELS full fast)
+set_property(TEST genesis_constructed_ram_routine_generated_test PROPERTY TIMEOUT 600)
 # SEG-153-T044 (ADR 0340): finite instruction-word variants of an immutable-copy alias through the product decoder, lifter and emitter.
 add_test(NAME genesis_alias_instruction_variant_generated_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/genesis_alias_instruction_variant_generated_test.py
   $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})

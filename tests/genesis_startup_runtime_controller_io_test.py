@@ -320,9 +320,14 @@ int main(void) {
         value = UINT32_C(0);
         assert(genesis_route_access(&idle, idle_registers[idle_index], GENESIS_ACCESS_WORD,
                                      GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_FAIL);
-        value = UINT32_C(0);
+        /* ADR 0433: a BYTE read of a serial S-CTRL register gives that idle value back; a WORD read and the mapper register stay fail-closed. */
+        value = UINT32_C(0x5A);
         assert(genesis_route_access(&idle, idle_registers[idle_index], GENESIS_ACCESS_BYTE,
+                                     GENESIS_ACCESS_READ, &value, &stop) == (idle_index < 3U ? GENESIS_ACCESS_OK : GENESIS_ACCESS_FAIL));
+        assert(idle_index >= 3U || value == 0U);
+        assert(genesis_route_access(&idle, idle_registers[idle_index], GENESIS_ACCESS_WORD,
                                      GENESIS_ACCESS_READ, &value, &stop) == GENESIS_ACCESS_FAIL);
+        assert(memcmp(&idle, &idle_zero, sizeof(idle)) == 0);
       }
       /* Serial control: any non-zero value (a serial mode) is unsupported. */
       value = UINT32_C(0x00000080);

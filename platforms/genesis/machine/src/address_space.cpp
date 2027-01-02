@@ -104,6 +104,9 @@ M68kGenesisDeviceRoutingResult m68k_route_genesis_device_access(const M68kMemory
   if (request.direction == M68kMemoryAccessDirection::write && request.width == M68kMemoryAccessWidth::byte &&
       segarecomp_genesis_idle_control_register(request.address.value) != 0)
     return M68kDeviceRoutedAccess{request.direction};
+  if (request.direction == M68kMemoryAccessDirection::read && request.width == M68kMemoryAccessWidth::byte &&
+      segarecomp_genesis_serial_control_register(request.address.value) != 0)
+    return M68kDeviceRoutedAccess{request.direction};
   // SEG-153-T010: a BYTE write to a cartridge bank register ($A130F3-$A130FF, odd); the runtime owner admits only the identity
   // page number and refuses any remap, the static seam only defers the shape.
   if (request.direction == M68kMemoryAccessDirection::write && request.width == M68kMemoryAccessWidth::byte &&
@@ -162,6 +165,12 @@ M68kGenesisDeviceRoutingResult m68k_route_genesis_device_access(const M68kMemory
   // table (m68k_controller_io_access) keeps its USA NTSC policy value for non-routed (analysis-only) callers.
   if (request.direction == M68kMemoryAccessDirection::read && request.width == M68kMemoryAccessWidth::byte &&
       request.address.value == m68k_controller_io_version_register_address)
+    return M68kDeviceRoutedAccess{request.direction};
+  // The LONG store of the licence word at the TMSS register ($A14000) in a cartridge's own start code. It stands behind a test of the
+  // version register, so a console without TMSS (the modelled one) never executes it: the static seam defers the shape, and the
+  // runtime device owner keeps its typed stop for a program that does reach it.
+  if (request.address.value == UINT32_C(0x00A14000) && request.direction == M68kMemoryAccessDirection::write &&
+      request.width == M68kMemoryAccessWidth::long_word)
     return M68kDeviceRoutedAccess{request.direction};
   if (request.address.value >= m68k_controller_io_region_end || end <= m68k_controller_io_region_begin)
     return DirectFlowDiagnostic::unmapped_data_access;

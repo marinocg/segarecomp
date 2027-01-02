@@ -652,7 +652,12 @@ std::optional<DirectFlowDiagnostic> m68k_classify_general_memory_access(
     // the typed Genesis seam.  In particular, controller writes must not be
     // silently relabelled as generic unmapped accesses.
     const auto operand_mappings = claims(program.mapping_claims, address);
-    if (!operand_mappings.empty()) return DirectFlowDiagnostic::rom_write_prohibited;
+    // ADR 0354: a store whose whole width lies in the cartridge is the runtime owner's (discarded, or a typed stop under the strict policy),
+    // exactly like the same store through a register. One that leaves the cartridge stays a static rejection.
+    if (!operand_mappings.empty())
+      return genesis_static_store_in_cartridge(program.mapping_claims, address, static_cast<std::uint32_t>(width))
+                 ? std::nullopt
+                 : std::optional{DirectFlowDiagnostic::rom_write_prohibited};
     if (m68k_startup_ram_range_in_range(address, static_cast<std::uint32_t>(width))) return std::nullopt;
     const auto routed = m68k_route_genesis_device_access(
         M68kMemoryAccessRequest{{TargetAddressSpace::m68k_program, address}, width, direction, provenance});
@@ -4675,7 +4680,13 @@ FrontendResult discover_m68k_general_startup(const FrontendProgram &program) {
           prefix.static_memory_facts.push_back(std::move(fact));
           return;
         }
-        if (mapped.size() != 1U || direction == M68kMemoryAccessDirection::write) return;
+        if (direction == M68kMemoryAccessDirection::write) {
+          if (!genesis_static_store_in_cartridge(program.mapping_claims, address, static_cast<std::uint32_t>(decoded.size))) return;
+          fact.region = M68kAbsoluteOperandRegion::routed_device;
+          prefix.static_memory_facts.push_back(std::move(fact));
+          return;
+        }
+        if (mapped.size() != 1U) return;
         const auto &claim = *mapped.front();
         const auto local = static_cast<std::size_t>(claim.image_begin.value + address - claim.target_begin.value);
         const auto width = static_cast<std::size_t>(decoded.size);
@@ -6188,11 +6199,9 @@ FrontendResult discover_m68k_general_startup(const FrontendProgram &program) {
     // block whose edge target is not a retained entry, the frontier, or a
     // still-represented sibling. Tolerating exactly that orphan case (no edge
     // in the pruned prefix targets it, and it is not itself a retained
-    // frontier) lets a Phase B round emit its expanded prefix rather than
-    // failing the whole translation closed, without weakening the invariant
-    // for any sibling an actual retained edge still points at. The single-seed
-    // path keeps the exact pre-existing strict equality, so its behavior stays
-    // byte-identical.
+    // frontier) lets a round emit its prefix rather than failing the whole
+    // translation closed, without weakening the invariant for any sibling an
+    // actual retained edge still points at.
     // SEG-007-T214 / ADR-0028 §9: an obligated target this closure represented
     // via its own newly-constructed typed frontier (`authoritative_exact_
     // closure_represented_addresses`) is an INTENTIONAL retained frontier, not
@@ -6203,7 +6212,9 @@ FrontendResult discover_m68k_general_startup(const FrontendProgram &program) {
     sibling_addresses_with_closure.insert(authoritative_exact_closure_represented_addresses.begin(),
                                            authoritative_exact_closure_represented_addresses.end());
     if (retained_addresses != sibling_addresses_with_closure) {
-      bool tolerable = seeds.size() > 1U;
+      // The same two proofs hold for a single-seed walk: a candidate that became an ordinary retained block, or that no retained edge
+      // targets, is represented. Such a program was refused as a whole before; an accepted one never reaches this branch.
+      bool tolerable = true;
       for (const auto address : sibling_addresses_with_closure) {
         if (retained_addresses.contains(address)) continue;
         // ADR-0038 may turn a formerly non-retained candidate frontier into
@@ -6499,6 +6510,20 @@ std::vector<Address> genesis_static_ram_jmp_thunk_constructor_slots(const Fronte
   return result;
 }
 
+// Where a relative branch or call at `address` goes: its displacement is a word, or a byte in the short form.
+Address genesis_relative_target(const M68kIrOperation &operation, Address address) {
+  const auto raw = operation.source_ea.immediate_value;
+  return m68k_branch_target(address, operation.size == M68kMemoryAccessWidth::byte ? static_cast<std::int32_t>(static_cast<std::int8_t>(raw))
+                                                                                    : static_cast<std::int32_t>(static_cast<std::int16_t>(raw)));
+}
+
+// `operation` falls through to the next one and leaves Dreg alone (register-only moves and address loads; everything else is not believed).
+bool genesis_only_advances_past(const M68kIrOperation &operation, std::uint8_t reg) {
+  if (operation.kind == M68kIrKind::write_moveq) return static_cast<std::uint8_t>(operation.destination) != reg;
+  return (operation.kind == M68kIrKind::load_effective_address || operation.kind == M68kIrKind::write_move || operation.kind == M68kIrKind::write_movea) &&
+         (operation.destination_ea.mode != M68kEaMode::data_register || operation.destination_ea.reg != reg);
+}
+
 std::vector<Address> genesis_static_ram_jmp_thunk_candidates(const FrontendProgram &program, const FrontendAnalysis &analysis) {
   std::set<Address> roots;
   if (analysis.irq6_vector_in_work_ram) roots.insert(analysis.irq6_vector_ram_entry);
@@ -6531,6 +6556,176 @@ std::vector<Address> genesis_static_ram_jmp_thunk_candidates(const FrontendProgr
     if (std::find(result.begin(), result.end(), slot) == result.end()) result.push_back(slot);
   std::sort(result.begin(), result.end());
   return result;
+}
+
+// ADR 0435: a routine that the cartridge constructs in work RAM from constants alone (an unrolled copy routine, written by counted loops).
+// A constructor is straight code with closed loops: from its first instruction to the store of the RTS that ends the routine, every value it
+// stores and every count and condition it uses is a constant (immediate, or read from the cartridge through the PC). It is carried out here,
+// step by step and bounded; whatever is not one of the few forms below, or needs a value that is not known, yields nothing.
+// The one value a caller may bring is a loop count: a constant MOVEQ #n,Dn shortly before every direct call, on which all calls agree.
+// A program may rewrite the displacement of a d16(An) source inside the routine, so that word is a live operand; every other byte is guarded.
+// Evidence is the compiled cartridge code itself, and the run-time guard stays the authority.
+constexpr std::uint32_t genesis_constructed_routine_max_bytes = 4096U;
+constexpr unsigned genesis_constructor_max_steps = 4096U;
+constexpr unsigned genesis_constructor_max_lead = 4U;   // constant loads before the LEA of the routine's address
+
+using GenesisAotEntries = std::map<Address, FrontendAnalysis::ImmutableRomAotEntry>;
+struct GenesisConstructedRoutine { Address base{}; std::vector<std::uint8_t> bytes; };
+
+std::vector<std::pair<Address, std::vector<std::uint8_t>>> genesis_constructed_ram_routines(const FrontendProgram &program, const GenesisAotEntries &entries) {
+  using Registers = std::array<std::optional<std::uint32_t>, 8>;
+  const auto at = [&](Address address) -> const M68kIrOperation * {
+    const auto found = entries.find(address);
+    return found == entries.end() || found->second.execution_alias ? nullptr : &found->second.operation;
+  };
+  const auto after = [](const M68kIrOperation &operation) { return operation.provenance.source.address.value + static_cast<Address>(operation.provenance.length.value); };
+  const auto rom_value = [&](std::uint32_t from, bool is_long) -> std::optional<std::uint32_t> {
+    const auto high = genesis_immutable_rom_word(program, from);
+    if (!high || !is_long) return high ? std::optional<std::uint32_t>{*high} : std::nullopt;
+    const auto low = genesis_immutable_rom_word(program, from + 2U);
+    if (!low) return std::nullopt;
+    return (static_cast<std::uint32_t>(*high) << 16U) | *low;
+  };
+  const auto pc_address = [](const M68kEffectiveAddress &ea) { return (ea.pc_base_address + static_cast<std::uint32_t>(static_cast<std::int32_t>(ea.displacement))) & UINT32_C(0x00FFFFFF); };
+  // `data` holds what the caller brings. Returns the routine once its RTS has been stored.
+  const auto carry_out = [&](Address start, Registers data) -> std::optional<GenesisConstructedRoutine> {
+    Registers pointer{};
+    std::array<bool, 8> word_only{};   // the register was not known when a word was moved into it: only that word is
+    std::optional<bool> zero;
+    GenesisConstructedRoutine made;
+    const auto *step = at(start);
+    for (unsigned budget = 0U; step != nullptr && budget < genesis_constructor_max_steps; ++budget) {
+      const auto &from = step->source_ea;
+      const auto &to = step->destination_ea;
+      const Address here = step->provenance.source.address.value;
+      const bool is_long = step->size == M68kMemoryAccessWidth::long_word;
+      const M68kIrOperation *next = at(after(*step));
+      if (step->size == M68kMemoryAccessWidth::byte && step->kind != M68kIrKind::write_moveq && step->kind != M68kIrKind::general_branch && step->kind != M68kIrKind::dbcc_loop) return std::nullopt;
+      const auto branch = [&] { return at(genesis_relative_target(*step, here)); };
+      if (step->kind == M68kIrKind::write_moveq) {
+        data[static_cast<std::uint8_t>(step->destination) & 7U] = static_cast<std::uint32_t>(static_cast<std::int32_t>(step->operand));
+        word_only[static_cast<std::uint8_t>(step->destination) & 7U] = false;
+        zero = step->operand == 0;
+      } else if (step->kind == M68kIrKind::load_effective_address) {
+        std::uint8_t reg = 0U;
+        const auto address = genesis_constant_address_of_lea(*step, reg);
+        if (!address) return std::nullopt;
+        pointer[reg] = *address;
+      } else if (step->kind == M68kIrKind::movem_transfer) {
+        if (step->movem_direction != M68kMovemDirection::memory_to_registers || !is_long || from.mode != M68kEaMode::pc_disp16 || (step->movem_register_mask & 0xFF00U) != 0U) return std::nullopt;
+        std::uint32_t address = pc_address(from);
+        for (unsigned reg = 0U; reg < 8U; ++reg)
+          if ((step->movem_register_mask >> reg & 1U) != 0U) { data[reg] = rom_value(address, true); word_only[reg] = false; if (!data[reg]) return std::nullopt; address += 4U; }
+      } else if (step->kind == M68kIrKind::write_move) {
+        std::optional<std::uint32_t> value;
+        if (from.mode == M68kEaMode::immediate) value = from.immediate_value;
+        else if (from.mode == M68kEaMode::pc_disp16) value = rom_value(pc_address(from), is_long);
+        else if (from.mode == M68kEaMode::data_register) value = is_long && word_only[from.reg & 7U] ? std::nullopt : data[from.reg & 7U];
+        else return std::nullopt;
+        if (value && !is_long) *value &= 0xFFFFU;
+        if (to.mode == M68kEaMode::data_register) {
+          auto &target = data[to.reg & 7U];
+          word_only[to.reg & 7U] = value && !is_long && (!target || word_only[to.reg & 7U]);
+          target = !value ? std::nullopt : is_long ? value : std::optional<std::uint32_t>{(target.value_or(0U) & UINT32_C(0xFFFF0000)) | *value};
+          if (value) zero = *value == 0U; else zero.reset();
+        } else if (to.mode == M68kEaMode::address_postinc || to.mode == M68kEaMode::address_indirect) {
+          auto &target = pointer[to.reg & 7U];
+          const std::uint32_t width = is_long ? 4U : 2U;
+          if (!value || !target || *target < UINT32_C(0x00E00000) || (*target & 1U) != 0U) return std::nullopt;
+          const Address place = UINT32_C(0x00FF0000) | (*target & UINT32_C(0xFFFF));
+          if (made.bytes.empty()) made.base = place;
+          if (place != made.base + made.bytes.size() || made.bytes.size() + width > genesis_constructed_routine_max_bytes || static_cast<std::uint64_t>(place) + width > genesis_alias_work_ram_end) return std::nullopt;
+          for (std::uint32_t shift = width * 8U; shift != 0U; shift -= 8U) made.bytes.push_back(static_cast<std::uint8_t>(*value >> (shift - 8U)));
+          if (width == 2U && *value == 0x4E75U) return made;
+          if (to.mode != M68kEaMode::address_postinc) return std::nullopt;
+          *target += width;
+          zero = *value == 0U;
+        } else return std::nullopt;
+      } else if (step->kind == M68kIrKind::subtract_quick || step->kind == M68kIrKind::add_quick) {
+        if (to.mode != M68kEaMode::data_register || (is_long && word_only[to.reg & 7U])) return std::nullopt;
+        auto &target = data[to.reg & 7U];
+        if (target) {
+          const std::uint32_t result = step->kind == M68kIrKind::subtract_quick ? *target - from.immediate_value : *target + from.immediate_value;
+          target = is_long ? result : (*target & UINT32_C(0xFFFF0000)) | (result & 0xFFFFU);
+          zero = (is_long ? *target : *target & 0xFFFFU) == 0U;
+        } else zero.reset();
+      } else if (step->kind == M68kIrKind::test_operand) {
+        if (from.mode != M68kEaMode::data_register || (is_long && word_only[from.reg & 7U])) return std::nullopt;
+        const auto &value = data[from.reg & 7U];
+        if (value) zero = (is_long ? *value : *value & 0xFFFFU) == 0U; else zero.reset();
+      } else if (step->kind == M68kIrKind::general_branch) {
+        if (step->condition == M68kCondition::always) next = branch();
+        else if ((step->condition != M68kCondition::eq && step->condition != M68kCondition::ne) || !zero) return std::nullopt;
+        else if (*zero == (step->condition == M68kCondition::eq)) next = branch();
+      } else if (step->kind == M68kIrKind::dbcc_loop) {
+        if (step->condition != M68kCondition::never || to.mode != M68kEaMode::data_register || !data[to.reg & 7U]) return std::nullopt;
+        auto &count = *data[to.reg & 7U];
+        count = (count & UINT32_C(0xFFFF0000)) | ((count - 1U) & 0xFFFFU);
+        if ((count & 0xFFFFU) != 0xFFFFU) next = branch();
+      } else return std::nullopt;
+      step = next;
+    }
+    return std::nullopt;
+  };
+  // Where a constructor may begin: the LEA of a work-RAM address, or up to a few constant loads that run into it.
+  std::map<Address, std::vector<Address>> begins;   // the LEA -> its possible beginnings, the earliest first
+  for (const auto &[address, entry] : entries) {
+    std::uint8_t reg = 0U;
+    if (entry.execution_alias || entry.operation.kind != M68kIrKind::load_effective_address) continue;
+    const auto destination = genesis_constant_address_of_lea(entry.operation, reg);
+    if (!destination || *destination < UINT32_C(0x00E00000) || (*destination & 1U) != 0U) continue;
+    std::vector<Address> chain{address};
+    for (unsigned lead = 0U; lead < genesis_constructor_max_lead; ++lead) {
+      const M68kIrOperation *before = nullptr;
+      for (Address back = 2U; back <= 10U && back <= chain.back() && before == nullptr; back += 2U) {
+        const auto *candidate = at(chain.back() - back);
+        if (candidate != nullptr && after(*candidate) == chain.back() && candidate->source_ea.mode == M68kEaMode::pc_disp16 &&
+            (candidate->kind == M68kIrKind::movem_transfer || (candidate->kind == M68kIrKind::write_move && candidate->destination_ea.mode == M68kEaMode::data_register)))
+          before = candidate;
+      }
+      if (before == nullptr) break;
+      chain.push_back(before->provenance.source.address.value);
+    }
+    std::reverse(chain.begin(), chain.end());
+    begins.emplace(address, std::move(chain));
+  }
+  // The loop count that every direct call of a constructor brings in a register: constructor -> register -> the counts (0: unknown).
+  std::map<Address, std::array<std::set<std::uint32_t>, 8>> counts;
+  for (const auto &[address, entry] : entries) {
+    if (entry.execution_alias) continue;
+    const auto &call = entry.operation;
+    Address callee = 0U;
+    if (call.kind == M68kIrKind::bsr_call) callee = genesis_relative_target(call, address);
+    else if (call.kind == M68kIrKind::call_general && (call.source_ea.mode == M68kEaMode::absolute_word || call.source_ea.mode == M68kEaMode::absolute_long)) callee = call.source_ea.absolute_address & UINT32_C(0x00FFFFFF);
+    else continue;
+    if (begins.find(callee) == begins.end()) continue;
+    for (std::uint8_t reg = 0U; reg < 8U; ++reg) {
+      std::uint32_t count = 0U;
+      for (Address back = 2U; back <= 16U && back <= address && count == 0U; back += 2U) {
+        const auto *load = at(address - back);
+        if (load == nullptr || load->kind != M68kIrKind::write_moveq || static_cast<std::uint8_t>(load->destination) != reg || load->operand <= 0) continue;
+        const auto *step = at(after(*load));
+        while (step != nullptr && step->provenance.source.address.value < address && genesis_only_advances_past(*step, reg)) step = at(after(*step));
+        if (step == &call) count = static_cast<std::uint32_t>(load->operand);
+      }
+      counts[callee][reg].insert(count);
+    }
+  }
+  std::vector<std::pair<Address, std::vector<std::uint8_t>>> routines;
+  for (const auto &[address, chain] : begins) {
+    std::optional<GenesisConstructedRoutine> made;
+    for (const Address begin : chain) if (!made) made = carry_out(begin, {});
+    if (!made) {
+      const auto called = counts.find(address);
+      if (called == counts.end()) continue;
+      Registers brought{};
+      for (std::uint8_t reg = 0U; reg < 8U; ++reg)
+        if (called->second[reg].size() == 1U && *called->second[reg].begin() != 0U) brought[reg] = *called->second[reg].begin();
+      made = carry_out(address, brought);
+    }
+    if (made && made->bytes.size() >= 10U) routines.emplace_back(made->base, std::move(made->bytes));
+  }
+  return routines;
 }
 
 }  // namespace
@@ -6758,6 +6953,41 @@ bool populate_immutable_rom_aot_entries(const FrontendProgram &program,
     FrontendAnalysis::ImmutableRomAotEntry candidate{*decoded, operation, claim, true, execution};
     candidate.ram_jmp_live_operand = true;
     entries.emplace(execution, std::move(candidate));
+  }
+  // ADR 0435: the instructions of routines constructed in work RAM by a counted loop of constants. All of a routine or nothing: every
+  // instruction decodes and lifts, only falls through to the next, and the last is the RTS. An address with another identity is left alone.
+  for (const auto &[base, bytes] : genesis_constructed_ram_routines(program, entries)) {
+    std::vector<FrontendAnalysis::ImmutableRomAotEntry> built;
+    bool whole = true;
+    for (std::size_t offset = 0U; whole && offset < bytes.size();) {
+      const Address execution = base + static_cast<Address>(offset);
+      DecodeSource source{CpuVariant::mc68000, {TargetAddressSpace::m68k_program, execution}, MoveqImageOffset{0U}};
+      auto decoded_result = decode_m68k_instruction(std::span<const std::uint8_t>(bytes).subspan(offset), source, M68kDecodeProfile::general_startup);
+      auto *decoded = std::get_if<M68kDecodedInstruction>(&decoded_result);
+      if (decoded == nullptr || decoded->raw_bytes.size() != decoded->provenance.length.value) { whole = false; break; }
+      const auto operation = lift_m68k_instruction(*decoded);
+      const std::size_t length = decoded->raw_bytes.size();
+      const bool last = offset + length == bytes.size();
+      const auto effect = m68k_operation_effect(operation);
+      whole = length >= 2U && m68k_operation_is_immutable_rom_aot_safe(operation, return_target_authority_available) &&
+              (last ? operation.kind == M68kIrKind::return_from_subroutine : effect.pc == M68kPcEffectKind::advance && effect.stack == M68kStackEffectKind::none);
+      for (auto other = entries.lower_bound(execution >= 10U ? execution - 10U : 0U); whole && other != entries.end() && other->first < execution + length; ++other)
+        if (static_cast<std::uint64_t>(other->first) + other->second.decoded.provenance.length.value > execution)
+          whole = other->first == execution && other->second.constructed_ram_routine && same_decoded(other->second.decoded, *decoded);
+      if (!whole) break;
+      MappingClaim claim;
+      claim.name = "constructed_work_ram_routine";
+      claim.target_begin = {TargetAddressSpace::m68k_program, execution};
+      claim.target_end = {TargetAddressSpace::m68k_program, execution + static_cast<Address>(length)};
+      claim.image_begin = {0U};
+      claim.image_end = {static_cast<std::uint64_t>(length)};
+      FrontendAnalysis::ImmutableRomAotEntry candidate{*decoded, operation, claim, true, execution};
+      candidate.constructed_ram_routine = true;
+      candidate.live_displacement = length == 4U && operation.source_ea.mode == M68kEaMode::address_disp16;
+      built.push_back(std::move(candidate));
+      offset += length;
+    }
+    if (whole) for (auto &candidate : built) entries.emplace(candidate.decoded.provenance.source.address.value, std::move(candidate));
   }
   // ADR 0097 amendment: materialized work-RAM JMP thunks. The bounded-build-time-materialization images own their exact bytes;
   // the CPU-owned decoder and lifter produce the identity (execution-relative provenance, semantics and timing), and the entry
