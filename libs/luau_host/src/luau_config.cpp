@@ -225,7 +225,7 @@ HostConfig scd_scheduled_host_config(const mod::Manifest &manifest) { return res
 namespace {
 // ADR 0403: what the Saturn scheduled path serves, to a script and to a native provider alike.
 const std::vector<std::string> kSaturnScheduled = {"host.log", "memory.read.sh2.high_ram", "memory.read.sh2.low_ram", "memory.write.sh2.high_ram", "memory.write.sh2.low_ram",
-                                                   "input.read", "input.intercept", "state.mod", "drawing.read", "drawing.edit"};
+                                                   "input.read", "input.intercept", "state.mod", "drawing.read", "drawing.edit", "disc.change"};
 }
 
 std::optional<mod::Rejection> saturn_scheduled_support(const mod::Package &package) {

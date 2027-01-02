@@ -29,6 +29,13 @@
      "sha256": "2619ed2bc6a845b9e6489f0aa08fd71b59d2ba4388b1188eea928412338491f2",
      "change": "additive",
      "note": "ADR 0403: sega.drawing (count, get, find, hide, move, pin, image), Saturn only; the type SaturnSpace; sega.input.set takes the Saturn pad's 13 bits there. Nothing changes for other platforms."
+    },
+    {
+     "revision": 3,
+     "tier": "beta",
+     "sha256": "9668a3260d8984b83dfa2fd20f1ddcb37013089f7256fedef1fd29fac9f38f5c",
+     "change": "additive",
+     "note": "ADR 0433: sega.disc (number, count, change), Saturn only. Nothing changes for other platforms."
     }
    ]
   },
@@ -208,6 +215,13 @@
      "sha256": "295077af51d7542bac41fca6c5d4388c2a60792a22466610251c49a4cb70f9f2",
      "change": "clarification",
      "note": "Comments only: online play, its connection display and the faster processor are ADR 0427, 0428 and 0429 (0420 to 0422 before the merge, never released)."
+    },
+    {
+     "revision": 21,
+     "tier": "stable-additive",
+     "sha256": "578c0f89a5a5c1acb5178f6015e5c8ebedb52b3895039ad21c4bd0ccd8e029b1",
+     "change": "additive",
+     "note": "Minor 10, before its first release (ADR 0433): capability disc.change (25), SegaSaturnDiscApi and the field disc at the end of SegaSaturnFeatures. Nothing else moves."
     }
    ]
   },
@@ -357,6 +371,13 @@
      "sha256": "bcd2d295abd980a1f597e6d1d24767408dc1886da6373a67a011ef1c1339e02a",
      "change": "clarification",
      "note": "Comments only: online play, its connection display and the faster processor are ADR 0427, 0428 and 0429 (0420 to 0422 before the merge, never released)."
+    },
+    {
+     "revision": 12,
+     "tier": "beta",
+     "sha256": "df7710a3a67318d1c663a44948ab68235996c012dec3e4508d075e51f76dfa01",
+     "change": "additive",
+     "note": "ADR 0433: disc.change (25), experimental on Saturn and unsupported elsewhere."
     }
    ]
   },

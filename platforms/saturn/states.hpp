@@ -13,6 +13,7 @@ extern "C" {
 
 class States {
   sat_machine *machine = nullptr;
+  Discs *discs = nullptr;
   const std::array<uint8_t, 32> *program = nullptr;
   Painter *painter = nullptr;
   Display *display = nullptr;
@@ -47,7 +48,7 @@ class States {
     auto &s = *static_cast<States *>(ctx);
     int w = 0, h = 0;
     s.picture(w, h);
-    const char *bad = save_state(*s.machine, *s.program, static_cast<unsigned>(w),
+    const char *bad = save_state(*s.machine, *s.discs, *s.program, static_cast<unsigned>(w),
                                  static_cast<unsigned>(h), s.small.data(), data, size);
     if (bad)
       say(why, cap, bad);
@@ -58,9 +59,9 @@ class States {
       *info = {from.tick / (SAT_HZ / 1000), static_cast<uint16_t>(from.width),
                static_cast<uint16_t>(from.height), from.picture};
   }
-  static int peek(void *, const uint8_t *data, size_t size, SvStateInfo *info) {
+  static int peek(void *ctx, const uint8_t *data, size_t size, SvStateInfo *info) {
     sat_state_info header{};
-    if (read_state(data, size, &header))
+    if (read_state(*static_cast<States *>(ctx)->discs, data, size, &header))
       return -1;
     fill(header, info);
     return 0;
@@ -68,7 +69,7 @@ class States {
   static int check(void *ctx, const uint8_t *data, size_t size, SvStateInfo *info, char *why,
                    size_t cap) {
     auto &s = *static_cast<States *>(ctx);
-    if (const char *bad = load_state(*s.machine, *s.program, data, size, false)) {
+    if (const char *bad = load_state(*s.machine, *s.discs, *s.program, data, size, false)) {
       say(why, cap, bad);
       return -1;
     }
@@ -76,7 +77,7 @@ class States {
   }
   static int restore(void *ctx, const uint8_t *data, size_t size, char *why, size_t cap) {
     auto &s = *static_cast<States *>(ctx);
-    const char *bad = load_state(*s.machine, *s.program, data, size, true);
+    const char *bad = load_state(*s.machine, *s.discs, *s.program, data, size, true);
     if (bad)
       say(why, cap, bad);
     return bad ? -1 : 0;
@@ -97,9 +98,9 @@ public:
   }
 
   // `program` must outlive this. Without a save file there are no slots. A replay has neither.
-  void start(sat_machine &m, const std::array<uint8_t, 32> &identity, Painter &p, Display &d,
-             const std::string &save, bool replay) {
-    machine = &m, program = &identity, painter = &p, display = &d;
+  void start(sat_machine &m, Discs &set, const std::array<uint8_t, 32> &identity, Painter &p,
+             Display &d, const std::string &save, bool replay) {
+    machine = &m, discs = &set, program = &identity, painter = &p, display = &d;
     SvStateServiceConfig config{};
     config.ops = {this, capture, peek, check, restore, restored, playtime};
     std::string folder;

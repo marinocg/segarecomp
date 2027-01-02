@@ -64,6 +64,9 @@ map's derivations (see *Building with derivations*); no memory dump is used for 
   and the file's exact size; `system-area` is the start of the track (at most 16 blocks);
   `firmware` is the whole firmware image and its digest must equal `identity.firmware`.
   Ids are unique lowercase tokens.
+- **Several discs.** `identity.discs` lists the further discs of the game in order, each `{"sha256": ...}`, at most seven.
+  A source on one of them says which (`"disc": 2`). A file that is the same on several discs is one source
+  ([ADR 0433](../decisions/0433-a-saturn-game-on-several-discs.md)).
 - **Images.** The segments of an image are concatenated in order: a source range
   (`source`, `offset`, `length`, inside the source, which may be a derivation) or a zero fill
   (`zero`). The digest is of the composed bytes. An image using a derivation whose output
@@ -85,8 +88,8 @@ map's derivations (see *Building with derivations*); no memory dump is used for 
   `wide` (optional) lists the comparisons, and the multiplications for them, by which the program leaves out what lies beyond the edge of the screen:
   `{"offset": "0xb746", "register": "r4", "scale": "+1"}`. For a wider picture the register reads there, and only there, as its
   value plus `scale` times the dots added on one side (`-1` for a left edge, `+65536` for a value in 16.16). With `"per": "32"` (2 to 256) it is
-  `scale` for every started 32 dots, for a title that counts in blocks. Additions, `AND` and `EXTU.W` are admitted too, for a margin that is added before
-  the comparison. At the console's width the program is the same with and without them ([ADR 0401](../decisions/0401-saturn-widescreen.md),
+  `scale` for every started 32 dots, for a title that counts in blocks. Additions, `SUB`, `AND` and `EXTU.W` are admitted too, for a margin that is added before
+  the comparison, or for the edge of a view that the program computes once and stores for all its comparisons. At the console's width the program is the same with and without them ([ADR 0401](../decisions/0401-saturn-widescreen.md),
   [ADR 0412](../decisions/0412-saturn-fourth-title-and-widescreen-maps-of-2d-games.md)).
 - **Derived.** Optional. Bytes the guest computes before running them (an unpacked or
   relocated module) are not stored: a derivation names one call of compiled code of its
@@ -125,6 +128,7 @@ A program packed on the disc has no translation until the game has unpacked it. 
 moment, without a window, first as it is and then pressing its buttons, and compiles what it meets, up to twelve times (`--explore <runs>`, 0 for never). What only a
 player reaches stops the game; a program run with `--found=DIR` leaves that code in the folder, and
 `saturn build --found DIR` compiles it. The launcher does both. The folder holds the game's memory: keep it to yourself.
+A game on several discs is built with `--disc` once for each, in order, with a map or without.
 A `--mode` with a map widens what the map lists in the same way.
 
 ## Trust

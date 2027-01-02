@@ -81,6 +81,7 @@ runtime never decodes which overlay is resident.
 |---|---|---|---|
 | `sh2.high_ram` (1 MiB, `0x06000000`) | both SH-2 | R `memory.read.sh2.high_ram`, W `memory.write.sh2.high_ram` | big-endian; 8/16/32, even-aligned; declared ranges; reset, frame-begin, input, post-input, frame-end; a write reaches cached lines |
 | `sh2.low_ram` (1 MiB, `0x00200000`) | both SH-2 | R `memory.read.sh2.low_ram`, W `memory.write.sh2.low_ram` | the same |
+| the disc drive | CD block | frame-begin, post-input, frame-end: `disc.change` | the console is switched off and on with another disc of the game |
 | the drawing list | VDP1 | `render`: R `drawing.read`, edits `drawing.edit` | presentation only, with the hardware renderer |
 
 No disc edits, guest code, hooks, sets, VDP2 or sound. Tests: `tests/saturn_native_test.py`, `tests/saturn_hardware_test.cpp`.

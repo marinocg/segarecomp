@@ -31,6 +31,7 @@ The `sha256s` of `[bios]` are the BIOS images it works with; the launcher requir
 | `input.read`, `input.intercept` | the pads of ports 1 and 2 (`SEGA_SATURN_BUTTON_*` of [the header](../../platforms/saturn/sdk/segarecomp_mod_saturn.h)) |
 | `drawing.read` | the picture's sprites and polygons, in the order they are drawn |
 | `drawing.edit` | hide, move, pin to an edge of the window, or draw an image instead |
+| `disc.change` | which disc of the game is in the drive, and another one in its place |
 | `state.mod` | a state of its own, kept in save states and rewind; native code that writes memory or intercepts the pads must declare it |
 | `host.log` | lines on stderr |
 
@@ -57,6 +58,18 @@ end
 
 Many games load textures to other places in each stage, or change a sprite's address between pictures. Test a rule everywhere the display appears. To find one, log
 `source`, `mode` and the corners of the entries near the place you see them.
+
+### A game on several discs
+
+A recompilation map can name all discs of a game; the program then holds all of them ([ADR 0433](../decisions/0433-a-saturn-game-on-several-discs.md)).
+`sega.disc.number()` is the disc in the drive, `sega.disc.count()` how many there are. `sega.disc.change(n)` switches the console off, puts disc *n* in and switches it on
+again. Backup RAM and the script's own variables stay, so a script can see that the game asks for the next disc, change it, and go on from the save:
+
+```lua
+function frame_end(frame)
+    if asks_for_disc(2) then sega.disc.change(2) end
+end
+```
 
 `[presentation]` states what the mod starts with: `widescreen = "enhanced_gameplay"` and `renderer = "hardware"`.
 

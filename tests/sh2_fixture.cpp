@@ -266,7 +266,9 @@ int main(int argc, char **argv) {
                        i.effect == Effect::cmp_ge || i.effect == Effect::cmp_gt ||
                        i.effect == Effect::mul_l || i.effect == Effect::muls_w ||
                        i.effect == Effect::dmulu_l ||
-                       ((i.effect == Effect::add || i.effect == Effect::bit_and) && i.n != i.m);
+                       ((i.effect == Effect::add || i.effect == Effect::subtract ||
+                         i.effect == Effect::bit_and) &&
+                        i.n != i.m);
       if (two || i.effect == Effect::cmp_pl || i.effect == Effect::cmp_pz ||
           i.effect == Effect::add_constant || i.effect == Effect::extu_w)
         code.wide.push_back(

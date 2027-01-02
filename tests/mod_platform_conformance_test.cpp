@@ -99,7 +99,7 @@ std::vector<Row> make_rows() {
     for (const char *s : kScenarios) r.expect[s] = "pass";
     for (const char *s : {"phase_ordering", "typed_guest_access", "mod_state_round_trip"}) r.expect[s] = "E_RUNTIME_UNAVAILABLE";
     r.expect["audio_command_mapping"] = "E_CAPABILITY_UNSUPPORTED";
-    for (const char *c : {"host.log", "memory.read.sh2.high_ram", "memory.write.sh2.high_ram", "memory.read.sh2.low_ram", "memory.write.sh2.low_ram", "input.read", "input.intercept", "state.mod", "drawing.read", "drawing.edit"})
+    for (const char *c : {"host.log", "memory.read.sh2.high_ram", "memory.write.sh2.high_ram", "memory.read.sh2.low_ram", "memory.write.sh2.low_ram", "input.read", "input.intercept", "state.mod", "drawing.read", "drawing.edit", "disc.change"})
       r.declared_capabilities[c] = "experimental";
     rows.push_back(r);
   }

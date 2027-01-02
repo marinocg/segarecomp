@@ -17,7 +17,8 @@ const uint64_t sat_mod_required[2] = {CAP(SEGA_MOD_CAP_MEMORY_READ) |
                                       CAP(SEGA_MOD_CAP_INPUT_READ) |
                                       CAP(SEGA_MOD_CAP_INPUT_INTERCEPT) |
                                       CAP(SEGA_MOD_CAP_STATE_MOD) | CAP(SEGA_MOD_CAP_DRAWING_READ) |
-                                      CAP(SEGA_MOD_CAP_DRAWING_EDIT)},
+                                      CAP(SEGA_MOD_CAP_DRAWING_EDIT) |
+                                      CAP(SEGA_MOD_CAP_DISC_CHANGE)},
                sat_mod_optional[2] = {0};
 const uint32_t sat_mod_reads = 6, sat_mod_writes = 2; // both read, high RAM written
 const uint32_t sat_mod_state_schema = 7, sat_mod_range_count = 3;
@@ -99,6 +100,12 @@ static void wrong_image(const SegaModHost *h) {
   const SegaSaturnDrawingApi *d = ((const SegaSaturnFeatures *)h->platform_features)->drawing;
   assert(!d->hide(1) && d->image(0, "images/c.rgba") == SEGA_MOD_E_ASSET_UNDECLARED);
 }
+static uint32_t wanted_disc = 2;
+static void other_disc(const SegaModHost *host) {
+  const SegaSaturnDiscApi *disc = ((const SegaSaturnFeatures *)host->platform_features)->disc;
+  assert(disc && disc->count() == 2);
+  (void)disc->change(wanted_disc);
+}
 static void too_late(const SegaModHost *h) { // the pads are read after input
   assert(h->input_set(1, 0) == SEGA_MOD_E_PHASE);
 }
@@ -151,6 +158,17 @@ int main(void) {
   start(SEGA_MOD_PHASE_POST_INPUT, too_late);
   sat_mod_begun(0);
   assert(strstr(said, "cause=phase"));
+
+  // The disc drive: asked for once, and only a disc the game has.
+  start(SEGA_MOD_PHASE_FRAME_BEGIN, other_disc);
+  sat_mod_discs(1, 2);
+  sat_mod_begun(0);
+  assert(sat_mod_next_disc() == 2 && !sat_mod_next_disc() && !*said);
+  sat_mod_discs(2, 2);
+  wanted_disc = 3;
+  sat_mod_ended(0, NULL), sat_mod_begun(1);
+  assert(!sat_mod_next_disc() && strstr(said, "cause=range"));
+  wanted_disc = 2;
 
   // The drawing list: edits stay, unless the callback fails.
   sat_scene_sprite sprites[4] = {

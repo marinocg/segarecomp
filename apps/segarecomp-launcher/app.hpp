@@ -354,6 +354,7 @@ private:
   bool start_build(const std::string &id, bool restart_after = false);
   // ADR 0390: a Saturn game is built once its recompilation map is installed (looked up here, on a worker) and its BIOS image is known (asked for once).
   bool saturn_inputs_ready(const LibraryEntry &entry);
+  void saturn_add_discs(RomView &view) const;   // where the further discs of the game are (ADR 0433): `more_discs` stays shorter than `disc_digests` when one is not in the library
   void saturn_ask_firmware(const std::string &id, bool then_build);   // the sheet that asks for the BIOS: drop it or choose it
   void draw_saturn_bios_sheet(float w, float h);
   void saturn_browse_firmware(const std::string &id);

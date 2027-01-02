@@ -444,6 +444,7 @@ void App::shutdown() {
 RomView App::view_for(const LibraryEntry &entry) const {
   RomView view = view_from_entry(entry);
   view.sms_optimized_available = sms_optimized_available_;
+  saturn_add_discs(view);
   return view;
 }
 
@@ -1019,7 +1020,7 @@ bool App::start_build(const std::string &id, bool restart_after) {
     return false;
   }
   // A Saturn disc is hundreds of megabytes and is read by the build itself, which refuses any disc but the one the map (chosen by this entry's digest) is for.
-  RomView view = entry->platform_id == "saturn" ? view_from_entry(*entry) : inspect_rom_file(rom_path, layout_);
+  RomView view = entry->platform_id == "saturn" ? view_for(*entry) : inspect_rom_file(rom_path, layout_);
   view.path = rom_path;
   if (entry->platform_id == "32x" || entry->platform_id == "dreamcast") maps::attach(view, library_dir_);
   if (!view.error.empty()) { show_message("The ROM could not be read", {view.error}); return false; }

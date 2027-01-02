@@ -90,6 +90,7 @@ int map_info(const fs::path &path) {
 }
 
 struct Options {
+  std::vector<fs::path> more_discs;   // the second and later discs of the game, in order (ADR 0433)
   fs::path disc, firmware, map, output, runtime_dir, cache_dir, sdl3_include, sdl3_lib;
   fs::path mod_package;
   std::string cc, cxx, optimize = "2", mod_identity;
@@ -260,12 +261,11 @@ class Builder {
 
   // The later tracks beside the first, for the program to read as it plays: one frame of header (the format is in
   // platforms/saturn/tracks.hpp), then samples or raw sectors. A disc without them has no such file.
-  std::string audio_tracks() {
-    const fs::path path = o_.output / "disc.audio";
+  std::string audio_tracks(const fs::path &disc, const fs::path &path) {
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     std::array<char, 2352> head{};
     out.write(head.data(), head.size());
-    const auto audio = segarecomp::read_saturn_tracks(o_.disc, [&](std::span<const std::uint8_t> frame) {
+    const auto audio = segarecomp::read_saturn_tracks(disc, [&](std::span<const std::uint8_t> frame) {
       return static_cast<bool>(out.write(reinterpret_cast<const char *>(frame.data()), static_cast<std::streamsize>(frame.size())));
     });
     std::size_t at = 0;
@@ -288,17 +288,22 @@ class Builder {
   }
 
   Result inputs() {
-    track_ = o_.output / "disc.track";
-    segarecomp::Sha256Stream digest;
-    std::ofstream out(track_, std::ios::binary | std::ios::trunc);
-    const std::string error = segarecomp::read_saturn_data_track(o_.disc, [&](std::span<const std::uint8_t> block) {
-      digest.update(block);
-      return static_cast<bool>(out.write(reinterpret_cast<const char *>(block.data()), static_cast<std::streamsize>(block.size())));
-    });
-    out.close();
-    if (!error.empty() || !out) return Failure{"analyze", error.empty() ? "cannot store the data track" : error};
-    if (const auto why = audio_tracks(); !why.empty()) log_ << "the tracks after the first are not available: " << why << std::endl;
-    disc_sha_ = digest.finish_hex();
+    for (std::size_t i = 0; i <= o_.more_discs.size(); ++i) {
+      const fs::path &disc = i ? o_.more_discs[i - 1] : o_.disc;
+      const std::string name = i ? "disc" + std::to_string(i + 1) : "disc";
+      const fs::path track = o_.output / (name + ".track");
+      segarecomp::Sha256Stream digest;
+      std::ofstream out(track, std::ios::binary | std::ios::trunc);
+      const std::string error = segarecomp::read_saturn_data_track(disc, [&](std::span<const std::uint8_t> block) {
+        digest.update(block);
+        return static_cast<bool>(out.write(reinterpret_cast<const char *>(block.data()), static_cast<std::streamsize>(block.size())));
+      });
+      out.close();
+      if (!error.empty() || !out) return Failure{"analyze", error.empty() ? "cannot store the data track" : error};
+      if (const auto why = audio_tracks(disc, o_.output / (name + ".audio")); !why.empty()) log_ << "the tracks after the first are not available: " << why << std::endl;
+      if (i) more_tracks_.push_back(track.string()), more_shas_.push_back(digest.finish_hex());
+      else track_ = track, disc_sha_ = digest.finish_hex();
+    }
     firmware_sha_ = sha_of(read_text(o_.firmware));
     if (o_.map.empty()) {
       std::error_code ec;
@@ -310,6 +315,8 @@ class Builder {
     const auto parsed = segarecomp::recomp_map::parse(text);
     if (!parsed.map) return Failure{"analyze", "the recompilation map was refused: " + parsed.error};
     if (parsed.map->disc != disc_sha_) return Failure{"analyze", "the recompilation map is for another disc"};
+    if (parsed.map->discs.size() > more_shas_.size()) return Failure{"analyze", "the game is on " + std::to_string(parsed.map->discs.size() + 1) + " discs and the recompilation map needs all of them"};
+    if (parsed.map->discs != more_shas_) return Failure{"analyze", parsed.map->discs.empty() ? "the recompilation map is for the first disc alone" : "the further discs are not those of the recompilation map, in its order"};
     if (parsed.map->firmware != firmware_sha_) return Failure{"analyze", "the recompilation map is for another firmware version"};
     derivations_ = !parsed.map->derived.empty();
     has_sound_ = !parsed.map->sound.empty();
@@ -324,14 +331,23 @@ class Builder {
     for (const auto &entry : fs::directory_iterator(o_.runtime_dir / "platforms/saturn/firmware", ec))
       if (auto parsed = segarecomp::recomp_map::parse(read_text(entry.path())); parsed.map && parsed.map->firmware == firmware_sha_) profile = std::move(parsed.map);
     if (!profile) return Failure{"analyze", "this BIOS version cannot be used without a recompilation map"};
-    const std::string track = read_text(track_), rom = read_text(o_.firmware);
+    const std::string rom = read_text(o_.firmware);
     const auto bytes = [](const std::string &s) { return std::span(reinterpret_cast<const std::uint8_t *>(s.data()), s.size()); };
     std::string error;
     found_ = {};
     // The player's first: they stay the same while this build adds its own.
     auto met = segarecomp::saturn::read_found_folder(o_.found);
     for (auto &one : segarecomp::saturn::read_found_folder(met_folder())) met.push_back(std::move(one));
-    const auto made = segarecomp::saturn::automatic_map(bytes(track), bytes(rom), *profile, error, log_, met, &found_);
+    std::vector<std::string> maps;
+    std::vector<segarecomp::saturn::FoundCode> extra;
+    for (std::size_t i = 0; i <= more_tracks_.size(); ++i) {
+      const auto one = segarecomp::saturn::automatic_map(bytes(read_text(i ? fs::path(more_tracks_[i - 1]) : track_)), bytes(rom), *profile, error, log_, met, &extra.emplace_back());
+      if (!one) return Failure{"analyze", error};
+      maps.push_back(*one);
+    }
+    std::optional<std::string> made = maps.front();
+    if (more_tracks_.empty()) found_ = std::move(extra.front());
+    else made = segarecomp::saturn::join_maps(maps, extra, error, &found_);
     if (!made) return Failure{"analyze", error};
     o_.map = o_.output / "automatic.map.json";
     std::ofstream out(o_.map, std::ios::binary | std::ios::trunc);
@@ -362,7 +378,7 @@ class Builder {
                                                                  o_.mode == "compatibility" ? segarecomp::saturn::Breadth::everything
                                                                  : o_.mode == "optimized"   ? segarecomp::saturn::Breadth::boot
                                                                                             : segarecomp::saturn::Breadth::roots,
-                                                                 found_);
+                                                                 found_, more_tracks_);
       const std::string error = made ? sharder.finish() : "the map was not admitted";
       log_ << why.str() << std::endl;
       if (!error.empty()) return Failure{"generate", error};
@@ -370,7 +386,7 @@ class Builder {
     std::vector<std::string> defines;
     if (final && (has_sound_ || has_dsp_)) {
       segarecomp::saturn::LoadedMap loaded;
-      if (!segarecomp::saturn::load_map(map.c_str(), firmware.c_str(), track.c_str(), files, loaded, why)) return Failure{"generate", "the map was not admitted"};
+      if (!segarecomp::saturn::load_map(map.c_str(), firmware.c_str(), track.c_str(), files, loaded, why, more_tracks_)) return Failure{"generate", "the map was not admitted"};
       std::ofstream sound, dsp;
       if (has_sound_) {
         sound.open(src / "sound_program.c", std::ios::binary);
@@ -551,6 +567,7 @@ class Builder {
   segarecomp_cli::SaturnModBuild mod_;
   std::ofstream log_;
   fs::path track_;
+  std::vector<std::string> more_tracks_, more_shas_;   // of the further discs
   segarecomp::saturn::FoundCode found_;
   std::string disc_sha_, firmware_sha_, map_sha_, key_base_, viewer_key_, luau_key_;
   bool automatic_ = false, derivations_ = false, has_sound_ = false, has_dsp_ = false;
@@ -572,7 +589,8 @@ int segarecomp_saturn_command(int argc, char **argv) {
   for (int i = 3; i + 1 < argc; i += 2) {
     const std::string_view key = argv[i];
     const std::string value = argv[i + 1];
-    if (key == "--disc") o.disc = value;
+    if (key == "--disc" && o.disc.empty()) o.disc = value;
+    else if (key == "--disc") o.more_discs.push_back(value);
     else if (key == "--firmware") o.firmware = value;
     else if (key == "--map") o.map = value;
     else if (key == "--output") o.output = fs::absolute(value);
@@ -595,11 +613,16 @@ int segarecomp_saturn_command(int argc, char **argv) {
     else if (key == "--optimize" && value.size() == 1 && value[0] >= '0' && value[0] <= '3') o.optimize = value;
     else return usage();
   }
-  if (o.disc.empty() || o.firmware.empty() || o.output.empty() || o.runtime_dir.empty() || o.cc.empty() || o.mod_package.empty() != o.mod_identity.empty()) return usage();
+  if (o.more_discs.size() >= segarecomp::recomp_map::kMaxDiscs || o.disc.empty() || o.firmware.empty() || o.output.empty() || o.runtime_dir.empty() || o.cc.empty() || o.mod_package.empty() != o.mod_identity.empty()) return usage();
   // Nothing the build writes may be one of its inputs.
   std::error_code ec;
-  for (const fs::path &input : {o.disc, o.firmware, o.map})
-    for (const char *name : {"disc.track", "disc.audio", "derived.bin", "status.json", "build.log", "automatic.map.json"})
+  std::vector<fs::path> inputs{o.disc, o.firmware, o.map};
+  inputs.insert(inputs.end(), o.more_discs.begin(), o.more_discs.end());
+  std::vector<std::string> outputs{"derived.bin", "status.json", "build.log", "automatic.map.json", "disc.track", "disc.audio"};
+  for (std::size_t i = 0; i < o.more_discs.size(); ++i)
+    for (const char *end : {".track", ".audio"}) outputs.push_back("disc" + std::to_string(i + 2) + end);
+  for (const fs::path &input : inputs)
+    for (const std::string &name : outputs)
       if (fs::equivalent(input, o.output / name, ec)) {
         std::cout << "@result failed stage=setup message=an input file lies among the build's outputs" << std::endl;
         return 3;

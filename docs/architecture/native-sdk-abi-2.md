@@ -175,6 +175,7 @@ Legality by phase uses the phase names of [mod-execution-phases.md](mod-executio
 | 19 | `drawing.read` | `render` | R (the sprites and polygons of the picture; Saturn, minor 8, [ADR 0403](../decisions/0403-saturn-mods-and-the-drawing-list.md)) | none | experimental | `sega.drawing.count`, `.get`, `.find` |
 | 20 | `drawing.edit` | `render` | O (hide, move, pin to a window edge or show an image; presentation only, needs `drawing.read`; Saturn, minor 8, [ADR 0403](../decisions/0403-saturn-mods-and-the-drawing-list.md)) | none | experimental | `sega.drawing.hide`, `.move`, `.pin`, `.image` |
 | 23 | `render.canvas` | `render` | O (a picture of the mod's own, drawn on the graphics processor in place of the game's; minor 9, [ADR 0419](../decisions/0419-a-hardware-canvas-for-mods.md)) | none; one member of a set draws | G (experimental) | none |
+| 25 | `disc.change` | `frame-begin`, `post-input`, `frame-end` | I (which disc of the game is in the drive, and another one in its place: the console is switched off and on after the callback; Saturn, minor 10, [ADR 0433](../decisions/0433-a-saturn-game-on-several-discs.md)) | none | Saturn (experimental) | `sega.disc.*` |
 
 A platform that does not support a capability fails closed ([schema 3](segapatch-schema-3.md) section 6); a capability may be supported at different [support levels](mod-platform-adapters.md) per platform.
 

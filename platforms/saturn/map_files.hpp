@@ -8,6 +8,7 @@
 #include <fstream>
 #include <ostream>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace segarecomp::saturn {
@@ -18,7 +19,8 @@ struct LoadedMap {
 };
 
 inline bool load_map(const char *map_file, const char *rom_file, const char *track_file,
-                     std::span<char *> derived_files, LoadedMap &loaded, std::ostream &error) {
+                     std::span<char *> derived_files, LoadedMap &loaded, std::ostream &error,
+                     std::span<const std::string> more_tracks = {}) {
   auto slurp = [](const char *path, size_t limit, std::vector<uint8_t> &bytes) {
     std::ifstream input(path, std::ios::binary | std::ios::ate);
     auto size = input.tellg();
@@ -48,7 +50,15 @@ inline bool load_map(const char *map_file, const char *rom_file, const char *tra
   }
   // `saturn-reset --derive` writes every supplied output; each is found by its digest.
   std::vector<std::vector<uint8_t>> outputs(derived_files.size());
-  recomp_map::Media media{track, rom, {}};
+  recomp_map::Media media{track, rom, {}, {}};
+  std::vector<std::vector<uint8_t>> discs(more_tracks.size()); // of a game on several (ADR 0433)
+  for (size_t i = 0; i < discs.size(); ++i) {
+    if (!slurp(more_tracks[i].c_str(), size_t{SAT_MAX_SECTORS} * 2048, discs[i])) {
+      error << "saturn-aot: unreadable or oversized disc track\n";
+      return false;
+    }
+    media.discs.push_back(discs[i]);
+  }
   for (size_t i = 0; i < derived_files.size(); ++i) {
     std::vector<uint8_t> all;
     if (!slurp(derived_files[i], 64u * SAT_SIZE, all)) {

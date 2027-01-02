@@ -572,17 +572,26 @@ static sh2_stop pair(void *ctx, uint32_t first, uint32_t second, unsigned width,
   sat_machine *m = c->board;
   if (occupied(m, first) || occupied(m, second))
     return SH2_PAIR_UNAVAILABLE;
-  const uint8_t *x = sat_source(m, physical(first), width),
-                *y = sat_source(m, physical(second), width);
-  if (!x || !y)
-    return SH2_PAIR_UNAVAILABLE;
-  x = sat_cached(c, first, x, 0);
-  *a = sat_read_be(x, width);
-  y = sat_cached(c, second, y, 0);
-  *b = sat_read_be(y, width);
-  if (m->trace) {
-    m->trace(m->observer, m->now, c->id, first, width, 0, *a);
-    m->trace(m->observer, m->now, c->id, second, width, 0, *b);
+  const uint32_t at[2] = {first, second};
+  uint32_t *to[2] = {a, b};
+  const uint8_t *from[2];
+  for (unsigned i = 0; i < 2; ++i) { // both or neither: nothing is read twice
+    from[i] = sat_source(m, physical(at[i]), width);
+    // A title multiplies with a stray pointer. Below the slot no read but the SMPC's has an effect,
+    // so it is answered like any other.
+    const uint32_t x = physical(at[i]);
+    if (!from[i] && (x >= 0x01000000u || x - 0x100000u < 128))
+      return SH2_PAIR_UNAVAILABLE;
+  }
+  for (unsigned i = 0; i < 2; ++i) {
+    if (!from[i]) {
+      if (sat_bus(c, at[i], width, 0, to[i]) != SH2_OK)
+        return SH2_BUS_ERROR;
+      continue;
+    }
+    *to[i] = sat_read_be(sat_cached(c, at[i], from[i], 0), width);
+    if (m->trace)
+      m->trace(m->observer, m->now, c->id, at[i], width, 0, *to[i]);
   }
   return SH2_OK;
 }
@@ -1419,6 +1428,20 @@ static unsigned audio_irq(sat_machine *m) {
   return level > ((m->audio.sr >> 8) & 7u) ? level : 0;
 }
 
+// A title clears the sound memory while its driver still runs, and only then loads another one and
+// resets the processor. Memory of zeros is a program of one instruction, ORI.B #0,D0, whatever was
+// compiled for the place before.
+static int cleared(const sat_machine *m, uint32_t pc) {
+  return !(pc & 1) && pc <= sizeof m->sound_ram - 4 && !sat_read_be(m->sound_ram + pc, 4);
+}
+
+// Without a first stack and a first instruction there is no sound program: the title wiped it, and
+// the processor is lost among what lies there until the title resets it. That time passes and
+// nothing else.
+static int wiped(const sat_machine *m) {
+  return !sat_read_be(m->sound_ram, 4) && !sat_read_be(m->sound_ram + 4, 4);
+}
+
 static sh2_stop audio_edge(sat_machine *m, uint64_t edge, unsigned level) {
   sat_audio *s = &m->audio;
   if (!s->started) {
@@ -1431,19 +1454,32 @@ static sh2_stop audio_edge(sat_machine *m, uint64_t edge, unsigned level) {
   if (level) {
     uint32_t sp = (s->sr & 0x2000 ? s->a[7] : s->usp) - 6;
     uint32_t target = sat_read_be(m->sound_ram + (24 + level) * 4, 4);
-    if ((sp | target) & 1 || sp > sizeof m->sound_ram - 6 || target >= sizeof m->sound_ram)
-      return SH2_BUS_ERROR;
-    sat_write_be(m->sound_ram + sp, 2, s->sr);
-    sat_write_be(m->sound_ram + sp + 2, 4, s->pc);
-    if (!(s->sr & 0x2000))
-      s->usp = s->a[7];
-    s->a[7] = sp;
-    s->pc = target;
-    s->sr = (uint16_t)(0x2000u | (level << 8) | (s->sr & 31u));
-    s->stopped = 0;
+    if ((sp | target) & 1 || sp > sizeof m->sound_ram - 6 || target >= sizeof m->sound_ram) {
+      if (!wiped(m))
+        return SH2_BUS_ERROR;
+    } else {
+      sat_write_be(m->sound_ram + sp, 2, s->sr);
+      sat_write_be(m->sound_ram + sp + 2, 4, s->pc);
+      if (!(s->sr & 0x2000))
+        s->usp = s->a[7];
+      s->a[7] = sp;
+      s->pc = target;
+      s->sr = (uint16_t)(0x2000u | (level << 8) | (s->sr & 31u));
+      s->stopped = 0;
+    }
     cycles = 44;
   } else {
     sh2_stop status = s->step(m, &cycles);
+    if (status != SH2_OK && wiped(m)) {
+      cycles = 1024; // nobody waits for it, so it need not be asked often
+      status = SH2_OK;
+    } else if ((status == SH2_MISSING || status == SH2_CHANGED) && cleared(m, s->pc)) {
+      const uint32_t low = s->d[0] & 255u;
+      s->sr = (uint16_t)((s->sr & ~15u) | (low >> 7) << 3 | (unsigned)!low << 2);
+      s->pc += 4;
+      cycles = 8;
+      status = SH2_OK;
+    }
     if (status != SH2_OK)
       return status;
     if (!cycles)

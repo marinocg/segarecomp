@@ -48,5 +48,21 @@ int main(int argc, char **argv) {
   m.sound_ram[11] ^= 1;
   assert(sat_run(&m, 1) == SH2_CHANGED && m.audio.pc == 8);
   assert(!m.audio.d[0] && m.sound_ram[0x101] == 42);
+  // Cleared memory is ORI.B #0,D0 over and over, compiled or not.
+  for (unsigned i = 8; i < 64; ++i)
+    m.sound_ram[i] = 0;
+  m.audio.d[0] = 0x180, m.audio.sr |= 31;
+  assert(sat_run(&m, 1) == SH2_BUDGET && m.audio.pc == 12 && m.audio.d[0] == 0x180);
+  assert((m.audio.sr & 31) == 24);
+  m.audio.d[0] = 0;
+  assert(sat_run(&m, 1) == SH2_BUDGET && m.audio.pc == 16 && (m.audio.sr & 31) == 20);
+  // Other words in its way stop a program, but not a processor whose program is wiped: it is lost
+  // there.
+  m.sound_ram[16] = 0x80;
+  assert(sat_run(&m, 1) == SH2_MISSING && m.audio.pc == 16);
+  for (unsigned i = 0; i < 8; ++i)
+    m.sound_ram[i] = 0;
+  const uint64_t ready = m.audio.ready;
+  assert(sat_run(&m, 1) == SH2_BUDGET && m.audio.pc == 16 && m.audio.ready > ready);
   return 0;
 }

@@ -13,7 +13,7 @@ namespace segarecomp::luau {
 namespace {
 
 // The ONLY list of host names a script can reach. A name is added here, in a new ABI minor if it needs a capability the catalogue does not have (native-sdk-abi-2.md section 7).
-constexpr std::array<ApiEntry, 43> kApi = {{
+constexpr std::array<ApiEntry, 46> kApi = {{
     {"sega.log", "host.log", "function", "message:string", "", "all", "Appends one line to the host log (at most 256 bytes, 16 lines per callback; printable ASCII)."},
     {"sega.frame.value", "frame.work_ram", "function", "name:string", "number?", "render",
      "Reads one named integer the host published for this frame (a read-only copy; nil when the host publishes no such value)."},
@@ -83,6 +83,10 @@ constexpr std::array<ApiEntry, 43> kApi = {{
      "Saturn only. side \"left\" or \"right\": in widescreen the sprite keeps its distance to that edge of the window instead of the original picture's; \"none\" undoes it. Without widescreen nothing moves. Presentation only."},
     {"sega.drawing.image", "drawing.edit", "function", "index:number,path:string", "", "render",
      "Saturn only. Draws an image asset of the package instead of the sprite's texture, stretched over its corners; dots with an alpha below 128 are left out. Presentation only."},
+    {"sega.disc.number", "disc.change", "function", "", "number", "all", "Saturn only. Which disc of the game is in the drive, from 1."},
+    {"sega.disc.count", "disc.change", "function", "", "number", "all", "Saturn only. How many discs of the game the program was built with."},
+    {"sega.disc.change", "disc.change", "function", "number:number", "", "frame-begin,post-input,frame-end",
+     "Saturn only. After this callback the console is switched off, this disc of the game is put in and it is switched on again. Backup RAM, the console's settings and the script's variables stay, and reset is called again."},
     {"reset", "", "callback", "", "", "reset", "Optional. Called once before the first frame."},
     {"frame_begin", "", "callback", "frame:number", "", "frame-begin", "Optional. Called at the start of each guest frame, before its input sample."},
     {"input", "", "callback", "frame:number", "", "input", "Optional. Called after the pad was sampled for the frame and before the guest can read it."},
@@ -150,7 +154,7 @@ constexpr std::string_view kSaturnPlatform = "saturn";
 bool api_on_platform(const ApiEntry &e, std::string_view platform) {
   const bool sms_only = starts_with(e.name, "sega.present.") || e.name == "sega.frame.work_ram" || starts_with(e.name, "sega.frame.sms");
   const bool genesis_only = e.name == "sega.frame.value" || e.name == "sega.overlay.layer" || e.name == "sega.overlay.target" || starts_with(e.name, "sega.sprite.") || e.name == "sega.scene";
-  const bool saturn_only = starts_with(e.name, "sega.drawing.");
+  const bool saturn_only = starts_with(e.name, "sega.drawing.") || starts_with(e.name, "sega.disc.");
   if (platform == kSaturnPlatform)   // ADR 0403: log, memory, input, mod state and the drawing list; no overlay and no audio interface yet
     return saturn_only || (!genesis_only && !sms_only && !starts_with(e.name, "sega.overlay.") && !starts_with(e.name, "sega.audio."));
   if (saturn_only) return false;

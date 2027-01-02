@@ -556,6 +556,31 @@ int sega_drawing_image(lua_State *L) {
   return 0;
 }
 
+// ---- the discs of the game (ADR 0433) ----
+std::uint32_t disc_call(lua_State *L, DiscOp op, std::uint32_t number, const char *name) {
+  const HostServices *sv = services_of(L, name);
+  std::uint32_t out = 0;
+  const int st = sv->disc != nullptr ? sv->disc(sv->ctx, op, number, &out) : 1;
+  if (st != 0) service_fault(L, st, name);
+  return out;
+}
+int sega_disc_number(lua_State *L) {
+  require_args(L, 0, "sega.disc.number");
+  lua_pushnumber(L, disc_call(L, DiscOp::number, 0, "sega.disc.number"));
+  return 1;
+}
+int sega_disc_count(lua_State *L) {
+  require_args(L, 0, "sega.disc.count");
+  lua_pushnumber(L, disc_call(L, DiscOp::count, 0, "sega.disc.count"));
+  return 1;
+}
+int sega_disc_change(lua_State *L) {
+  constexpr const char *name = "sega.disc.change";
+  require_args(L, 1, name);
+  (void)disc_call(L, DiscOp::change, static_cast<std::uint32_t>(int_arg(L, 1, 0, 255, name)), name);
+  return 0;
+}
+
 // ---- Master System presentation and render copies (ADR 0325): argument TYPES here, every value rule in the scheduler / compositor, so Luau and C11 refuse the same requests with the same cause ----
 bool picture_overlay(lua_State *L) { return impl_of(L)->platform == "master-system"; }
 
@@ -900,6 +925,13 @@ void install_host(lua_State *L, VmImpl *im) {
     guard_namespace(L, "sega.drawing");
     lua_setreadonly(L, -1, true);
     lua_setfield(L, -2, "drawing");
+    lua_newtable(L);   // sega.disc (ADR 0433)
+    bind(L, im, "sega.disc.number", sega_disc_number);
+    bind(L, im, "sega.disc.count", sega_disc_count);
+    bind(L, im, "sega.disc.change", sega_disc_change);
+    guard_namespace(L, "sega.disc");
+    lua_setreadonly(L, -1, true);
+    lua_setfield(L, -2, "disc");
   }
   lua_newtable(L);   // sega.audio (SEG-145-T008)
   bind(L, im, "sega.audio.play_sfx", sega_audio_play_sfx);

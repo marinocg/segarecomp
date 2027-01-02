@@ -39,6 +39,8 @@ static struct {
   SegaModHost host;
   SegaSaturnFeatures features;
   SegaSaturnDrawingApi drawing;
+  SegaSaturnDiscApi disc;
+  unsigned disc_number, disc_count, disc_wanted, disc_next;
   void (*print)(const char *);
   int running, off, begun;
   int status; // the first refusal of the callback
@@ -285,6 +287,31 @@ static int drawing_image(uint32_t index, const char *path) {
   return refuse(SEGA_MOD_E_ASSET_UNDECLARED);
 }
 
+// ---- the disc ----
+
+static uint32_t disc_number(void) { return mod.disc_number; }
+static uint32_t disc_count(void) { return mod.disc_count; }
+static int disc_change(uint32_t number) {
+  if (!mod.running)
+    return SEGA_MOD_E_PHASE;
+  if (!granted(SEGA_MOD_CAP_DISC_CHANGE))
+    return refuse(SEGA_MOD_E_CAPABILITY);
+  if (!(WRITING & PHASE(mod.host.phase)))
+    return refuse(SEGA_MOD_E_PHASE);
+  if (!number || number > mod.disc_count)
+    return refuse(SEGA_MOD_E_RANGE);
+  mod.disc_wanted = number;
+  return SEGA_MOD_OK;
+}
+void sat_mod_discs(unsigned number, unsigned count) {
+  mod.disc_number = number, mod.disc_count = count;
+}
+unsigned sat_mod_next_disc(void) {
+  const unsigned next = mod.disc_next;
+  mod.disc_next = 0;
+  return next;
+}
+
 // ---- callbacks ----
 
 static void fail(const char *cause) {
@@ -306,6 +333,7 @@ static int run(uint32_t phase, uint64_t field) {
   mod.written = mod.bytes = mod.logged = 0;
   mod.changed[0] = mod.changed[1] = 0;
   mod.status = 0, mod.cause = NULL;
+  mod.disc_wanted = 0;
   mod.running = 1;
   mod.provider->phase(mod.state, &mod.host);
   mod.running = 0;
@@ -319,6 +347,8 @@ static int run(uint32_t phase, uint64_t field) {
   for (uint32_t i = 0; i < mod.written; ++i)
     commit(&mod.writes[i]);
   mod.commits += mod.written;
+  if (mod.disc_wanted)
+    mod.disc_next = mod.disc_wanted;
   for (uint32_t i = 0; i < mod.logged && mod.print; ++i)
     mod.print(mod.lines[i]);
   return 1;
@@ -418,6 +448,9 @@ const char *sat_mod_start(sat_machine *machine, void (*print)(const char *)) {
                            .input_set = service_press};
   if (granted(SEGA_MOD_CAP_DRAWING_READ))
     mod.features.drawing = &mod.drawing;
+  mod.disc = (SegaSaturnDiscApi){sizeof mod.disc, disc_number, disc_count, disc_change, {0}};
+  if (granted(SEGA_MOD_CAP_DISC_CHANGE))
+    mod.features.disc = &mod.disc;
   const SegaModProvider *provider = segarecomp_mod_provider(&mod.state);
   const SegaModNegotiation n = sega_mod_negotiate(provider, &mod.host, sat_mod_required);
   if (n != SEGA_MOD_NEG_OK)

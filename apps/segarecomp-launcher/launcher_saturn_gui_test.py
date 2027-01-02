@@ -252,6 +252,29 @@ def main():
             made.update(b.name for b in q.builds())
         expect(len(made) == 2, "the two modes share a program")
 
+        # ADR 0433: a game on two discs is built from both, once the other one is in the library.
+        q = Profile(tmp, "discs", exe, fake_cli, fake_game)
+        write_disc(q.dir / "one", disc)
+        write_disc(q.dir / "two", bytes(second))
+        both = map_document(disc)
+        both["identity"]["discs"] = [{"sha256": sha(second)}]
+        (q.dir / "one" / "game.map.json").write_text(json.dumps(both))
+        qlog = q.dir / "build-args.log"
+        (q.lib / "saturn").mkdir(parents=True, exist_ok=True)
+        (q.lib / "saturn" / "index.json").write_text(json.dumps({"schema": 1, "firmware": [{"sha256": sha(FIRMWARE), "path": str(bios)}]}))
+        env3 = dict(env, FAKE_BUILD_ARGS_LOG=str(qlog), SEGARECOMP_CATALOG_FIXTURE=str(q.dir / "nowhere"))
+        trace = q.run([f"import_files {q.dir / 'one' / 'game.chd'}", "wait_import", "frames 6", "review_prepare", "frames 10", "map wait", "frames 10",
+                       "expect modal_title=Add the other discs", "expect build_count=0", "quit"], env3)
+        check("one of two discs", trace, 2)
+        expect(any(t.startswith("saturn=disc_needed number=2") for t in trace), f"the second disc was not asked for: {trace!r}")
+        trace = q.run([f"import_files {q.dir / 'two' / 'game.chd'}", "wait_import", "frames 6", "review_add", "frames 10", "expect library_size=2", "quit"], env3)
+        check("the other disc", trace, 1)
+        trace = q.run(["frames 10", "focus_card 0", "frames 4", "key Return", "frames 8", "expect page=details", "build", "frames 10", "map wait", "frames 4", "wait_idle", "frames 40",
+                       "expect build_outcome=ok", "quit"], env3)
+        check("both discs", trace, 2)
+        built = qlog.read_text().split() if qlog.exists() else []
+        expect([built[i + 1] for i, one in enumerate(built) if one == "--disc"] == [str(q.dir / "one" / "game.chd"), str(q.dir / "two" / "game.chd")], f"both discs: the build received {built}")
+
         # Another console's or a damaged disc image is refused at the door.
         (p.dir / "plain.iso").write_bytes(bytes(4096))
         (p.dir / "broken.chd").write_bytes((p.dir / "disc" / "game.chd").read_bytes()[:3000])

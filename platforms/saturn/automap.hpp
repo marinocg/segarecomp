@@ -191,7 +191,11 @@ inline std::string json(const recomp_map::Map &m) {
   };
   o << "{\"format\":\"segarecomp-recompilation-map\",\"schema\":1,\"platform\":\"saturn\","
        "\"identity\":{\"disc\":\""
-    << m.disc << "\",\"firmware\":\"" << m.firmware << "\"},\"provenance\":{\"tool\":\"" << m.tool
+    << m.disc << "\",";
+  for (size_t k = 0; k < m.discs.size(); ++k)
+    o << (k ? "," : "\"discs\":[") << "{\"sha256\":\"" << m.discs[k] << "\"}"
+      << (k + 1 == m.discs.size() ? "]," : "");
+  o << "\"firmware\":\"" << m.firmware << "\"},\"provenance\":{\"tool\":\"" << m.tool
     << "\",\"tool_version\":\"" << m.tool_version
     << "\",\"human_reviewed\":false,\"evidence\":\"static-proven\"},\"sources\":[";
   for (size_t k = 0; k < m.sources.size(); ++k) {
@@ -204,6 +208,8 @@ inline std::string json(const recomp_map::Map &m) {
       << "\"";
     if (s.kind == K::iso_file)
       o << ",\"path\":\"" << s.path << "\"";
+    if (s.disc > 1)
+      o << ",\"disc\":" << s.disc;
     o << ",\"size\":" << number(s.size) << ",\"sha256\":\"" << s.sha256 << "\"}";
   }
   o << "],\"stages\":[";
@@ -569,5 +575,85 @@ inline std::optional<std::string> automatic_map(std::span<const uint8_t> track,
     extra->sound.push_back({one.bytes, std::max(reach, one.pc)});
   }
   return json(map);
+}
+
+// One map for a game on several discs (ADR 0433): what each disc's own map names, once. `maps` are
+// automatic maps of the same firmware, the first disc's first; `extra` are their found programs.
+inline std::optional<std::string> join_maps(std::span<const std::string> maps,
+                                            std::span<const FoundCode> extra, std::string &error,
+                                            FoundCode *found = nullptr) {
+  std::optional<recomp_map::Map> whole;
+  std::map<std::string, size_t> codes; // by what is in it
+  std::set<std::string> programs;
+  FoundCode all;
+  for (size_t d = 0; d < maps.size(); ++d) {
+    auto parsed = recomp_map::parse(maps[d]);
+    if (!parsed.map) {
+      error = "the map of disc " + std::to_string(d + 1) + " was refused: " + parsed.error;
+      return std::nullopt;
+    }
+    auto &m = *parsed.map;
+    std::map<std::string, std::string> names; // of this disc's sources in the whole map
+    for (const auto &one : m.derived)         // the firmware's, the same for every disc
+      names[one.id] = one.id;
+    if (!whole) {
+      whole = m;
+      whole->code.clear();
+      for (const auto &s : m.sources)
+        names[s.id] = s.id;
+    } else {
+      if (m.firmware != whole->firmware || m.stages.size() != whole->stages.size()) {
+        error = "the discs are not of one game";
+        return std::nullopt;
+      }
+      whole->discs.push_back(m.disc);
+      for (auto s : m.sources) {
+        const auto same = std::find_if(whole->sources.begin(), whole->sources.end(),
+                                       [&](const auto &o) { return o.sha256 == s.sha256; });
+        if (same != whole->sources.end()) {
+          names[s.id] = same->id;
+          continue;
+        }
+        const std::string id = "d" + std::to_string(d + 1) + "-" + s.id;
+        names[s.id] = id;
+        s.id = id;
+        s.disc = static_cast<uint32_t>(d + 1);
+        whole->sources.push_back(std::move(s));
+      }
+      whole->machine.ram_cartridge |= m.machine.ram_cartridge;
+      whole->machine.analog_pad |= m.machine.analog_pad;
+    }
+    for (auto c : m.code) {
+      c.source = names.at(c.source);
+      const auto [at, added] = codes.emplace(c.source, whole->code.size());
+      if (added) {
+        whole->code.push_back(std::move(c));
+        continue;
+      }
+      auto &to = whole->code[at->second];
+      to.roots.insert(to.roots.end(), c.roots.begin(), c.roots.end());
+      std::sort(to.roots.begin(), to.roots.end());
+      to.roots.erase(std::unique(to.roots.begin(), to.roots.end()), to.roots.end());
+      if (to.variants.empty())
+        to.variants = std::move(c.variants);
+    }
+    if (d < extra.size()) {
+      for (const auto &place : extra[d].entered)
+        all.entered.push_back({names.at(place.source), place.offset});
+      for (const auto &one : extra[d].modules)
+        if (programs.insert(sha256_hex(one.bytes)).second)
+          all.modules.push_back(one);
+      for (const auto &one : extra[d].sound)
+        if (programs.insert(sha256_hex(one.bytes)).second)
+          all.sound.push_back(one);
+    }
+  }
+  if (!whole) {
+    error = "there is no disc";
+    return std::nullopt;
+  }
+  if (found)
+    *found = std::move(all);
+  return automap::json(*whole);
 }
 } // namespace segarecomp::saturn

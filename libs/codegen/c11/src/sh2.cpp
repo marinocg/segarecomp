@@ -510,8 +510,9 @@ std::string side_of(const DynamicImage::Wide &w) {
 }
 // An instruction that writes `reg` itself is not undone: its result has moved.
 bool moves(const Instruction &i, unsigned reg) {
-  return i.n == reg && (i.effect == Effect::add || i.effect == Effect::add_constant ||
-                        i.effect == Effect::bit_and || i.effect == Effect::extu_w);
+  return i.n == reg && (i.effect == Effect::add || i.effect == Effect::subtract ||
+                        i.effect == Effect::add_constant || i.effect == Effect::bit_and ||
+                        i.effect == Effect::extu_w);
 }
 // Reads `reg`, and writes no general register but the place or the count it computes from it.
 bool uses_edge(const Instruction &i, unsigned reg) {
@@ -531,7 +532,8 @@ bool uses_edge(const Instruction &i, unsigned reg) {
   case Effect::add_constant:
     return i.n == reg;
   case Effect::add:
-  case Effect::bit_and: // a place within a map that repeats
+  case Effect::subtract: // the edge from a centre, before it is stored for the comparisons
+  case Effect::bit_and:  // a place within a map that repeats
     return i.n != i.m && (i.n == reg || i.m == reg);
   case Effect::extu_w: // a place in 16 bits, before a comparison without sign
     return i.m == reg;

@@ -67,6 +67,7 @@ struct DrawnSprite {
   std::uint32_t flags, source, width, height, color, mode, address;
 };
 enum class DrawingOp { count, get, hide, move, pin, image };   // count: the number goes to sprite->flags
+enum class DiscOp { number, count, change };   // ADR 0433: the disc drive of a Saturn program
 
 struct HostServices {
   void *ctx = nullptr;
@@ -82,6 +83,7 @@ struct HostServices {
   int (*vdp_byte)(void *ctx, VdpRegion region, std::uint32_t index, std::uint32_t *value) = nullptr;
   // ADR 0403 (Saturn): the drawing list of `render`, forwarded to the SegaSaturnDrawingApi a native provider calls (a SegaModStatus). `text`: the image path.
   int (*drawing)(void *ctx, DrawingOp op, const std::int64_t *args, const char *text, DrawnSprite *sprite) = nullptr;
+  int (*disc)(void *ctx, DiscOp op, std::uint32_t number, std::uint32_t *out) = nullptr;   // ADR 0433 (Saturn): forwarded to the SegaSaturnDiscApi
 };
 struct FrameInput {
   std::uint64_t number = 0;

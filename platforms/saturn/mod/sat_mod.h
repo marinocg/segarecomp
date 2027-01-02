@@ -39,6 +39,10 @@ const char *sat_mod_load(const uint8_t *data, size_t *size, int commit);
 // The console was switched off and on: `reset` runs again.
 void sat_mod_reset(void);
 void sat_mod_summary(void (*print)(const char *line));
+// The disc in the drive and how many the game has (ADR 0433): the host says so at the start and
+// after every change. What a callback asked for, once: the disc to put in, or 0.
+void sat_mod_discs(unsigned number, unsigned count);
+unsigned sat_mod_next_disc(void);
 // The Luau adapter reports a fault of the script.
 void sat_mod_fault(const char *cause);
 #endif

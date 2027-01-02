@@ -898,6 +898,11 @@ static sh2_stop command(sat_cd *cd, uint16_t last) {
       return SH2_BAD_INPUT;
     const unsigned next = resume && cd->fad >= start && cd->fad < stop ? cd->fad : start;
     repeat = mode == 127 ? cd->repeat : mode & 15;
+    // "Play on from where the pickup is" after that play has ended: it ends again. Reading the
+    // range once more would leave a sector of the last file in front of the next one (Mednafen
+    // reference).
+    if (resume && (cd->cr[2] & 0x8000) && !cd->playing && cd->fad >= stop && !repeat)
+      return report(cd, 0, SAT_PEND);
     cd->cr[0] = (uint16_t)(0x1080 | next >> 16);
     cd->cr[1] = (uint16_t)next;
     cd->cr[2] = (uint16_t)(0x8000 | (stop - next) >> 16);
