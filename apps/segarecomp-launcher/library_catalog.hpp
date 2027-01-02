@@ -9,6 +9,7 @@
 #include "sega_cd.hpp"
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -50,6 +51,10 @@ struct InstalledPatch {
   // `sega_cd` is this variant's own program, patched CUE (edits_disc) and last typed stop; its BIOS fields and the build-mode choice stay empty: they are the game's.
   bool edits_disc = false;
   scd::EntryRecord sega_cd;
+  // ADR 0435: several installed mods that are on together (Saturn), by identity in set order. Such a record has no package of its own; it is made by combine_mods and, when the library is read,
+  // from the records of its members. A game has at most one, and no list of mods shows it.
+  std::vector<std::string> members;
+  [[nodiscard]] bool is_set() const { return !members.empty(); }
 };
 
 struct LibraryEntry {
@@ -88,6 +93,8 @@ struct LibraryEntry {
   std::string selected_variant;
   [[nodiscard]] const InstalledPatch *find_patch(const std::string &identity) const;
   [[nodiscard]] InstalledPatch *find_patch(const std::string &identity) { return const_cast<InstalledPatch *>(static_cast<const LibraryEntry *>(this)->find_patch(identity)); }
+  [[nodiscard]] std::size_t mod_count() const;   // the installed mods, without the record of a set
+  [[nodiscard]] std::vector<std::string> mods_on() const;   // the identities that are on: none, one, or the members of the set
   [[nodiscard]] const InstalledPatch *selected_patch() const { return selected_variant.empty() ? nullptr : find_patch(selected_variant); }
   // Is `key` the build the entry currently stands behind (Vanilla's current build or an installed patch's published build)?
   [[nodiscard]] bool is_current_key(const std::string &key) const;
@@ -194,6 +201,8 @@ private:
 // What names a version in a sentence: "Segarecomp firmware" or "BIOS (us.bin)".
 [[nodiscard]] std::string scd_firmware_name(const LibraryEntry &entry);
 [[nodiscard]] std::filesystem::path patch_package_path(const std::string &identity);
+// ADR 0435: the record of these installed mods used together, made from their records alone; nullopt when that cannot be (fewer than two, one missing, two that run code).
+[[nodiscard]] std::optional<InstalledPatch> set_record(const LibraryEntry &entry, const std::vector<std::string> &members);
 [[nodiscard]] bool is_hex_digest(const std::string &text, std::size_t length);
 
 } // namespace launcher

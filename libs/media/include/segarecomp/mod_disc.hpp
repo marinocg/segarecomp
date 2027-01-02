@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -51,6 +52,13 @@ struct DiscPlan {
 // so code eligibility does not concern it. Classes: E_DISC_IDENTITY, E_DISC_RANGE, E_DISC_PREGAP, E_DISC_AUDIO_TARGET, E_DISC_DATA_TARGET, E_DISC_TRACK_LENGTH, E_DISC_ORIGINAL_CONTENT, E_DISC_ISO_FILE,
 // E_DISC_SECTOR_HEADER, E_DISC_METADATA, E_DISC_ORIGINAL_MISMATCH, E_DISC_DELTA, E_DISC_PAYLOAD_SIZE, E_DISC_OVERLAP, E_GUEST_*, unsupported_code_class:layout_changing | not_disc_proven.
 [[nodiscard]] DiscPlan plan_disc_patch(const Manifest &manifest, const std::map<std::string, std::vector<std::uint8_t>> &files, const DiscImage &disc);
+
+// ADR 0435: the disc edits of the Saturn packages of one build, in set order, over the data track `track` (2048-byte user blocks) the build extracted from the verified disc. The caller has compared
+// the disc with every package. Each range names an ISO9660 file and is asserted against the original bytes; no two edits share a byte. A plan without writes is valid. Classes: E_DISC_ISO_FILE, E_DISC_RANGE,
+// E_DISC_ORIGINAL_MISMATCH, E_DISC_DELTA, E_DISC_PAYLOAD_SIZE, E_DISC_METADATA, E_DISC_OVERLAP (within a package), E_SET_EDIT_OVERLAP (between two).
+[[nodiscard]] DiscPlan plan_saturn_edits(std::span<const Package *const> members, const std::filesystem::path &track);
+// Is any payload a disc edit?
+[[nodiscard]] bool edits_disc(const Manifest &manifest);
 
 // Loads a CUE with the disc loader; `INDEX 02` and later are E_DISC_INDEX_UNSUPPORTED, every other loader failure E_DISC_LOAD.
 struct DiscOpened {

@@ -72,6 +72,27 @@ def mods(p, disc, env, args_log, run_log, expect, check):
            f"the build did not get the approved package: {built}")
     ran = run_log.read_text().splitlines() if run_log.exists() else []
     expect(f"--backup={p.lib / 'saves' / 'saturn' / sha(disc) / 'mods' / identity / 'backup.sav'}" in ran, f"the mod does not play with its own save: {ran}")
+    # ADR 0435: a mod that only edits the disc is turned on beside it, and both are built into one program that starts with a copy of the save.
+    text = p.dir / "text"
+    (text / "disc").mkdir(parents=True)
+    (text / "disc/new.bin").write_bytes(b"TEXT")
+    (text / "mod.toml").write_text(f"""[mod]\nid = "text"\nversion = "1.0.0"\nname = "Text"\nlicense = "CC0-1.0"\n[target]\nplatform = "saturn"\ndisc_identity = "{sha(disc)}"
+[bios]\nrequirement = "digest"\nsha256s = ["{sha(FIRMWARE)}"]\n[[source]]\nkind = "disc-extent-edit"\npath = "disc/new.bin"\ntarget = 0\niso_file = "/BOOT.BIN;1"\nstart = 0\noriginal_sha256 = "{sha(b'abcd')}"\n""")
+    told = json.loads(subprocess.check_output([sys.argv[5], "mod", "pack", text, "--out", p.dir / "text.segapatch"], timeout=60))
+    saves = p.lib / "saves" / "saturn" / sha(disc) / "mods"
+    (saves / identity).mkdir(parents=True, exist_ok=True)
+    (saves / identity / "backup.sav").write_bytes(b"my save")
+    args_log.unlink(), run_log.unlink()
+    trace = p.run([*details, f"patch_pick {p.dir / 'text.segapatch'}", "frames 14", "expect modal=1", "patch_confirm", "frames 20", "expect patches=2", "expect mods_on=2", "build",
+                   "frames 10", "map wait", "wait_idle", "frames 40", "expect build_outcome=ok", "expect can_play=1", "play", "wait_idle", "frames 30", "quit"], env)
+    check("two mods", trace, 6)
+    built = args_log.read_text().split() if args_log.exists() else []
+    expect([built[i + 1] for i, a in enumerate(built) if a == "--mod-identity"] == [identity, told["package_identity"]], f"the build did not get both mods: {built}")
+    ran = [line for line in run_log.read_text().splitlines() if line.startswith("--backup=")] if run_log.exists() else []
+    expect(len(ran) == 1 and identity not in ran[0] and pathlib.Path(ran[0][9:]).read_bytes()[:7] == b"my save", f"the set does not start with the save: {ran}")
+    trace = p.run([*details, "expect mods_on=2", "mod_off 0", "frames 10", "expect mods_on=1", "mod_on 0", "frames 10", "expect mods_on=2", "expect can_play=1", "patch_remove 1", "frames 10", "patch_confirm", "frames 20",
+                   "expect patches=1", "expect mods_on=1", "expect can_play=1", "quit"], env)
+    check("one of two mods", trace, 8)
     trace = p.run([*details, "variant vanilla", "frames 10", "expect can_play=1", "patch_remove 0", "frames 10", "patch_confirm", "frames 20", "expect patches=0", "expect can_play=1", "quit"], env)
     check("mod removed", trace, 4)
     expect(all(f.is_file() and f.read_bytes() == data for f, data in original), "a mod changed the original's program")

@@ -925,6 +925,7 @@ def product_build(cli, out, cc, cxx, root, firmware, disc, expected):
         arguments[arguments.index("--disc") + 1], arguments[arguments.index("--output") + 1] = str(iso), str(work)
         return subprocess.run(arguments, capture_output=True, text=True, timeout=600)
     mods(cli, out, root, firmware, disc, with_mod)
+    mod_set(cli, out, firmware, disc, path, with_mod)
     disc_set(cli, out, root, firmware, disc, path, with_mod)
 
 
@@ -1055,6 +1056,84 @@ def mods(cli, out, root, firmware, disc, build):
             raise AssertionError(f"{kind}: damaged images were accepted")
     if seen[0] != seen[1]:
         raise AssertionError(f"the same mod in Luau and C11 ends differently: {seen}")
+
+
+def mod_set(cli, out, firmware, disc, path, make):
+    """Several mods in one program: any number that edit files of the disc, and one that runs (ADR 0435)."""
+    import json
+    record = disc.index(b"BOOT.BIN;1", 18 * 2048) - 33
+    start, size = (int.from_bytes(disc[record + at:record + at + 4], "little") for at in (2, 10))
+    file = disc[start * 2048:start * 2048 + size]
+    document = json.loads(path.read_text())   # with the code from the disc: the derivation has it from the firmware, which no mod edits
+    del document["derived"]
+    document["stages"][1]["images"][0]["segments"] = [{"source": "boot", "offset": "0x0", "length": "0x8"}, {"zero": "0x7f8"}]
+    (out / "set.map.json").write_text(json.dumps(document))
+    build = lambda work, packages: make(work, [*packages, "--map", out / "set.map.json"])
+
+    def pack(name, at, length, new, original=None, extra=""):
+        project, package = out / f"set-{name}", out / f"set-{name}.segapatch"
+        (project / "disc").mkdir(parents=True, exist_ok=True)
+        (project / "disc/new.bin").write_bytes(new)
+        (project / "mod.toml").write_text(f"""[mod]
+id = "{name}"
+version = "1.0.0"
+name = "{name}"
+license = "CC0-1.0"
+{extra}[target]
+platform = "saturn"
+disc_identity = "{sha256(disc).hexdigest()}"
+[bios]
+requirement = "digest"
+sha256s = ["{sha256(firmware.read_bytes()).hexdigest()}"]
+[[source]]
+kind = "disc-extent-edit"
+path = "disc/new.bin"
+target = 0
+iso_file = "/BOOT.BIN;1"
+start = {at}
+original_sha256 = "{original or sha256(file[at:at + length]).hexdigest()}"
+""")
+        told = subprocess.run([cli, "mod", "pack", project, "--out", package], capture_output=True, text=True, timeout=60)
+        if told.returncode:
+            raise AssertionError(f"{name}: {told.stdout} {told.stderr}")
+        return ["--mod-package", package, "--mod-identity", json.loads(told.stdout)["package_identity"]]
+
+    script = out / "luau.segapatch"
+    runs = ["--mod-package", script, "--mod-identity", json.loads(subprocess.check_output([cli, "mod", "inspect", "--json", script], timeout=60))["package_identity"]]
+    native = out / "native.segapatch"
+    runs_too = ["--mod-package", native, "--mod-identity", json.loads(subprocess.check_output([cli, "mod", "inspect", "--json", native], timeout=60))["package_identity"]]
+    first, second = pack("first", 3, 1, b"\x05"), pack("second", 6, 2, b"\xe2\0")
+    wanted = bytearray(disc)
+    wanted[start * 2048 + 3], wanted[start * 2048 + 6:start * 2048 + 8] = 5, b"\xe2\0"   # an immediate, and the instruction behind the last
+    ends = {}
+    for name, packages in (("alone", first + second), ("runs", first + runs + second)):
+        work = out / f"built-set-{name}"
+        built = build(work, packages)
+        if built.returncode:
+            raise AssertionError(f"{name}: {built.stdout} {(work / 'build.log').read_text()}")
+        status = json.loads((work / "status.json").read_text())
+        if status["disc"] != sha256(disc).hexdigest() or [m["package_identity"] for m in status["mods"]] != packages[3::4] or ("mod" in status) != (name == "runs"):
+            raise AssertionError(f"{name}: the build does not say what it holds: {status}")
+        if (work / "disc.track").read_bytes() != wanted:
+            raise AssertionError(f"{name}: another disc than the mods describe")
+        program = work / ("program.exe" if os.name == "nt" else "program")
+        ran = subprocess.run([program, firmware, "900000000", work / "disc.track", "--fields=6"], text=True, capture_output=True, timeout=60)
+        if ran.returncode or ("read 5a000201" in ran.stderr) != (name == "runs"):
+            raise AssertionError(f"{name}: {ran}")
+        ends[name] = ran.stdout
+        (work / "disc.track").write_bytes(disc)
+        if subprocess.run([program, firmware, "900000000", work / "disc.track", "--fields=2"], capture_output=True, timeout=60).returncode != 2:
+            raise AssertionError(f"{name}: the program took the disc without its edits")
+    plain = subprocess.run([out / "built.iso" / program.name, firmware, "900000000", out / "built.iso/disc.track", "--fields=6"], text=True, capture_output=True, timeout=60)
+    if plain.returncode or plain.stdout == ends["alone"]:
+        raise AssertionError("the edits never reached the game's memory")
+    clash, needy = pack("clash", 2, 2, b"\x71\6"), pack("needy", 6, 2, b"\xe2\0", extra='[[dependency]]\nid = "absent"\n')
+    for why, packages, text in (("two that run", runs + runs_too, "E_SET_RUNTIME"), ("edits of one place", first + clash, "E_SET_EDIT_OVERLAP"),
+                                ("one package twice", first + first, "E_"), ("a mod that is missing", needy, "E_"),
+                                ("another original", pack("wrong", 6, 2, b"\xe2\0", "0" * 64), "E_")):
+        bad = build(out / "set-refused", packages)
+        if bad.returncode != 3 or "stage=mod" not in bad.stdout or text not in bad.stdout:
+            raise AssertionError(f"{why}: {bad.returncode} {bad.stdout}")
 
 
 def disc_set(cli, out, root, firmware, disc, map_path, build):

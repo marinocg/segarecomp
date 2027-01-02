@@ -104,7 +104,8 @@ std::vector<SetViolation> check_set_relations(std::span<const Manifest *const> m
       out.push_back({"E_SET_PLATFORM", {m.id, members.front()->id}, "the mod " + named(m.id) + " is for " + m.platform + " but " + named(members.front()->id) + " is for " + members.front()->platform});
   }
   // Sega CD has no composition support yet (SEG-141-T008, post-beta): more than one mod is refused here, so every route (check, apply, save, variant, build, launcher) says the same.
-  if (members.size() > 1 && (members.front()->platform == "sega-cd" || members.front()->platform == "saturn"))
+  // Saturn packages do compose, in `saturn build` (ADR 0435).
+  if (members.size() > 1 && members.front()->platform == "sega-cd")
     out.push_back({"E_SET_PLATFORM_UNSUPPORTED", {}, "mod sets of more than one mod are not supported for " + members.front()->platform + "; use one mod at a time"});
   const auto range_text = [](const ModRelation &r) { return r.version.empty() ? std::string("any version") : r.version; };
   for (const Manifest *member : members) {
@@ -125,6 +126,19 @@ std::vector<SetViolation> check_set_relations(std::span<const Manifest *const> m
       for (const Manifest *other : members)
         if (other->id == x.id && version_satisfies(other->version, x.version))
           out.push_back({"E_SET_INCOMPATIBLE", {m.id, x.id}, "the mod " + named(m.id) + " is incompatible with " + named(x.id) + " (" + range_text(x) + "); the set holds version " + other->version});
+  }
+  // Disc edits of one file name their bytes themselves. Where they only meet on the disc (a file, and the sectors it is in), the plan of the edits finds it.
+  std::vector<SetClaim> claims;
+  for (std::size_t i = 0; i < members.size(); ++i)
+    for (const Payload &p : members[i]->payloads) {
+      if (p.kind != "disc-extent-edit") continue;
+      SetClaim claim;
+      claim.member = i; claim.kind = "write"; claim.space = std::to_string(p.disc_target) + p.iso_file; claim.start = p.disc_start; claim.end = p.disc_start + p.disc_length;
+      claims.push_back(claim);
+    }
+  for (const SetOverlap &o : find_overlaps(claims)) {
+    const std::string &a = members[o.first.member]->id, &b = members[o.second.member]->id;
+    out.push_back({"E_SET_EDIT_OVERLAP", {a, b}, "the mods " + named(a) + " and " + named(b) + " change the same bytes of the disc"});
   }
   return out;
 }

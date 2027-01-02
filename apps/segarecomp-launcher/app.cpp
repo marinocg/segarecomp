@@ -1062,6 +1062,7 @@ bool App::start_build(const std::string &id, bool restart_after) {
     view.patch_options = variant.patch_options;
     view.luau_identity = variant.luau_identity;   // SEG-143-T008: a selected schema 3 mod
     view.luau_package = variant.luau_package;
+    view.luau_members = variant.luau_members;
     view.luau_effective_sha256 = variant.luau_effective_sha256;
     view.luau_native = variant.luau_native;
     view.luau_data = variant.luau_data;
@@ -1898,6 +1899,9 @@ void App::run_script() {
         if (n < e->patches.size()) select_variant(e->id(), e->patches[n].identity);
       }
     }
+  } else if (cmd == "mod_on" || cmd == "mod_off") {   // the Turn on / Turn off button of the n-th installed mod of the open game
+    if (const LibraryEntry *e = catalog_.find_id(detail_id_); e != nullptr)
+      if (const std::size_t n = static_cast<std::size_t>(std::max(0, std::atoi(arg.c_str()))); n < e->patches.size()) { const std::string which = e->patches[n].identity; cmd == "mod_on" ? turn_on_mod(e->id(), which) : turn_off_mod(e->id(), which); }
   } else if (cmd == "patch_remove") {  // the Remove button of the n-th installed patch of the open game (opens the sheet)
     if (const LibraryEntry *e = catalog_.find_id(detail_id_); e != nullptr) {
       const std::size_t n = static_cast<std::size_t>(std::max(0, std::atoi(arg.c_str())));
@@ -2182,7 +2186,8 @@ void App::run_script() {
     else if (key == "mods_available") { const LibraryEntry *e = catalog_.find_id(detail_id_); actual = e == nullptr ? "-" : (mods_unavailable_reason(e->platform_id).empty() ? "1" : "0"); }
     else if (key == "mod_switch") { const LibraryEntry *e = catalog_.find_id(detail_id_); actual = e == nullptr ? "-" : (mod_switch_block(*e).empty() ? "enabled" : "blocked"); }
     else if (key == "refusal") actual = !detail_id_.empty() && patch_refused_.count(detail_id_) != 0 ? "1" : "0";
-    else if (key == "patches") { const LibraryEntry *e = catalog_.find_id(detail_id_); actual = e == nullptr ? "-" : std::to_string(e->patches.size()); }
+    else if (key == "mods_on") { const LibraryEntry *e = catalog_.find_id(detail_id_); actual = e == nullptr ? "-" : std::to_string(e->mods_on().size()); }   // ADR 0435
+    else if (key == "patches") { const LibraryEntry *e = catalog_.find_id(detail_id_); actual = e == nullptr ? "-" : std::to_string(e->mod_count()); }
     else if (key == "patch_built") { const StatusInfo &si = status_of(detail_id_); actual = si.patches.empty() ? "-" : (si.patches.front().built ? "1" : "0"); }
     else if (key == "vanilla_ready") actual = !detail_id_.empty() && status_of(detail_id_).vanilla_ready ? "1" : "0";
     else if (key == "modal_carry") actual = modal_.kind != Modal::Kind::install_patch || !modal_.carry.any() ? "-" : std::string(modal_.carry_on ? "on" : "off") + ":" + modal_.carry.version;

@@ -208,7 +208,8 @@ Payload parse_payload(const Value &v, const std::string &platform) {
   if (cartridge_only && (platform == "sega-cd" || platform == "saturn")) fail("E_PAYLOAD_PLATFORM", "the payload kind \"" + p.kind + "\" does not exist on " + platform);
   if (platform == "saturn" && p.kind != "native-c11" && p.kind != "luau-source" && p.kind != "asset" && !is_disc_kind(p.kind))   // ADR 0403
     fail("E_PAYLOAD_KIND_RESERVED", "the payload kind \"" + p.kind + "\" is not implemented on saturn");
-  if (is_disc_kind(p.kind) && platform != "sega-cd") fail("E_PAYLOAD_PLATFORM", "the payload kind \"" + p.kind + "\" exists only on sega-cd");
+  if (is_disc_kind(p.kind) && platform != "sega-cd" && !(platform == "saturn" && p.kind == "disc-extent-edit"))   // ADR 0435
+    fail("E_PAYLOAD_PLATFORM", "the payload kind \"" + p.kind + "\" exists only on " + (p.kind == "disc-extent-edit" ? "sega-cd and saturn" : "sega-cd"));
   // The Sega CD adapter consumes disc edits, main-M68K guest code and runtime code (native C11 or Luau, ADR 0329). A payload with no consumer is refused, never ignored (audio is SEG-145).
   if (platform == "sega-cd" && !is_disc_kind(p.kind) && p.kind != "guest-asm" && p.kind != "native-c11" && p.kind != "luau-source")
     fail("E_PAYLOAD_KIND_RESERVED", "the payload kind \"" + p.kind + "\" is not implemented on sega-cd");

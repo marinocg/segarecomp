@@ -9,6 +9,10 @@ Luau scripts and native C11 providers for your own Saturn disc: read and change 
 Add the game to the launcher as usual and open its **Mods** tab. Press **Install** on an official mod made for your disc (they are also on the **Mods** page), or choose a `.segapatch` file of your own. A mod is made for one exact disc and BIOS and is refused for another. It becomes a program of its own:
 the original stays, and each has its own saves.
 
+Several mods can be on at once: turn each one on or off on the **Mods** tab. Any number that only change files of the disc (a translation, for example) work together with one that runs while you play (widescreen, for
+example), as long as no two of them change the same place. If a mod cannot join the ones that are on, it takes their place, and the tab says why. Segarecomp builds one program for each combination. A new
+combination starts with a copy of the saves of what was on before.
+
 A mod that changes the drawing needs the **hardware** renderer. Such a mod normally starts with it, and with the widescreen it was made for. Your own choice in **Video & Display** or with F2 wins; with
 the software renderer the game shows its original picture and the mod's scripts run on.
 
@@ -23,6 +27,8 @@ segarecomp saturn build --disc game.chd --firmware bios.bin --map game.map.json 
 ```
 
 The `sha256s` of `[bios]` are the BIOS images it works with; the launcher requires the one of the game's recompilation map.
+
+Repeat `--mod-package` and `--mod-identity` for several mods ([below](#files-of-the-disc)).
 
 | Capability | What it allows |
 |---|---|
@@ -71,6 +77,28 @@ function frame_end(frame)
 end
 ```
 
+### Files of the disc
+
+`disc-extent-edit` sources change bytes of files on the first disc ([ADR 0435](../decisions/0435-saturn-mods-together-and-disc-edits.md)). A package with nothing else needs no script and no capability:
+
+```toml
+[[source]]
+kind = "disc-extent-edit"
+path = "disc/text.bps"
+target = 0                      # the data track
+iso_file = "/GAME.BIN;1"
+start = 0                       # a place in that file
+length = 131212                 # the original bytes the edit replaces
+original_sha256 = "<sha256 of these bytes>"
+replacement = "bps"             # a BPS delta of them; without this line the file holds the new bytes
+```
+
+The new bytes are as many as the old ones, so no file moves. The build refuses the package unless the original bytes are exactly the ones named, and never changes your disc image: the edits go into the copy inside
+the game's build folder. Changed machine code is compiled like the original. It must still start where the recompilation map says code starts.
+
+Some rules for a set of Saturn mods, besides the general ones of [mod sets](mod-sets.md): at most one member runs (`luau-source` or `native-c11`, `E_SET_RUNTIME`), and no two edit the same bytes
+(`E_SET_EDIT_OVERLAP`).
+
 `[presentation]` states what the mod starts with: `widescreen = "enhanced_gameplay"` and `renderer = "hardware"`.
 
 Examples: [`gameplay`](../../platforms/saturn/sdk/examples/gameplay/README.md) (memory, input, state, images) and its [native twin](../../platforms/saturn/sdk/examples/gameplay-native/README.md),
@@ -78,4 +106,4 @@ and [`widescreen-hud`](../../platforms/saturn/sdk/examples/widescreen-hud/README
 
 ## Not available
 
-Function hooks, disc edits, mod sets, several mods at once, backgrounds, video registers and sound. `mod run` and `mod variant` do not take a Saturn package; use `saturn build`.
+Function hooks, whole tracks, two mods with scripts or native code at once, backgrounds, video registers and sound. `mod run`, `mod variant` and `mod set build` do not take a Saturn package; use `saturn build`.

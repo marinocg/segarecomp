@@ -256,8 +256,33 @@ static void haze(void) {
       }
     }
 }
+// With double density each field is every other row of the picture, and both show the same line of the sprites' buffer.
+static void density(void) {
+  for (unsigned wide = 0; wide < 2; ++wide)
+    for (v.reference = 0; v.reference < 2;) {
+      const int reference = v.reference;
+      sat_video_init(&v, 0);
+      v.reference = reference;
+      reg(0, 0x80c0), reg(0xf0, 7), reg(0xe0, 0x20); // sprites only, in their own colours
+      v.tvmr = (uint8_t)wide;
+      if (wide) { // 8 bits a dot: colours of the palette
+        reg(0xe0, 8);
+        place(v.cram + 2, 31);
+        v.fb[v.front][50 * 1024 + 9] = 1;
+      } else
+        place(v.fb[v.front] + 2 * (50 * 512 + 9), 0x801f);
+      for (v.field = 0; v.field < 2; ++v.field)
+        for (v.line = 0; v.line < 120; ++v.line)
+          sat_video_scan(&v);
+      for (unsigned y = 0; y < 240; ++y)
+        assert(!v.frame[y][9] == (y >> 1 != 50));
+      v.reference = reference + 1;
+    }
+  v.reference = 0;
+}
 int main(int argc, char **argv) {
   assert(argc == 2);
+  density();
   cpu_slots();
   timing();
   long_list();

@@ -219,6 +219,13 @@ struct ResolveResult {
   std::string error;
 };
 
+// The same map for a disc whose files were edited by verified mods (ADR 0435): `text` with the digests of the track, of every changed file and of every image composed of them replaced. `original` resolves `map`;
+// `edited` is its first disc's track afterwards. Nothing but digests changes, so every offset of the map must still mean what it did: a mod edits data, and code it edits is compiled as edited.
+struct Retargeted {
+  std::string text, error;
+};
+[[nodiscard]] Retargeted retarget(std::string_view text, const Map &map, const Media &original, std::span<const std::uint8_t> edited);
+
 // Checks both identities, locates every source, checks every source digest and size, composes every image and
 // checks its digest. Fails closed on the first mismatch.
 [[nodiscard]] ResolveResult resolve(const Map &map, const Media &media);

@@ -299,6 +299,9 @@ private:
   void finish_patch_install(const std::string &id, const PatchInstall &result);
   void patch_install_confirmed(const std::string &id, const std::string &package, bool trust_native);
   void select_variant(const std::string &id, const std::string &identity);   // "" = Vanilla
+  void turn_on_mod(const std::string &id, const std::string &identity);      // ADR 0435: beside the mods that are on where that is possible
+  void turn_off_mod(const std::string &id, const std::string &identity);
+  void change_mods(const std::string &id, const std::vector<std::string> &wanted, const std::string &said);
   void ask_remove_patch(const LibraryEntry &entry, const std::string &identity);
   void patch_remove_confirmed(const Modal &sheet);     // the confirmed "Remove patch" sheet (also what the GUI script runs)
   void patch_modal_confirm();                          // the confirm button of whichever patch sheet is open (also what the GUI script runs)

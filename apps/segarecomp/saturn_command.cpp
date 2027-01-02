@@ -23,6 +23,7 @@
 #include "process_run.hpp"
 #include "saturn_mod.hpp"
 #include "sdl3_link.hpp"
+#include "segarecomp/mod_disc.hpp"
 #include "segarecomp/recomp_map.hpp"
 #include "segarecomp/saturn_disc.hpp"
 #include "segarecomp/sha256.hpp"
@@ -92,8 +93,8 @@ int map_info(const fs::path &path) {
 struct Options {
   std::vector<fs::path> more_discs;   // the second and later discs of the game, in order (ADR 0433)
   fs::path disc, firmware, map, output, runtime_dir, cache_dir, sdl3_include, sdl3_lib;
-  fs::path mod_package;
-  std::string cc, cxx, optimize = "2", mod_identity;
+  std::vector<segarecomp_cli::SaturnModFile> mods;   // in set order
+  std::string cc, cxx, optimize = "2";
   std::string mode;   // "optimized" or "compatibility"; empty: what the map says and no more (ADR 0424)
   std::vector<std::string> cc_args, cxx_args, link_args;
   bool viewer = false;
@@ -142,7 +143,7 @@ class Builder {
     std::ofstream status(o_.output / "status.json", std::ios::trunc);
     status << "{\"schema\":\"segarecomp.saturn.build.v1\",\"status\":\"" << (failure ? "failed" : "ok") << "\"";
     if (failure) status << ",\"stage\":\"" << failure->stage << "\",\"message\":\"" << json_escape(failure->message) << "\"";
-    else status << ",\"disc\":\"" << disc_sha_ << "\",\"firmware\":\"" << firmware_sha_ << "\",\"map\":\"" << map_sha_ << "\",\"map_origin\":\"" << (automatic_ ? "automatic" : "file") << "\",\"mode\":\"" << (o_.mode.empty() ? "map" : o_.mode) << "\",\"found\":" << found_.modules.size() + found_.sound.size() << ",\"viewer\":" << (o_.viewer ? "true" : "false") << (mod_.ok ? ",\"mod\":" + mod_.status_json : std::string());
+    else status << ",\"disc\":\"" << disc_sha_ << "\",\"firmware\":\"" << firmware_sha_ << "\",\"map\":\"" << map_sha_ << "\",\"map_origin\":\"" << (automatic_ ? "automatic" : "file") << "\",\"mode\":\"" << (o_.mode.empty() ? "map" : o_.mode) << "\",\"found\":" << found_.modules.size() + found_.sound.size() << ",\"viewer\":" << (o_.viewer ? "true" : "false") << (mod_.ok ? ",\"mod\":" + mod_.status_json : std::string()) << (members_.empty() ? std::string() : ",\"mods\":[" + members_ + "]");
     status << "}\n";
     if (failure) {
       log_ << failure->stage << ": " << failure->message << std::endl;
@@ -160,6 +161,7 @@ class Builder {
     stage("analyze", "start");
     if (auto f = inputs()) return f;
     if (auto f = mod_part()) return f;
+    if (auto f = map_part()) return f;
     if (auto f = key_base()) return f;
     stage("analyze", "done");
     std::vector<fs::path> runtime;
@@ -249,13 +251,37 @@ class Builder {
   Result mod_part() {
     std::error_code ec;
     fs::remove(o_.output / "disc.images", ec);
-    if (o_.mod_package.empty()) return std::nullopt;
-    mod_ = segarecomp_cli::prepare_saturn_mod({o_.mod_package, o_.output / "mod", o_.runtime_dir, o_.mod_identity, disc_sha_, firmware_sha_});
+    if (o_.mods.empty()) return std::nullopt;
+    const auto set = segarecomp_cli::open_saturn_mods(o_.mods, disc_sha_, firmware_sha_);
+    if (!set.cls.empty()) return Failure{"mod", set.cls + ": " + set.message};
+    for (const auto &m : set.members)
+      members_ += std::string(members_.empty() ? "" : ",") + "{\"package_identity\":\"" + m.identity + "\",\"id\":\"" + m.manifest.id + "\"}";
+    if (auto f = edit_disc(set)) return f;
+    if (!set.runtime) return std::nullopt;
+    const auto &runs = o_.mods[*set.runtime];
+    mod_ = segarecomp_cli::prepare_saturn_mod({runs.package, o_.output / "mod", o_.runtime_dir, runs.identity, disc_sha_});
     if (!mod_.ok) return Failure{"mod", mod_.cls + ": " + mod_.message};
     if (!mod_.images.empty()) {
       fs::rename(mod_.images, o_.output / "disc.images", ec);
       if (ec) return Failure{"mod", "the mod's images cannot be stored"};
     }
+    return std::nullopt;
+  }
+
+  // ADR 0435: what the mods change on the disc is written into this build's copy of the track, once the original bytes of every range have been verified. The user's disc is only read.
+  Result edit_disc(const segarecomp_cli::SaturnModSet &set) {
+    std::vector<const segarecomp::mod::Package *> members;
+    for (const auto &m : set.members) members.push_back(&m);
+    const auto plan = segarecomp::mod::plan_saturn_edits(members, track_);
+    if (!plan.ok) return Failure{"mod", plan.rejection.code + ": " + plan.rejection.message};
+    if (plan.writes.empty()) return std::nullopt;
+    original_ = read_text(track_);
+    {
+      std::fstream out(track_, std::ios::binary | std::ios::in | std::ios::out);
+      for (const auto &w : plan.writes) out.seekp(static_cast<std::streamoff>(w.offset)).write(reinterpret_cast<const char *>(w.bytes.data()), static_cast<std::streamsize>(w.bytes.size()));
+      if (!out.flush()) return Failure{"mod", "the disc edits cannot be stored"};
+    }
+    log_ << plan.edits_applied << " disc edit(s), " << plan.bytes_written << " bytes" << std::endl;
     return std::nullopt;
   }
 
@@ -305,6 +331,11 @@ class Builder {
       else track_ = track, disc_sha_ = digest.finish_hex();
     }
     firmware_sha_ = sha_of(read_text(o_.firmware));
+    return std::nullopt;
+  }
+
+  // The map the disc is compiled by: the given one, or one made from the disc as the program will read it.
+  Result map_part() {
     if (o_.map.empty()) {
       std::error_code ec;
       fs::remove_all(met_folder(), ec);   // of an earlier build
@@ -314,13 +345,27 @@ class Builder {
     map_sha_ = sha_of(text);
     const auto parsed = segarecomp::recomp_map::parse(text);
     if (!parsed.map) return Failure{"analyze", "the recompilation map was refused: " + parsed.error};
-    if (parsed.map->disc != disc_sha_) return Failure{"analyze", "the recompilation map is for another disc"};
+    if (!automatic_ && parsed.map->disc != disc_sha_) return Failure{"analyze", "the recompilation map is for another disc"};
     if (parsed.map->discs.size() > more_shas_.size()) return Failure{"analyze", "the game is on " + std::to_string(parsed.map->discs.size() + 1) + " discs and the recompilation map needs all of them"};
     if (parsed.map->discs != more_shas_) return Failure{"analyze", parsed.map->discs.empty() ? "the recompilation map is for the first disc alone" : "the further discs are not those of the recompilation map, in its order"};
     if (parsed.map->firmware != firmware_sha_) return Failure{"analyze", "the recompilation map is for another firmware version"};
     derivations_ = !parsed.map->derived.empty();
     has_sound_ = !parsed.map->sound.empty();
     has_dsp_ = !parsed.map->dsp.empty();
+    if (original_.empty() || automatic_) return std::nullopt;
+    const auto bytes = [](const std::string &s) { return std::span(reinterpret_cast<const std::uint8_t *>(s.data()), s.size()); };
+    const std::string firmware = read_text(o_.firmware), edited = read_text(track_);
+    std::vector<std::string> discs;
+    for (const auto &track : more_tracks_) discs.push_back(read_text(track));
+    segarecomp::recomp_map::Media media{bytes(original_), bytes(firmware), {}, {}};
+    for (const auto &disc : discs) media.discs.push_back(bytes(disc));
+    const auto moved = segarecomp::recomp_map::retarget(text, *parsed.map, media, bytes(edited));
+    if (!moved.error.empty()) return Failure{"analyze", "the recompilation map does not fit the edited disc: " + moved.error};
+    original_.clear();
+    o_.map = o_.output / "edited.map.json";
+    std::ofstream out(o_.map, std::ios::binary | std::ios::trunc);
+    out << moved.text;
+    if (!out.flush()) return Failure{"analyze", "the map of the edited disc cannot be stored"};
     return std::nullopt;
   }
 
@@ -565,6 +610,8 @@ class Builder {
 
   Options o_;
   segarecomp_cli::SaturnModBuild mod_;
+  std::string members_;    // of the mod set, for the status
+  std::string original_;   // the data track before the mods edited it
   std::ofstream log_;
   fs::path track_;
   std::vector<std::string> more_tracks_, more_shas_;   // of the further discs
@@ -608,17 +655,18 @@ int segarecomp_saturn_command(int argc, char **argv) {
     else if (key == "--mode" && (value == "optimized" || value == "compatibility")) o.mode = value;
     else if (key == "--found") o.found = fs::absolute(value);
     else if (key == "--explore") o.explore = static_cast<unsigned>(std::clamp(std::atoi(value.c_str()), 0, 32));
-    else if (key == "--mod-package") o.mod_package = value;
-    else if (key == "--mod-identity") o.mod_identity = value;
+    else if (key == "--mod-package" && (o.mods.empty() || !o.mods.back().identity.empty())) o.mods.push_back({value, {}});
+    else if (key == "--mod-identity" && !o.mods.empty() && o.mods.back().identity.empty()) o.mods.back().identity = value;
     else if (key == "--optimize" && value.size() == 1 && value[0] >= '0' && value[0] <= '3') o.optimize = value;
     else return usage();
   }
-  if (o.more_discs.size() >= segarecomp::recomp_map::kMaxDiscs || o.disc.empty() || o.firmware.empty() || o.output.empty() || o.runtime_dir.empty() || o.cc.empty() || o.mod_package.empty() != o.mod_identity.empty()) return usage();
+  if (o.more_discs.size() >= segarecomp::recomp_map::kMaxDiscs || o.disc.empty() || o.firmware.empty() || o.output.empty() || o.runtime_dir.empty() || o.cc.empty() || (!o.mods.empty() && o.mods.back().identity.empty())) return usage();
   // Nothing the build writes may be one of its inputs.
   std::error_code ec;
   std::vector<fs::path> inputs{o.disc, o.firmware, o.map};
   inputs.insert(inputs.end(), o.more_discs.begin(), o.more_discs.end());
-  std::vector<std::string> outputs{"derived.bin", "status.json", "build.log", "automatic.map.json", "disc.track", "disc.audio"};
+  for (const auto &m : o.mods) inputs.push_back(m.package);
+  std::vector<std::string> outputs{"derived.bin", "status.json", "build.log", "automatic.map.json", "edited.map.json", "disc.track", "disc.track.cue", "disc.images", "disc.audio"};
   for (std::size_t i = 0; i < o.more_discs.size(); ++i)
     for (const char *end : {".track", ".audio"}) outputs.push_back("disc" + std::to_string(i + 2) + end);
   for (const fs::path &input : inputs)

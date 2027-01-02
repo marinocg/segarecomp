@@ -231,12 +231,23 @@ const std::vector<std::string> kSaturnScheduled = {"host.log", "memory.read.sh2.
 std::optional<mod::Rejection> saturn_scheduled_support(const mod::Package &package) {
   const mod::Manifest &m = package.manifest;
   if (m.platform != "saturn") return mod::Rejection{"E_LIVE_PLATFORM", "this route builds Saturn programs"};
-  bool native = false, script = false;
+  bool native = false, script = false, edits = false;
   for (const mod::Payload &p : m.payloads) {
     native = native || p.kind == "native-c11";
     script = script || p.kind == "luau-source";
+    if (p.kind == "disc-extent-edit") {   // ADR 0435: applied by the build, before the program exists
+      edits = true;
+      if (!p.code_cpu.empty()) return mod::Rejection{"E_LIVE_PAYLOAD", "the edit " + p.path + " names a processor; a Saturn disc edit has no code_cpu (the build compiles the edited file)"};
+      if (p.iso_file.empty()) return mod::Rejection{"E_DISC_ISO_FILE", "the edit " + p.path + " does not name the file of the disc it changes"};
+      continue;
+    }
     if (p.kind != "native-c11" && p.kind != "luau-source" && !(p.kind == "asset" && p.asset_class == "image"))   // nothing the program does not use may be silently dropped
       return mod::Rejection{"E_LIVE_PAYLOAD", "the payload " + p.path + " (" + p.kind + ") is not used by the Saturn scheduled path; remove it or use a package without it"};
+  }
+  if (edits && !native && !script) {
+    if (m.abi_native != 0 || m.has_hooks || !m.capabilities.empty() || !m.capabilities_optional.empty() || !m.memory.empty() || std::any_of(m.payloads.begin(), m.payloads.end(), [](const mod::Payload &p) { return p.kind == "asset"; }))
+      return mod::Rejection{"E_LIVE_PAYLOAD", "a Saturn mod without a script only edits the disc; it declares no capability, memory range, hook or image"};
+    return std::nullopt;
   }
   if (native == script) return mod::Rejection{"E_LIVE_TRUST", "a Saturn mod carries either Luau scripts or a native ABI 2 provider"};
   if (native && m.abi_native != 2) return mod::Rejection{"E_LIVE_ABI", "only the native ABI 2 provider is linked into a built program"};

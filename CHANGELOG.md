@@ -49,6 +49,10 @@ Releases are published on the [Releases](../../releases) page. This file records
   the disc when the game asks for it (`sega.disc`, native ABI 2 minor 10); saves, save states and rewind go across the change.
 * **Widescreen for Saturn games with rooms.** (ADR 0434) A recompilation map can say where a 2D game keeps the ends of the room it shows. In widescreen the scenery goes on to the end of the room and is black beyond it,
   where leftovers of the last room used to show. The game itself is not changed.
+* **Several Saturn mods at once (experimental).** (ADR 0435) Each mod on a Saturn game's **Mods** tab is turned on or off by itself, and those that are on are built into one program: a translation together with a
+  widescreen mod, for example. A new combination starts with a copy of your saves. Saturn packages can now also change files of the disc, without a script. Two mods that change the same place, or that both run while
+  you play, are not combined, and the tab says so. Guide: [Saturn mods](docs/product/saturn-mods.md).
+* **Saturn high-resolution menus** of double line density show their sprites at the right height, once. They were half as high and there twice, as on the main menu of Akumajou Dracula X.
 * **The Saturn hardware renderer draws more games.** (ADR 0434) Games that paint a rectangle over the last picture instead of clearing it, such as Daytona USA, stayed with the software picture, without widescreen. They are drawn now. Backgrounds
   cleared to another colour than black are right too.
 * **Saturn accuracy:** window tables whose lines switch a window off, sound drivers that clear or blank out their own code, `MAC` operands outside memory, timer flags that an interrupt writes back, and playing on past the end of a disc range now behave. This repairs the background of a name entry screen and games that stopped or got out of step during play.

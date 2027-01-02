@@ -36,6 +36,35 @@ bool write_file(const fs::path &path, const void *data, std::size_t size) {
 
 }  // namespace
 
+SaturnModSet open_saturn_mods(const std::vector<SaturnModFile> &files, const std::string &disc, const std::string &firmware) {
+  SaturnModSet set;
+  const auto refuse = [&set](std::string cls, std::string message) {
+    set.cls = std::move(cls), set.message = std::move(message);
+    return std::move(set);
+  };
+  for (const SaturnModFile &file : files) {
+    mod::Package p = mod::read_package_file(file.package);
+    if (!p.ok) return refuse(p.rejection.code, "the mod package is not valid: " + p.rejection.message);
+    const mod::Manifest &m = p.manifest;
+    const std::string who = files.size() > 1 ? "\"" + m.id + "\": " : std::string();
+    if (p.identity != file.identity) return refuse("E_APPROVAL_MISMATCH", who + "the mod package is not the one that was approved");
+    if (const auto r = luau::saturn_scheduled_support(p)) return refuse(r->code, who + r->message);
+    if (m.disc_identity != disc) return refuse("E_DISC_IDENTITY", who + "the mod is for another disc");
+    if (m.bios_requirement != "digest") return refuse("E_DISC_BIOS", who + "a Saturn mod names the BIOS by its digest");
+    if (std::find(m.bios_sha256s.begin(), m.bios_sha256s.end(), firmware) == m.bios_sha256s.end()) return refuse("E_DISC_BIOS", who + "the BIOS is not one of those the mod names");
+    if (std::any_of(m.payloads.begin(), m.payloads.end(), [](const mod::Payload &q) { return q.kind == "native-c11" || q.kind == "luau-source"; })) {
+      if (set.runtime) return refuse("E_SET_RUNTIME", "the mods \"" + set.members[*set.runtime].manifest.id + "\" and \"" + m.id + "\" both run while the game does; a Saturn program runs one such mod");
+      set.runtime = set.members.size();
+    }
+    set.members.push_back(std::move(p));
+  }
+  std::vector<const mod::Manifest *> manifests;
+  for (const auto &p : set.members) manifests.push_back(&p.manifest);
+  if (!manifests.empty())
+    if (const auto violations = mod::check_set_relations(manifests); !violations.empty()) return refuse(violations.front().code, violations.front().message);
+  return set;
+}
+
 SaturnModBuild prepare_saturn_mod(const SaturnModOptions &o) {
   SaturnModBuild b;
   const auto fail = [&b](std::string cls, std::string message) { b.ok = false; b.cls = std::move(cls); b.message = std::move(message); return std::move(b); };
@@ -43,11 +72,6 @@ SaturnModBuild prepare_saturn_mod(const SaturnModOptions &o) {
   if (!package.ok) return fail(package.rejection.code, "the mod package is not valid: " + package.rejection.message);
   const mod::Manifest &m = package.manifest;
   if (package.identity != o.identity) return fail("E_APPROVAL_MISMATCH", "the mod package is not the one that was approved");
-  if (const auto r = mod::check_standalone(m)) return fail(r->code, r->message);
-  if (const auto r = luau::saturn_scheduled_support(package)) return fail(r->code, r->message);
-  if (m.disc_identity != o.disc) return fail("E_DISC_IDENTITY", "the mod is for another disc");
-  if (m.bios_requirement != "digest") return fail("E_DISC_BIOS", "a Saturn mod names the BIOS by its digest");
-  if (std::find(m.bios_sha256s.begin(), m.bios_sha256s.end(), o.firmware) == m.bios_sha256s.end()) return fail("E_DISC_BIOS", "the BIOS is not one of those the mod names");
   const bool native = std::any_of(m.payloads.begin(), m.payloads.end(), [](const mod::Payload &p) { return p.kind == "native-c11"; });
   const luau::HostConfig host = luau::saturn_scheduled_host_config(m);
   const auto granted = [&](const std::string &name) { return std::find(host.capabilities.begin(), host.capabilities.end(), name) != host.capabilities.end(); };
