@@ -178,7 +178,7 @@ void App::advance_mod_follow() {
     const ModFollow f = std::exchange(mod_follow_active_, ModFollow{});
     const LibraryEntry *game = catalog_.find_id(f.game);
     if (game == nullptr || game->find_patch(f.identity) == nullptr) { fallback(f, "not_installed"); return; }   // declined, refused or failed: nothing was installed
-    select_variant(f.game, f.identity);
+    turn_on_mod(f.game, f.identity);
     trace("mod_follow=selected");
     if (f.prepare) request_prepare({f.game});
     return;

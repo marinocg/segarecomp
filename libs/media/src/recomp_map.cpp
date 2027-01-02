@@ -394,15 +394,25 @@ ParseResult parse(std::string_view source) {
   return result;
 }
 
-ResolveResult resolve(const Map &map, const Media &media) {
+namespace {
+// What the digests of a map become; filled only where a map is moved to an edited disc.
+using Digests = std::map<std::string, std::string>;
+
+ResolveResult resolve(const Map &map, const Media &media, Digests *changed) {
   ResolveResult result;
+  // Without `changed` a digest must be the map's. With it, the new one is noted; one content that two files share cannot become two.
+  const auto differs = [&](std::span<const std::uint8_t> data, const std::string &expected) {
+    const std::string actual = sha256_hex(data);
+    if (changed == nullptr) return actual != expected;
+    return changed->try_emplace(expected, actual).first->second != actual;
+  };
   auto refuse = [&](std::string text) {
     result.stages.clear();
     result.error = std::move(text);
     return result;
   };
   if (media.track.empty() || media.track.size() % kIso9660BlockBytes) return refuse("the data track is not whole 2048-byte blocks");
-  if (sha256_hex(media.track) != map.disc) return refuse("the disc is not the one this map describes");
+  if (differs(media.track, map.disc)) return refuse("the disc is not the one this map describes");
   if (sha256_hex(media.firmware) != map.firmware) return refuse("the firmware is not the one this map describes");
 
   if (media.discs.size() != map.discs.size()) return refuse("the map describes a game of " + std::to_string(map.discs.size() + 1) + " disc(s), and " + std::to_string(media.discs.size() + 1) + " were given");
@@ -454,7 +464,7 @@ ResolveResult resolve(const Map &map, const Media &media) {
         break;
       }
     }
-    if (data.size() != source.size || sha256_hex(data) != source.sha256) return refuse("source \"" + source.id + "\" differs from the map");
+    if (data.size() != source.size || differs(data, source.sha256)) return refuse("source \"" + source.id + "\" differs from the map");
     bytes.emplace(source.id, std::move(data));
   }
   // A derivation's inputs come from declared sources or words; its output is usable only when supplied.
@@ -519,7 +529,7 @@ ResolveResult resolve(const Map &map, const Media &media) {
             resolved.bytes.insert(resolved.bytes.end(), first, first + segment.length);
           }
         }
-        if (sha256_hex(resolved.bytes) != image.sha256) return refuse("an image composed from the disc differs from the map");
+        if (differs(resolved.bytes, image.sha256)) return refuse("an image composed from the disc differs from the map");
       }
       if (image.segments.size() == 1 && image.segments[0].kind == SegmentKind::source) {
         auto source = std::find_if(map.sources.begin(), map.sources.end(), [&](const Source &s) { return s.id == image.segments[0].source; });
@@ -529,6 +539,30 @@ ResolveResult resolve(const Map &map, const Media &media) {
     }
   }
   return result;
+}
+}  // namespace
+
+ResolveResult resolve(const Map &map, const Media &media) { return resolve(map, media, nullptr); }
+
+Retargeted retarget(std::string_view text, const Map &map, const Media &original, std::span<const std::uint8_t> edited) {
+  if (const auto first = resolve(map, original); !first.error.empty()) return {{}, first.error};
+  if (edited.size() != original.track.size()) return {{}, "the edited disc has another size"};
+  Media media = original;
+  media.track = edited;
+  Digests changed;
+  if (const auto second = resolve(map, media, &changed); !second.error.empty()) return {{}, second.error};
+  Retargeted out;
+  for (std::size_t at = 0; at < text.size();) {
+    const auto end = text[at] == '"' ? text.find('"', at + 1) : std::string_view::npos;
+    const auto found = end == std::string_view::npos ? changed.end() : changed.find(std::string(text.substr(at + 1, end - at - 1)));
+    if (found == changed.end()) {
+      out.text += text[at++];
+      continue;
+    }
+    out.text += '"' + found->second + '"';
+    at = end + 1;
+  }
+  return out;
 }
 
 }  // namespace segarecomp::recomp_map

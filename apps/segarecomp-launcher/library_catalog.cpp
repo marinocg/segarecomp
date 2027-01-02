@@ -118,6 +118,7 @@ json::Value to_json(const LibraryEntry &e) {
   if (!e.patches.empty()) {
     json::Value list = json::Value::make_array();
     for (const auto &p : e.patches) {
+      if (p.is_set()) continue;
       json::Value o = json::Value::make_object();
       o.set("identity", json::Value::make_string(p.identity));
       o.set("id", json::Value::make_string(p.id));
@@ -168,6 +169,12 @@ json::Value to_json(const LibraryEntry &e) {
       list.push(std::move(o));
     }
     v.set("patches", std::move(list));
+    for (const auto &p : e.patches) {   // beside the packages, so that a release without mod sets reads the library as before and plays the original
+      if (!p.is_set()) continue;
+      json::Value set = json::Value::make_array();
+      for (const auto &m : p.members) set.push(json::Value::make_string(m));
+      v.set("mod_set", std::move(set));
+    }
     if (!e.selected_variant.empty()) v.set("selected_variant", json::Value::make_string(e.selected_variant));
   }
   if (e.platform_id == "sega-cd") {  // ADR 0204: only these records carry the member
@@ -412,6 +419,11 @@ bool entry_from_json(const json::Value &v, LibraryEntry &e) {
       }
       e.patches.push_back(std::move(ip));
     }
+  if (const json::Value *set = v.get("mod_set"); set != nullptr && set->is_array() && set->items.size() <= Catalog::max_patches) {
+    std::vector<std::string> members;
+    for (const auto &m : set->items) members.push_back(m.string);
+    if (auto record = set_record(e, members)) e.patches.push_back(std::move(*record));
+  }
   e.selected_variant = v.str("selected_variant");
   if (e.find_patch(e.selected_variant) == nullptr) e.selected_variant.clear();   // a selection must name an installed patch, else Vanilla
   if (e.platform_id == "sega-cd" && !sega_cd_from_json(v.get("sega_cd"), e)) return false;
@@ -848,12 +860,53 @@ std::string scd_firmware_name(const LibraryEntry &entry) {
 
 std::filesystem::path patch_package_path(const std::string &identity) { return library_root() / "patches" / (identity + ".segapatch"); }
 
+std::size_t LibraryEntry::mod_count() const { return static_cast<std::size_t>(std::count_if(patches.begin(), patches.end(), [](const InstalledPatch &p) { return !p.is_set(); })); }
+
+std::vector<std::string> LibraryEntry::mods_on() const {
+  const InstalledPatch *on = selected_patch();
+  if (on == nullptr) return {};
+  return on->is_set() ? on->members : std::vector<std::string>{on->identity};
+}
+
+std::optional<InstalledPatch> set_record(const LibraryEntry &entry, const std::vector<std::string> &members) {
+  if (entry.platform_id != "saturn" || members.size() < 2U) return std::nullopt;
+  InstalledPatch set;
+  std::string text = "segarecomp mod set 1\n" + entry.sha256 + "\n";
+  bool runs = false;
+  set.schema3 = true;
+  set.mod_trust = "data";
+  for (const std::string &identity : members) {
+    const InstalledPatch *m = entry.find_patch(identity);
+    if (m == nullptr || m->is_set() || !m->schema3 || std::count(members.begin(), members.end(), identity) != 1) return std::nullopt;
+    if (m->mod_trust != "data") {
+      if (runs) return std::nullopt;
+      runs = true;
+      set.mod_trust = m->mod_trust;
+      set.native_source_sha256 = m->native_source_sha256;
+      set.native_abi = m->native_abi;
+      set.native_caps = m->native_caps;
+      set.native_approved = m->native_approved;
+    }
+    text += identity + "\n";
+    set.name += (set.name.empty() ? "" : " + ") + m->name;
+    if (set.widescreen.empty()) set.widescreen = m->widescreen;
+    if (set.side_style.empty()) set.side_style = m->side_style;
+    if (set.options.empty()) set.options = m->options;
+    set.installed_at = std::max(set.installed_at, m->installed_at);
+  }
+  set.identity = segarecomp::sha256_hex({reinterpret_cast<const std::uint8_t *>(text.data()), text.size()});
+  set.target_sha256 = set.effective_sha256 = entry.sha256;
+  set.members = members;
+  return set;
+}
+
 RomView view_for_variant(const LibraryEntry &entry, const std::string &identity) {
   RomView view = view_from_entry_vanilla(entry);
   if (const InstalledPatch *p = entry.find_patch(identity); p != nullptr && p->schema3 && (entry.platform_id == "genesis" || entry.platform_id == "master-system" || entry.platform_id == "saturn")) {   // SEG-147-T016: a Master System mod builds through the same --native/--luau/--data-package route (the CLI selects ADR 0325's scheduler by the package's platform)
     // SEG-143-T008: a schema 3 mod is never a patch variant: the build derives its effective image itself (`segarecomp build --luau-package|--native-package`), approval is per package identity.
     view.luau_identity = p->identity;
-    view.luau_package = patch_package_path(p->identity);
+    if (!p->is_set()) view.luau_package = patch_package_path(p->identity);
+    for (const std::string &m : p->members) view.luau_members.push_back({m, patch_package_path(m)});
     view.luau_effective_sha256 = p->effective_sha256;
     view.luau_native = p->mod_trust == "native";
     view.luau_data = p->mod_trust == "data";

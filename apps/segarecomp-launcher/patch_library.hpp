@@ -66,6 +66,9 @@ PatchInstall install_patch(LibraryEntry &entry, const std::filesystem::path &pac
 // Removes the record and the installed package file; selects Vanilla if this patch was selected. The original ROM, the Vanilla build, the
 // user's settings and recordings are untouched. Its published build stays in the cache until storage cleanup removes it (it is no longer current).
 // `keep_package_file`: another library game still uses the same installed package (a Sega CD disc added with two BIOS images); only this game's record goes.
+// ADR 0435: the variant in which exactly these installed mods are on ("" = the original game). Two or more make the game's one set record, after each package and the rules between them were checked.
+struct ModsOn { bool ok = false; std::string identity, error; };
+[[nodiscard]] ModsOn turn_on_mods(LibraryEntry &entry, const std::vector<std::string> &wanted, const std::filesystem::path &library_root);
 bool remove_patch(LibraryEntry &entry, const std::string &identity, const std::filesystem::path &library_root, std::string *error = nullptr, bool keep_package_file = false);
 
 // ---- SEG-148-T016 (ADR 0359): the variants of one Sega CD game ("" = Vanilla, else an installed mod's identity) ----

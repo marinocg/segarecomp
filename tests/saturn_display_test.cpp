@@ -6,6 +6,10 @@ extern "C" {
 }
 #include <cstdio>
 
+// What a generated program says about its discs: here there are none to read.
+extern "C" const char sat_disc_digest[] = "";
+extern "C" const char *const sat_more_discs[] = {nullptr};
+
 // No program runs here: only the pad and the picture are used.
 extern "C" sh2_stop sh2_run(sh2_state *, uint64_t) { return SH2_MISSING; }
 extern "C" sh2_stop sh2_burst(sh2_state *, sh2_span *) { return SH2_MISSING; }
@@ -233,12 +237,13 @@ int main() {
     Painter painter;
     painter.next(video);
     const std::array<uint8_t, 32> program{5};
+    Discs discs; // none in the drive
     const std::filesystem::path folder = "saturn_display_states";
     std::filesystem::remove_all(folder);
     std::filesystem::create_directories(folder);
     {
       States states;
-      states.start(board, program, painter, display, (folder / "backup.sav").string(), false);
+      states.start(board, discs, program, painter, display, (folder / "backup.sav").string(), false);
       board.now = SAT_HZ;
       board.high[100] = 11;
       CHECK(sv_host_quick_save(display.viewer()) == 0, "a state is saved");
@@ -254,7 +259,7 @@ int main() {
     }
     {
       States replay;
-      replay.start(board, program, painter, display, (folder / "backup.sav").string(), true);
+      replay.start(board, discs, program, painter, display, (folder / "backup.sav").string(), true);
       std::filesystem::remove(folder / "states" / "quick.sgstate");
       sv_host_quick_save(display.viewer());
       CHECK(!std::filesystem::exists(folder / "states" / "quick.sgstate"), "a replay has no states");

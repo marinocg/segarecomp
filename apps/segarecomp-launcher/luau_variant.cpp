@@ -4,6 +4,7 @@
 
 #include "segarecomp/luau_api.hpp"
 #include "segarecomp/mod.hpp"
+#include "segarecomp/mod_set.hpp"
 #include "segarecomp/patch.hpp"
 
 #include <fstream>
@@ -63,6 +64,27 @@ PresentationDefaults mod_presentation_defaults(const segarecomp::mod::Manifest &
 
 std::string verify_installed_mod(const RomView &rom, PresentationDefaults *defaults) {
   if (!rom.luau_mod()) return {};
+  if (!rom.luau_members.empty()) {   // ADR 0435: each member by itself, then the rules between them; the build verifies all of it again, and the bytes they edit
+    std::vector<segarecomp::mod::Package> packages;
+    for (const auto &m : rom.luau_members) {
+      packages.push_back(segarecomp::mod::read_package_file(m.package));
+      const segarecomp::mod::Package &q = packages.back();
+      if (!q.ok) return "An installed mod package is not valid any more: " + q.rejection.message + ".";
+      if (q.identity != m.identity) return "An installed mod package is not the one selected (its identity changed).";
+      if (q.manifest.disc_identity != rom.sha256) return "The original disc does not match an installed mod.";
+      if (segarecomp::mod::trust_class(q.manifest) == "native" && !rom.luau_approved) return "A mod that is on contains executable code and has not been approved. Install the package again and approve it.";
+      if (defaults != nullptr) {
+        const PresentationDefaults d = mod_presentation_defaults(q.manifest);
+        if (defaults->widescreen.empty()) defaults->widescreen = d.widescreen;
+        if (defaults->side_style.empty()) defaults->side_style = d.side_style;
+        if (defaults->options.empty()) defaults->options = d.options;
+      }
+    }
+    std::vector<const segarecomp::mod::Manifest *> manifests;
+    for (const auto &q : packages) manifests.push_back(&q.manifest);
+    if (const auto violations = segarecomp::mod::check_set_relations(manifests); !violations.empty()) return "These mods cannot be on together: " + violations.front().message + ".";
+    return {};
+  }
   const segarecomp::mod::Package p = segarecomp::mod::read_package_file(rom.luau_package);
   if (!p.ok) return "The installed mod package is not valid any more: " + p.rejection.message + ".";
   if (p.identity != rom.luau_identity) return "The installed mod package is not the one selected (its identity changed).";

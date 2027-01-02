@@ -46,6 +46,74 @@ std::vector<std::uint8_t> package(const std::string &id, const std::string &sha,
   m.payloads = {p};
   return mod::pack_package(m, {{p.path, edits}});
 }
+
+// ADR 0435: Saturn mods that are on together. One is a data edit of a file of the disc, the others scripts; nothing here reads a disc.
+std::vector<std::uint8_t> saturn_package(const std::string &id, const std::string &disc, bool script, std::uint64_t at = 0) {
+  const std::string text = "function reset()\nend\n";
+  const std::vector<std::uint8_t> bytes(text.begin(), text.end());
+  mod::Manifest m;
+  m.id = id; m.version = "1.0.0"; m.name = id; m.platform = "saturn"; m.source_kind = "disc-image";
+  m.disc_identity = disc; m.bios_requirement = "digest"; m.bios_sha256s = {std::string(64, 'b')};
+  mod::Payload p;
+  p.size = bytes.size(); p.sha256 = segarecomp::sha256_hex(bytes);
+  if (script) {
+    p.kind = "luau-source"; p.path = "scripts/main.luau"; p.role = "script";
+    m.capabilities = {"host.log"};
+  } else {
+    p.kind = "disc-extent-edit"; p.path = "disc/new.bin"; p.replacement = "inline"; p.iso_file = "/GAME.BIN;1"; p.disc_start = at; p.disc_length = bytes.size(); p.original_sha256 = std::string(64, 'c');
+  }
+  m.payloads = {p};
+  return mod::pack_package(m, {{p.path, bytes}});
+}
+
+void saturn_sets(const fs::path &work, const fs::path &library) {
+  Catalog catalog(library / "library.json");
+  RomView rom;
+  rom.platform_id = "saturn";
+  rom.supported_platform = true;
+  rom.sha256 = std::string(64, 'a');
+  rom.path = work / "game.cue";
+  LibraryEntry &entry = *catalog.import_rom(rom, 1).entry;
+  std::vector<std::string> ids;
+  const std::pair<const char *, std::vector<std::uint8_t>> packages[] = {{"text", saturn_package("text", entry.sha256, false)}, {"hud", saturn_package("hud", entry.sha256, true)},
+                                                                         {"second-script", saturn_package("second-script", entry.sha256, true)}, {"same-place", saturn_package("same-place", entry.sha256, false, 4)}};
+  for (const auto &[name, bytes] : packages) {
+    spit(work / (std::string(name) + ".segapatch"), bytes);
+    const PatchInstall installed = install_patch(entry, work / (std::string(name) + ".segapatch"), {}, library, 1);
+    expect(installed.ok, std::string(name) + " installs: " + installed.error);
+    ids.push_back(installed.identity);
+  }
+  expect(turn_on_mods(entry, {}, library).identity.empty() && turn_on_mods(entry, {ids[1]}, library).identity == ids[1] && entry.patches.size() == 4, "the original and one mod need no set");
+  const ModsOn both = turn_on_mods(entry, {ids[1], ids[0]}, library), again = turn_on_mods(entry, {ids[0], ids[1]}, library);
+  expect(both.ok && again.identity == both.identity && entry.patches.size() == 5 && entry.mod_count() == 4, "a set is the same whatever is turned on first: " + both.error);
+  entry.selected_variant = both.identity;
+  expect(entry.mods_on() == std::vector<std::string>({ids[0], ids[1]}) && entry.selected_patch()->name == "text + hud" && entry.selected_patch()->mod_trust == "luau", "the set says what is on");
+
+  const RomView view = view_for_variant(entry, entry.selected_variant);
+  expect(view.luau_mod() && view.luau_package.empty() && view.luau_members.size() == 2 && view.luau_members[0].identity == ids[0] && view.luau_members[1].package == patch_package_path(ids[1]), "the build gets both packages");
+
+  expect(catalog.save(), "the library is stored");
+  const std::string stored = slurp(catalog.file());
+  expect(stored.find("\"mod_set\"") != std::string::npos, "the set is beside the mods");
+  Catalog read(catalog.file());
+  (void)read.load();
+  const LibraryEntry *back = read.find("saturn", entry.sha256);
+  expect(back != nullptr && back->selected_variant == both.identity && back->mods_on() == entry.mods_on(), "a stored set is on again");
+  // A set that names a mod the library does not have is dropped, and the original plays.
+  std::string broken = stored;
+  broken.replace(broken.find(ids[1], broken.find("\"mod_set\"")), 64, std::string(64, 'd'));
+  spit(library / "broken.json", {broken.begin(), broken.end()});
+  Catalog other(library / "broken.json");
+  (void)other.load();
+  const LibraryEntry *left = other.find("saturn", entry.sha256);
+  expect(left != nullptr && left->mod_count() == 4 && left->patches.size() == 4 && left->mods_on().empty(), "a set without one of its mods is not kept");
+
+  const ModsOn scripts = turn_on_mods(entry, {ids[0], ids[1], ids[2]}, library), clash = turn_on_mods(entry, {ids[0], ids[3]}, library);
+  expect(!scripts.ok && scripts.error.find("more than one of them runs") != std::string::npos, "two mods that run are refused: " + scripts.error);
+  expect(!clash.ok && clash.error.find("cannot be on together") != std::string::npos, "two mods that edit one place are refused: " + clash.error);
+  expect(entry.find_patch(both.identity) != nullptr && entry.patches.size() == 5, "a refusal changes nothing");
+  expect(remove_patch(entry, ids[0], library) && entry.patches.size() == 3 && entry.selected_variant == ids[1], "what was on beside a removed mod stays on");
+}
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -109,6 +177,7 @@ int main(int argc, char **argv) {
   expect(!load_mod_set(entry, "pair", rom_path, library).ok, "a replaced stored package is never used");
   expect(remove_patch(entry, ids[0], library) && !load_mod_set(entry, "pair", rom_path, library).ok, "a removed member refuses the set: it never becomes a smaller set");
 
+  saturn_sets(work, library);
   if (failures != 0) return 1;
   std::cout << "launcher_mod_set_test: ok\n";
   return 0;

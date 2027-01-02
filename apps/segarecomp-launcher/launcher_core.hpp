@@ -105,6 +105,8 @@ struct RomView {
   // stays byte-for-byte what it was. Fill it with select_luau_mod; never by hand.
   std::string luau_identity;                   // package identity (64 hex)
   std::filesystem::path luau_package;          // the installed copy of the .segapatch
+  struct ModFile { std::string identity; std::filesystem::path package; };
+  std::vector<ModFile> luau_members;           // ADR 0435: the packages of a mod set, in its order; `luau_identity` is then the set's and `luau_package` is empty
   std::string luau_effective_sha256;           // digest of the image that is compiled and run
   std::string luau_pin;                        // the pinned Luau compiler (it determines the bytecode, so it is part of the executable identity)
   std::string luau_label;                      // "<name> <version>" (UI and logs only)

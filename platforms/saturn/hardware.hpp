@@ -908,9 +908,9 @@ public:
     target[0].texture = codes;
     // For whole numbers Vulkan takes the bits as they are, Metal converts the value.
     const char *driver = SDL_GetGPUDeviceDriver(device);
-    target[0].clear_color.r = driver && !std::strcmp(driver, "vulkan")
-                                  ? std::bit_cast<float>(uint32_t{fill})
-                                  : static_cast<float>(fill);
+    target[0].clear_color.r = static_cast<float>(fill);
+    if (const uint32_t bits = fill; driver && !std::strcmp(driver, "vulkan"))
+      std::memcpy(&target[0].clear_color.r, &bits, sizeof bits);
     target[1].texture = colors;
     const auto channel = [&](unsigned at) { return static_cast<float>(fill >> at & 31) * 8 / 255; };
     target[1].clear_color = {channel(0), channel(5), channel(10), fill & 0x8000 ? 0.5f : 0.0f};

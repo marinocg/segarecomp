@@ -131,24 +131,31 @@ void check_sector_headers(const DiscImage &disc, const std::string &path, const 
   }
 }
 
-Iso9660Extent iso_extent(const DiscImage &disc, const std::string &path, const char *code) {
-  const DiscTrack &t = data_track_one(disc, code);
+// The volume of the first track. A Saturn volume may count the audio tracks behind it and list interleaved files (an edit of one is refused like any other non-contiguous file).
+Iso9660VolumeResult disc_volume(const DiscImage &disc, bool saturn) {
+  auto volume = read_iso9660_volume(iso9660_track_reader(disc, 0), saturn ? kDiscMaxSectors : disc.tracks().front().sector_count);
+  if (volume.volume && saturn) volume.volume->list_interleaved = true;
+  return volume;
+}
+
+Iso9660Extent iso_extent(const DiscImage &disc, const std::string &path, const char *code, bool saturn = false) {
+  (void)data_track_one(disc, code);
   const auto read = iso9660_track_reader(disc, 0);
-  const auto volume = read_iso9660_volume(read, t.sector_count);
+  const auto volume = disc_volume(disc, saturn);
   if (!volume.volume) fail(code, std::string("the ISO9660 volume cannot be read: ") + iso9660_error_name(volume.error));
   const auto found = lookup_iso9660_file(read, *volume.volume, path);
   if (!found.extent) fail(code, "\"" + path + "\" does not name a file of the volume: " + iso9660_error_name(found.error));
   return *found.extent;
 }
 
-void apply_edit(const Payload &p, const std::vector<std::uint8_t> &payload, const DiscImage &disc, DiscPlan &plan) {
+void apply_edit(const Payload &p, const std::vector<std::uint8_t> &payload, const DiscImage &disc, DiscPlan &plan, bool saturn = false) {
   const bool code = !p.code_cpu.empty();
   std::vector<Piece> pieces;
   std::vector<std::pair<std::uint64_t, std::uint64_t>> runs;
   if (!p.iso_file.empty()) {
     const DiscTrack &t = data_track_one(disc, "E_DISC_ISO_FILE");
     if (p.disc_target != t.file_index || (p.has_disc_track && p.disc_track != t.number)) fail("E_DISC_ISO_FILE", "\"" + p.path + "\": an ISO9660 file lives in track 1, so the target is track 1's CUE FILE");
-    const Iso9660Extent e = iso_extent(disc, p.iso_file, "E_DISC_ISO_FILE");
+    const Iso9660Extent e = iso_extent(disc, p.iso_file, "E_DISC_ISO_FILE", saturn);
     if (p.disc_start + p.disc_length > e.size) fail(code ? kLayout : "E_DISC_RANGE", "\"" + p.path + "\" extends past the end of " + p.iso_file + " (a disc patch never changes a file size)");
     const std::uint64_t at = static_cast<std::uint64_t>(e.block) * kDiscUserBytes + p.disc_start;
     if (at + p.disc_length > user_bytes(t)) fail("E_DISC_RANGE", "\"" + p.path + "\" leaves track 1");
@@ -217,7 +224,7 @@ struct Metadata {
   std::string what;
 };
 
-std::vector<Metadata> disc_metadata(const DiscImage &disc) {
+std::vector<Metadata> disc_metadata(const DiscImage &disc, bool saturn = false) {
   std::vector<Metadata> out;
   if (disc.tracks().empty() || disc.tracks().front().type == DiscTrackType::audio) return out;
   const DiscTrack &t = disc.tracks().front();
@@ -229,7 +236,7 @@ std::vector<Metadata> disc_metadata(const DiscImage &disc) {
   }
   const auto standard = [&] { return std::equal(block.begin() + 1, block.begin() + 6, "CD001"); };
   if (t.sector_count <= kIso9660FirstDescriptor || !read(kIso9660FirstDescriptor, block) || !standard()) return out;
-  const auto volume = read_iso9660_volume(read, t.sector_count);
+  const auto volume = disc_volume(disc, saturn);
   if (!volume.volume) fail("E_DISC_METADATA", std::string("the disc's ISO9660 volume cannot be read, so its metadata cannot be protected: ") + iso9660_error_name(volume.error));
   const auto blocks = [&](std::uint64_t first, std::uint64_t bytes, const char *what) {
     out.push_back({first * kIso9660BlockBytes, (first + (bytes + kIso9660BlockBytes - 1) / kIso9660BlockBytes) * kIso9660BlockBytes, what});
@@ -453,6 +460,65 @@ DiscPlan plan_disc_patch(const Manifest &m, const std::map<std::string, std::vec
     for (std::size_t i = 1; i < plan.writes.size(); ++i)
       if (plan.writes[i - 1].file == plan.writes[i].file && plan.writes[i - 1].offset + plan.writes[i - 1].bytes.size() > plan.writes[i].offset)
         fail("E_DISC_OVERLAP", "two disc writes cover the same bytes of a file");
+    plan.ok = true;
+  } catch (const Fail &f) {
+    plan = DiscPlan{};
+    plan.rejection = {f.code, f.message};
+  }
+  return plan;
+}
+
+bool edits_disc(const Manifest &m) {
+  return std::any_of(m.payloads.begin(), m.payloads.end(), [](const Payload &p) { return is_disc_kind(p.kind); });
+}
+
+DiscPlan plan_saturn_edits(std::span<const Package *const> members, const fs::path &track) {
+  DiscPlan plan;
+  if (std::none_of(members.begin(), members.end(), [](const Package *p) { return edits_disc(p->manifest); })) {
+    plan.ok = true;
+    return plan;
+  }
+  try {
+    // The track alone, as the disc loader knows one.
+    fs::path cue = track;
+    cue += ".cue";
+    {
+      std::ofstream out(cue, std::ios::binary | std::ios::trunc);
+      out << "FILE \"" << track.filename().string() << "\" BINARY\n  TRACK 01 MODE1/2048\n    INDEX 01 00:00:00\n";
+      if (!out.flush()) fail("E_DISC_OUTPUT", "the disc edits cannot be prepared");
+    }
+    const DiscLoadResult loaded = load_cue_disc(cue);
+    std::error_code ec;
+    fs::remove(cue, ec);
+    if (!loaded.disc) fail("E_DISC_LOAD", std::string("the data track cannot be read: ") + disc_error_name(loaded.error));
+    struct Write {
+      std::uint64_t offset;
+      std::size_t member;
+      DiscWrite write;
+    };
+    std::vector<Write> writes;
+    for (std::size_t i = 0; i < members.size(); ++i)
+      for (const Payload &p : members[i]->manifest.payloads) {
+        if (p.kind != "disc-extent-edit") continue;
+        const auto it = members[i]->files.find(p.path);
+        if (it == members[i]->files.end()) fail("E_ARCHIVE_ENTRY", "a disc payload is missing");
+        if (p.iso_file.empty()) fail("E_DISC_ISO_FILE", "\"" + p.path + "\": a Saturn disc edit names the file it changes");
+        apply_edit(p, it->second, *loaded.disc, plan, true);
+        for (DiscWrite &w : plan.writes) writes.push_back({w.offset, i, std::move(w)});
+        plan.writes.clear();
+      }
+    for (const Metadata &protect : disc_metadata(*loaded.disc, true))
+      for (const DiscSpan &span : plan.spans)
+        if (span.offset < protect.end && protect.begin < span.offset + span.length)
+          fail("E_DISC_METADATA", span.origin + " writes " + protect.what + "; a disc patch never rewrites layout metadata");
+    std::sort(writes.begin(), writes.end(), [](const Write &a, const Write &b) { return std::tie(a.offset, a.member) < std::tie(b.offset, b.member); });
+    for (std::size_t i = 1; i < writes.size(); ++i) {
+      const Write &a = writes[i - 1], &b = writes[i];
+      if (a.offset + a.write.bytes.size() <= b.offset) continue;
+      if (a.member == b.member) fail("E_DISC_OVERLAP", "two disc edits of the mod \"" + members[a.member]->manifest.id + "\" cover the same bytes");
+      fail("E_SET_EDIT_OVERLAP", "the mods \"" + members[std::min(a.member, b.member)]->manifest.id + "\" and \"" + members[std::max(a.member, b.member)]->manifest.id + "\" change the same bytes of the disc");
+    }
+    for (Write &w : writes) plan.writes.push_back(std::move(w.write));
     plan.ok = true;
   } catch (const Fail &f) {
     plan = DiscPlan{};

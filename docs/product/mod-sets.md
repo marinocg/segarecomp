@@ -2,6 +2,8 @@
 
 A **mod set** is an ordered list of up to 16 schema 3 mods for one platform and one exact original image. This developer preview checks, composes, identifies and **builds** a set for Genesis and Master System games ([support matrix](mod-support-matrix.md)). Sega CD sets of more than one mod are refused (`E_SET_PLATFORM_UNSUPPORTED`). The launcher cannot select or play a set yet. Decisions: [ADR 0326](../decisions/0326-ordered-mod-sets-verified-composition-and-relations.md), [ADR 0327](../decisions/0327-mod-set-programs-dispatch-hook-ownership-and-save-namespaces.md).
 
+Saturn mods are combined by `segarecomp saturn build` and the launcher instead ([Saturn mods](saturn-mods.md#files-of-the-disc)).
+
 ```text
 segarecomp mod set check <dir|package.segapatch>... [--rom <original>]       relations; with --rom also composition
 segarecomp mod set apply <dir|package.segapatch>... --rom <original> --out <composed-image>

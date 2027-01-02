@@ -27,7 +27,10 @@ void App::refuse_patch(const std::string &id, const std::string &error) {
 
 ModStatus App::mod_status_of(const LibraryEntry &entry, const StatusInfo &info, const InstalledPatch &patch) const {
   ModStatusInput in;
-  in.selected = entry.selected_variant == patch.identity;
+  const std::vector<std::string> on = entry.mods_on();
+  in.selected = std::find(on.begin(), on.end(), patch.identity) != on.end();
+  if (on.size() > 1U && in.selected) { for (const auto &b : info.patches) if (b.identity == entry.selected_variant) in.built = b.built; }   // ADR 0435: what plays is the program of the whole set
+  else
   for (const auto &b : info.patches) if (b.identity == patch.identity) in.built = b.built;
   std::error_code ec;
   in.package_present = fs::is_regular_file(library_dir_ / "patches" / (patch.identity + ".segapatch"), ec);
@@ -142,7 +145,7 @@ void App::finish_patch_install(const std::string &id, const PatchInstall &result
     return;
   }
   const std::string name = patch_label(*mod), carried = carry_saves_now(id, result.identity);
-  select_variant(id, result.identity);
+  turn_on_mod(id, result.identity);
   patch_notices_[id] = name + (result.added ? " was added and is on." : " was already added. It is on.") + carried;
   toast(patch_notices_[id]);
 }
@@ -196,7 +199,7 @@ void App::pump_dropped_mods() {
     if (entry != nullptr && !mod_switch_block(*entry).empty()) { ++it; continue; }
     if (entry != nullptr) {
       const std::string carried = carry_saves_now(it->first, it->second);
-      select_variant(it->first, it->second);
+      turn_on_mod(it->first, it->second);
       patch_notices_[it->first] = "The mod is on." + carried;
     }
     it = mod_enable_.erase(it);
@@ -249,6 +252,62 @@ void App::select_variant(const std::string &id, const std::string &identity) {
   save_catalog();
   request_status_refresh();
   trace(identity.empty() ? "variant=vanilla" : "variant=patched");
+}
+
+// ADR 0435: a Saturn mod is turned on beside the ones that are on, where they can be used together; elsewhere, and when they cannot, it takes their place and the notice says why.
+void App::turn_on_mod(const std::string &id, const std::string &identity) {
+  LibraryEntry *entry = catalog_.find_id(id);
+  if (entry == nullptr || catalog_.read_only()) return;
+  const InstalledPatch *mod = entry->find_patch(identity);
+  const std::vector<std::string> on = entry->mods_on();
+  if (mod == nullptr || mod->is_set() || std::find(on.begin(), on.end(), identity) != on.end()) return;
+  if (entry->platform_id != "saturn" || on.empty()) { select_variant(id, identity); return; }
+  const std::string mod_id = mod->id, name = patch_label(*mod);
+  std::vector<std::string> wanted{identity};
+  for (const auto &m : on) if (const InstalledPatch *p = entry->find_patch(m); p != nullptr && p->id != mod_id) wanted.push_back(m);   // another version of the same mod is replaced
+  change_mods(id, wanted, name + " is on, together with ");
+  if (entry = catalog_.find_id(id); entry != nullptr && patch_refused_.count(id) != 0) {
+    const std::string why = patch_notices_[id];
+    select_variant(id, identity);
+    patch_notices_[id] = why + " " + name + " is on by itself.";
+  }
+}
+
+void App::turn_off_mod(const std::string &id, const std::string &identity) {
+  const LibraryEntry *entry = catalog_.find_id(id);
+  if (entry == nullptr) return;
+  std::vector<std::string> rest = entry->mods_on();
+  rest.erase(std::remove(rest.begin(), rest.end(), identity), rest.end());
+  if (rest.empty()) select_variant(id, std::string());
+  else change_mods(id, rest, {});
+}
+
+void App::change_mods(const std::string &id, const std::vector<std::string> &wanted, const std::string &said) {
+  LibraryEntry *entry = catalog_.find_id(id);
+  if (entry == nullptr || catalog_.read_only()) return;
+  if (is_building(id) || is_queued(id) || (game_ && game_id_ == id)) { toast("Wait for the running build or game to finish before switching version.", true); return; }
+  const std::string from = entry->selected_variant;
+  const InstalledPatch before = entry->selected_patch() != nullptr ? *entry->selected_patch() : InstalledPatch{};
+  const ModsOn result = turn_on_mods(*entry, wanted, library_dir_);
+  if (!result.ok) { refuse_patch(id, result.error); return; }
+  patch_refused_.erase(id);
+  // the saves of what was on go along (copied, and only where there are none yet): more or fewer mods is still the same game being played
+  std::string carried;
+  if (!from.empty() && result.identity != from) {
+    const bool gone = entry->find_patch(from) == nullptr;   // the set that was on was replaced by the new one; its saves are still there
+    if (gone) entry->patches.push_back(before);
+    const SaveCarryResult copied = carry_saves(*entry, from, result.identity, viewer_settings_file_);
+    if (gone) entry->patches.pop_back();
+    if (copied.copied.any()) carried = " It starts with a copy of " + save_carry_text(copied.copied) + ".";
+    if (copied.failed) carried += " Not everything could be copied; it is still there when you go back to the mods that were on.";
+  }
+  select_variant(id, result.identity);
+  entry = catalog_.find_id(id);
+  if (entry == nullptr) return;
+  std::string others;
+  for (std::size_t i = 1; i < wanted.size(); ++i) if (const InstalledPatch *p = entry->find_patch(wanted[i]); p != nullptr) others += (others.empty() ? "" : " and ") + p->name;
+  patch_notices_[id] = (said.empty() || others.empty() ? "On: " + entry->selected_patch()->name : said + others) + "." + carried;
+  trace("mods_on=" + std::to_string(wanted.size()));
 }
 
 void App::ask_remove_patch(const LibraryEntry &entry, const std::string &identity) {

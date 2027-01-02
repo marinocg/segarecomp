@@ -571,14 +571,21 @@ static sprite_info sprite_attributes(unsigned type, unsigned pixel) {
                        type >= 2 && type < 8 && (pixel & 32768)};
 }
 
+// VDP1 puts one line of its buffer out per line of a field. With double density both fields show
+// it, each on its own row of the picture.
+static unsigned buffer_line(const sat_video *v, unsigned y) {
+  return (reg(v, 0) & 192) == 192 ? y >> 1 : y;
+}
+
 static unsigned composite(const sat_video *v, unsigned x, unsigned y) {
   unsigned layers = reg(v, 32), sp = reg(v, 0xe0), type = sp & 15;
   const uint8_t *front = v->fb[v->front];
-  unsigned sx = x / (v->width > 352 ? 2u : 1u), sy = y & 255;
+  const unsigned out = buffer_line(v, y);
+  unsigned sx = x / (v->width > 352 ? 2u : 1u), sy = out & 255;
   unsigned pixel;
   if (v->tvmr & 2) {
-    unsigned column = frame_axis(v, 0, sx, y) & 511;
-    unsigned line = frame_axis(v, 1, sx, y);
+    unsigned column = frame_axis(v, 0, sx, out) & 511;
+    unsigned line = frame_axis(v, 1, sx, out);
     pixel = (v->tvmr & 1) ? front[(line & 511) * 512 + column]
                           : word(front + 2 * ((line & 255) * 512 + column));
   } else if (v->tvmr & 1)
@@ -1016,20 +1023,20 @@ static void draw_line(sat_video *v, unsigned y) {
   color_all(v);
   const unsigned layers = reg(v, 32), sp = reg(v, 0xe0), type = sp & 15, width = v->width;
   const uint8_t *front = v->fb[v->front];
-  const unsigned wide = width > 352;
+  const unsigned wide = width > 352, out = buffer_line(v, y);
   if (v->tvmr & 2)
     for (unsigned x = 0; x < width; ++x) {
-      const unsigned column = frame_axis(v, 0, x >> wide, y) & 511,
-                     line = frame_axis(v, 1, x >> wide, y);
+      const unsigned column = frame_axis(v, 0, x >> wide, out) & 511,
+                     line = frame_axis(v, 1, x >> wide, out);
       dots[x] = (uint16_t)((v->tvmr & 1) ? front[(line & 511) * 512 + column]
                                          : word(front + 2 * ((line & 255) * 512 + column)));
     }
   else if (v->tvmr & 1)
     for (unsigned x = 0; x < width; ++x)
-      dots[x] = front[(y & 255) * 1024 + x];
+      dots[x] = front[(out & 255) * 1024 + x];
   else
     for (unsigned x = 0; x < width; ++x)
-      dots[x] = (uint16_t)word(front + 2 * ((y & 255) * 512 + (x >> wide)));
+      dots[x] = (uint16_t)word(front + 2 * ((out & 255) * 512 + (x >> wide)));
   const unsigned masked = sp & 16 && type >= 2 && type < 8 ? 0x8000 : 0; // the sprite window
   if (masked)
     for (unsigned x = 0; x < width; ++x)

@@ -499,7 +499,7 @@ void App::draw_play_variants_menu(const char *popup_id, LibraryEntry &entry, con
   const std::string vsub = entry.selected_variant.empty() ? "selected" : "";
   if (menu_item(ctx_, "pv_vanilla", "Play the original", info.vanilla_ready ? vsub.c_str() : "not installed", ctx_.icon("play"), mw, idle && info.vanilla_ready)) { select_variant(entry.id(), std::string()); play(entry.id()); }
   for (std::size_t i = 0; i < entry.patches.size(); ++i) {
-    const InstalledPatch &p = entry.patches[i];
+    const InstalledPatch &p = entry.patches[i];   // a set of mods that are on together is played like any of them
     bool built = false;
     for (const auto &b : info.patches) if (b.identity == p.identity) built = b.built;
     const std::string tag = entry.patches.size() == 1 ? std::string() : " " + std::to_string(i + 1);   // same numbering as the variant tiles; the name rides in the hint line
@@ -977,7 +977,8 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
     const float text_w = inner - btn_w - 3 * gap - ctx_.u(8.0F);
     struct Row { bool original = false; const InstalledPatch *patch = nullptr; std::size_t index = 0; const remote::Entry *offer = nullptr; const remote::Entry *waiting = nullptr; };   // offer: an official mod that can be installed; waiting: one for this game that cannot be yet
     std::vector<Row> rows{Row{true, nullptr, 0}};
-    for (std::size_t i = 0; i < entry.patches.size(); ++i) rows.push_back(Row{false, &entry.patches[i], i});
+    for (std::size_t i = 0; i < entry.patches.size(); ++i) if (!entry.patches[i].is_set()) rows.push_back(Row{false, &entry.patches[i], i});
+    const std::vector<std::string> on = entry.mods_on();
     const std::vector<const remote::Entry *> offers = catalog_offers(entry);
     for (std::size_t i = 0; i < offers.size(); ++i) rows.push_back(Row{false, nullptr, i, offers[i]});
     if (catalog_enabled())   // never silent about a mod the player cannot use yet: it says what is missing
@@ -986,10 +987,10 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
           if (const ModStanding s = mod_standing(e); s.game_id == entry.id() && (s.code == "requires_update" || s.code == "other_version")) rows.push_back(Row{false, nullptr, rows.size(), nullptr, &e});
     std::string technical;
     std::string pending_install, pending_about;
-    std::string pending_select;
+    std::string pending_select, pending_off;
     bool select_requested = false;
     for (const Row &row : rows) {
-      const bool is_sel = row.original ? selected == nullptr : row.patch != nullptr && selected != nullptr && selected->identity == row.patch->identity;
+      const bool is_sel = row.original ? selected == nullptr : row.patch != nullptr && std::find(on.begin(), on.end(), row.patch->identity) != on.end();
       const bool downloading = row.offer != nullptr && catalog_downloading(row.offer->package_identity);
       std::string title, kind_line, target_line, status_label, reason;
       ModTone tone = ModTone::neutral;
@@ -1079,7 +1080,12 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
         if (button(ctx_, ("mod_about_" + tag).c_str(), "Details", ImVec2(btn_w, ctx_.u(30.0F)), Style::secondary)) pending_about = row.waiting->package_identity;
       } else if (is_sel) {
         ImVec2 sz;
-        pill(ctx_, dl, ImVec2(bx, by + ctx_.u(4.0F)), "On", col::info, ctx_.icon("check"), ctx_.u(12.0F), &sz);
+        if (row.original || entry.platform_id != "saturn") pill(ctx_, dl, ImVec2(bx, by + ctx_.u(4.0F)), "On", col::info, ctx_.icon("check"), ctx_.u(12.0F), &sz);
+        else {   // ADR 0435: several can be on, so each is turned off by itself
+          ImGui::SetCursorScreenPos(ImVec2(bx, by));
+          if (button(ctx_, ("mod_off_" + tag).c_str(), "Turn off", ImVec2(btn_w, ctx_.u(30.0F)), Style::secondary, block.empty(), ctx_.icon("check"))) pending_off = row.patch->identity;
+          if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) tooltip(ctx_, !block.empty() ? block.c_str() : "This mod is on. Turn it off; it stays here.");
+        }
       } else {
         const bool blocked_state = !row.original && (st.code == "needs_approval" || st.code == "incompatible_package_missing");
         const char *label = row.original ? "Use original" : "Turn on";
@@ -1088,7 +1094,7 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
           select_requested = true;
           pending_select = row.original ? std::string() : row.patch->identity;
         }
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) tooltip(ctx_, !block.empty() ? block.c_str() : blocked_state ? "This mod cannot be turned on until the problem shown here is solved." : row.original ? "Play the original game. Your mods stay here." : "Only one mod is on at a time.");
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) tooltip(ctx_, !block.empty() ? block.c_str() : blocked_state ? "This mod cannot be turned on until the problem shown here is solved." : row.original ? "Play the original game. Your mods stay here." : entry.platform_id == "saturn" ? "Turn this mod on. Mods that work together are on at the same time." : "Only one mod is on at a time.");
       }
       if (row.patch != nullptr) {
         ImGui::SetCursorScreenPos(ImVec2(bx, by + ctx_.u(38.0F)));
@@ -1098,7 +1104,9 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
       note_layout(row.original ? "mod_row_original" : (row.offer != nullptr || row.waiting != nullptr ? "mod_row_offer" : "mod_row"), r0, r1);
       y += rh + ctx_.u(8.0F);
     }
-    if (select_requested) select_variant(entry.id(), pending_select);
+    if (!pending_off.empty()) turn_off_mod(entry.id(), pending_off);
+    else if (select_requested && !pending_select.empty()) turn_on_mod(entry.id(), pending_select);
+    else if (select_requested) select_variant(entry.id(), pending_select);
     if (!pending_install.empty()) catalog_download(pending_install, entry.id());
     if (!pending_about.empty()) { const std::string game_id = entry.id(); open_catalog(game_id); mod_open_ = pending_about; }
     // ---- one short line on the list itself, then the two ways to a mod that is not here ----
@@ -1716,7 +1724,7 @@ void App::draw_details_overview(LibraryEntry &entry, const StatusInfo &info, flo
     const std::string unavailable = mods_unavailable_reason(entry.platform_id);
     const std::string sub = !unavailable.empty() ? std::string("Not available for this platform: mods are for Genesis, Master System and Sega CD games only.")
                             : entry.patches.empty() ? std::string("No mod installed  -  original game selected. Install one from a .segapatch package.")
-                                                    : std::to_string(entry.patches.size()) + (entry.patches.size() == 1 ? " mod" : " mods") + "  -  " + (sel == nullptr ? "original game on" : "on: " + sel->name);
+                                                    : std::to_string(entry.mod_count()) + (entry.mod_count() == 1 ? " mod" : " mods") + "  -  " + (sel == nullptr ? "original game on" : "on: " + sel->name);
     std::string sub_line = sub;
     if (const std::size_t offers = unavailable.empty() ? catalog_offer_count(entry) : 0U; offers != 0U) {
       const std::string available = offers == 1 ? "1 official mod available to install" : std::to_string(offers) + " official mods available to install";

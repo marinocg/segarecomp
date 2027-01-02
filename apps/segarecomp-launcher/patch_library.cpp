@@ -7,6 +7,7 @@
 #include "segarecomp/machine/sega_cd/boot_contract.hpp"
 #include "segarecomp/mod.hpp"
 #include "segarecomp/mod_disc.hpp"
+#include "segarecomp/mod_set.hpp"
 #include "segarecomp/sha256.hpp"
 
 #include <map>
@@ -454,7 +455,7 @@ PatchInstall install_patch(LibraryEntry &entry, const fs::path &package, const f
     result.ok = true;
     return result;
   }
-  if (entry.patches.size() >= Catalog::max_patches) { result.error = "This game already has the maximum number of installed patches; remove one first."; return result; }
+  if (entry.mod_count() >= Catalog::max_patches) { result.error = "This game already has the maximum number of installed patches; remove one first."; return result; }
   std::error_code ec;
   const fs::path dir = library_root / "patches";
   fs::create_directories(dir, ec);
@@ -496,11 +497,45 @@ PatchInstall install_patch(LibraryEntry &entry, const fs::path &package, const f
   return result;
 }
 
+ModsOn turn_on_mods(LibraryEntry &entry, const std::vector<std::string> &wanted, const fs::path &library_root) {
+  ModsOn out;
+  std::vector<std::string> members;   // in the order they were added, so that the same mods are always the same set
+  for (const InstalledPatch &p : entry.patches) if (!p.is_set() && std::count(wanted.begin(), wanted.end(), p.identity) != 0) members.push_back(p.identity);
+  if (members.size() < 2U) { out.ok = true; if (!members.empty()) out.identity = members.front(); return out; }
+  if (entry.platform_id != "saturn") { out.error = "Only one mod can be on at a time for this console."; return out; }
+  std::vector<segarecomp::mod::Package> packages;
+  for (const std::string &m : members) {
+    packages.push_back(segarecomp::mod::read_package_file(library_root / "patches" / (m + ".segapatch")));
+    if (!packages.back().ok || packages.back().identity != m) { out.error = "The installed package of " + patch_label(*entry.find_patch(m)) + " is missing or changed."; return out; }
+  }
+  std::vector<const segarecomp::mod::Manifest *> manifests;
+  for (const auto &p : packages) manifests.push_back(&p.manifest);
+  if (const auto violations = segarecomp::mod::check_set_relations(manifests); !violations.empty()) { out.error = "These mods cannot be on together: " + violations.front().message + "."; return out; }
+  auto record = set_record(entry, members);
+  if (!record) { out.error = "These mods cannot be on together: more than one of them runs while you play."; return out; }
+  out.ok = true;
+  out.identity = record->identity;
+  if (entry.find_patch(record->identity) == nullptr) {
+    const auto old = std::find_if(entry.patches.begin(), entry.patches.end(), [](const InstalledPatch &p) { return p.is_set(); });
+    if (old != entry.patches.end()) *old = std::move(*record);
+    else entry.patches.push_back(std::move(*record));
+  }
+  return out;
+}
+
 bool remove_patch(LibraryEntry &entry, const std::string &identity, const fs::path &library_root, std::string *error, bool keep_package_file) {
   const auto it = std::find_if(entry.patches.begin(), entry.patches.end(), [&](const InstalledPatch &p) { return p.identity == identity; });
   if (it == entry.patches.end()) { if (error) *error = "That patch is not installed."; return false; }
   if (entry.selected_variant == identity) entry.selected_variant.clear();
   entry.patches.erase(it);
+  // ADR 0435: a set goes with its member; what was on beside it stays on
+  if (const auto set = std::find_if(entry.patches.begin(), entry.patches.end(), [&](const InstalledPatch &p) { return std::count(p.members.begin(), p.members.end(), identity) != 0; }); set != entry.patches.end()) {
+    std::vector<std::string> rest = set->members;
+    rest.erase(std::remove(rest.begin(), rest.end(), identity), rest.end());
+    const bool on = entry.selected_variant == set->identity;
+    entry.patches.erase(set);
+    if (on) entry.selected_variant = turn_on_mods(entry, rest, library_root).identity;
+  }
   // Only the exact installed copy, only a plain file inside <library>/patches (never a link, never a path built from anything but the digest).
   if (!keep_package_file && identity.size() == 64U && is_hex_digest(identity, 64)) {
     const fs::path file = library_root / "patches" / (identity + ".segapatch");
